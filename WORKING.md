@@ -28,6 +28,12 @@ grows as Steve decides; nothing is written here ahead of a decision.
   to another." And: "the whole concept of layers forbids reaching across
   layers". Each layer is a dune library whose only dependency is the layer
   before it, so a reach across layers fails the build.
+- **Expected outputs are written by hand; one gate holds all three
+  targets to them** (12-26: "yes, hand-written expected outputs, one gate
+  for all three"). A column program's expected output is written by a
+  person who knows what the program means, never captured from a run; the
+  gate runs it on wasm, x86 and the VM and holds each to it byte for byte.
+  A program outside the built columns has a hand-written expected refusal.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
