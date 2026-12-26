@@ -87,6 +87,12 @@ grows as Steve decides; nothing is written here ahead of a decision.
   beside it (`j_eleven.kava`, its hand-written `j_eleven.out`, its
   `j_eleven.tokens`), so they move and go together, and a gate finds a
   program without its oracle or an oracle without its program.
+- **Every column gets two cold reviews** (12-26: "yes, cold reviews of
+  types and diffs for every column"): one of its types before any code, one
+  of its diff before the commit. The reviewer is a read-only agent; the
+  writing, the gates and the commits stay with the session. Its first
+  question is whether the change builds anything the column's program
+  doesn't need. The brief is being drafted with Steve.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
