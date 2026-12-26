@@ -83,8 +83,6 @@ val traps : trap list
 val trap_text : trap -> string
 val trap_status : trap -> int
 val failure_status : int
-val position_text : position -> string
-val position_of : Parse.position -> position
 val expect_message : position -> relation -> piece list
 val depth_limit : int
 val arithmetic_integer : arithmetic -> integer
@@ -110,6 +108,8 @@ type refusal =
   | Return_outside_function of Parse.position
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
+
+val refusal_text : refusal -> string
 
 val texts : checked -> string list
 val main_locals : checked -> int

@@ -105,6 +105,16 @@ let text = function
   | Punctuation p -> punctuation_text p
 
 let unbuilt_text = function Const -> "const" | And -> "and" | Or -> "or" | Not -> "not"
+
+let line_column_text ~line ~column = Printf.sprintf "(line %d, column %d)" line column
+let refused what = "kava: refused: " ^ what ^ "\n"
+let refused_at what { line; column } = refused (what ^ " " ^ line_column_text ~line ~column)
+
+let refusal_text = function
+  | Unbuilt_word (word, at) -> refused_at (Printf.sprintf "`%s` is not in kava yet" (unbuilt_text word)) at
+  | Unexpected_character (c, at) -> refused_at (Printf.sprintf "the character `%s` is not in kava" (Char.escaped c)) at
+  | Integer_too_large at -> refused_at ("this integer is past the largest kava reads, " ^ Magnitude.to_string Magnitude.largest) at
+  | Leading_zero at -> refused_at "an integer starts with 0 only when it is 0" at
 let is_digit c = c >= '0' && c <= '9'
 let is_word_start c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
 let is_word c = is_word_start c || is_digit c

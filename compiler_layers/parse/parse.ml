@@ -2,6 +2,9 @@ type position = Lex.position
 
 let line_of { Lex.line; column = _ } = line
 let column_of { Lex.line = _; column } = column
+let line_column_text = Lex.line_column_text
+let refused = Lex.refused
+let refused_at = Lex.refused_at
 type annotation = U8 | U32 | I32 | U64 | I64
 
 let annotation_of = function
@@ -65,6 +68,12 @@ type refusal =
   | Ended_early of position
   | Untyped of name
   | Untyped_return of name
+
+let refusal_text = function
+  | Unexpected token -> refused_at (Printf.sprintf "`%s` is not expected here" (Lex.text token.Lex.kind)) token.Lex.at
+  | Ended_early at -> refused_at "the program ends before it is complete" at
+  | Untyped name -> refused_at (Printf.sprintf "`%s` has no type; for now kava requires one" name.spelling) name.at
+  | Untyped_return name -> refused_at (Printf.sprintf "`%s` has no return type; for now kava requires one" name.spelling) name.at
 
 let ( let* ) = Result.bind
 

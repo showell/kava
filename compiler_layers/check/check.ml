@@ -156,7 +156,7 @@ let trap_text = function
 
 let failure_status = 1
 let trap_status = function Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep -> failure_status
-let position_text { line; column } = Printf.sprintf "(line %d, column %d)" line column
+let position_text { line; column } = Parse.line_column_text ~line ~column
 
 let relation_text = function
   | Less -> "<"
@@ -227,6 +227,36 @@ type refusal =
   | Return_outside_function of Parse.position
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
+
+let refusal_text = function
+  | Unknown_name name -> Parse.refused_at (Printf.sprintf "`%s` is not bound" name.Parse.spelling) name.Parse.at
+  | Bound_twice name -> Parse.refused_at (Printf.sprintf "`%s` is already bound; a name is bound once" name.Parse.spelling) name.Parse.at
+  | Unknown_function name -> Parse.refused_at (Printf.sprintf "`%s` is not a function" name.Parse.spelling) name.Parse.at
+  | Not_a_value name -> Parse.refused_at (Printf.sprintf "`%s` is a function, not a value" name.Parse.spelling) name.Parse.at
+  | No_value name -> Parse.refused_at (Printf.sprintf "`%s` gives no value" name.Parse.spelling) name.Parse.at
+  | Value_dropped name -> Parse.refused_at (Printf.sprintf "`%s` gives a value this statement would drop" name.Parse.spelling) name.Parse.at
+  | Nothing_runs -> Parse.refused "nothing runs; the program only defines functions"
+  | Not_assignable name -> Parse.refused_at (Printf.sprintf "`%s` is not a let; only a let can be assigned" name.Parse.spelling) name.Parse.at
+  | Type_mismatch { at = name; wanted; found } ->
+      Parse.refused_at
+        (Printf.sprintf "`%s` has type %s where %s is wanted" name.Parse.spelling (integer_text found) (integer_text wanted))
+        name.Parse.at
+  | Literal_too_large { at; integer } ->
+      Parse.refused_at
+        (Printf.sprintf "this literal is past the largest %s, %s" (integer_text integer) (value_text (largest integer)))
+        at
+  | Untyped_literal at -> Parse.refused_at "this literal has no declared type; give it one with an annotated let" at
+  | Zero_divisor at -> Parse.refused_at "this divides by a literal 0, which always traps" at
+  | Nested_function name ->
+      Parse.refused_at (Printf.sprintf "`%s` is defined inside a function; kava functions are defined at the top level" name.Parse.spelling) name.Parse.at
+  | Missing_return name -> Parse.refused_at (Printf.sprintf "`%s` can reach its end without a return" name.Parse.spelling) name.Parse.at
+  | Unreachable at -> Parse.refused_at "this code can't be reached; it follows a return" at
+  | Return_outside_function at -> Parse.refused_at "this return is outside a function" at
+  | Return_without_value at -> Parse.refused_at "this return gives no value, but its function gives one" at
+  | Return_value_in_void at -> Parse.refused_at "this return gives a value, but its function is void" at
+  | Argument_count { at = name; wanted; found } ->
+      let counted n = Printf.sprintf "%d argument%s" n (if n = 1 then "" else "s") in
+      Parse.refused_at (Printf.sprintf "`%s` takes %s; this call passes %s" name.Parse.spelling (counted wanted) (counted found)) name.Parse.at
 
 let rec step_texts = function
   | Expect { at; relation; actual = _; expected = _ } ->
