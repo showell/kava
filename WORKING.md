@@ -103,6 +103,10 @@ with 8 as a caution"):
   compromises." The VM is the third target and decides as independently.
   The record holds no field for one target's sake: a fact a target needs
   is stated about the program.
+- **Refuse what makes no sense** (12-26, on the empty program: "Refuse
+  it. We err on refusing non-sensical programs. An empty program that
+  gets accepted opens up a lot of pitfalls."). When kava could give a
+  doubtful program a meaning or refuse it, it refuses.
 - **Explicit over convenient** (12-26: "yes"). Steve, 12-10: "I prefer
   explicitness over convenience." No polymorphic variants; each family is
   a closed variant; the fragile-match warning (4) is an error in every
