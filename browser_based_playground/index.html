@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kava playground</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+  textarea, pre { font-family: ui-monospace, monospace; font-size: 0.95rem; width: 100%; box-sizing: border-box; }
+  textarea { height: 18rem; padding: 0.5rem; }
+  pre { background: #f4f4f4; padding: 0.5rem; min-height: 4rem; white-space: pre-wrap; }
+  .controls { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+  #ending { color: #555; }
+</style>
+</head>
+<body>
+<h1>kava playground</h1>
+<p>Each Run compiles the program in your browser and runs it on kava's VM. A loop that never ends freezes the tab.</p>
+<div class="controls">
+  <select id="programs"></select>
+  <button id="run" disabled>Run</button>
+  <span id="ending">loading the compiler…</span>
+</div>
+<textarea id="source" spellcheck="false"></textarea>
+<pre id="output"></pre>
+<script src="playground.bc.wasm.js"></script>
+<script type="module" src="playground.js"></script>
+</body>
+</html>

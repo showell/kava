@@ -1,0 +1,36 @@
+-- browser_based_playground/build.shale: the playground page, assembled from
+-- the build the gate just made; the gate runs it last.
+--
+-- It writes _build/playground_site/: index.html and playground.js as they
+-- are, wasm_of_ocaml's loader and its assets folder, and programs.js, the
+-- editor's starting programs from kava_programs/playground/, each titled by
+-- its first line's comment. Any static server can serve the folder.
+
+const WHO = "build.shale"
+const BUILT = "_build/default/browser_based_playground"
+const SITE = "_build/playground_site"
+const PROGRAMS = "kava_programs/playground"
+
+function programs_module()
+  local items = {}
+  for p in glob(PROGRAMS .. "/*.kava") do
+    local text = read(p)
+    local first = lines(text)[1]
+    if not starts_with(first, "// ") then fail(WHO .. ": " .. p .. " has no first line `// <title>`") end
+    push(items, "  { title: " .. json_write(sub(first, 4, #first)) .. ", source: " .. json_write(text) .. " },")
+  end
+  if #items == 0 then fail(WHO .. ": " .. PROGRAMS .. " holds no program") end
+  return "export const PROGRAMS = [\n" .. join(items, "\n") .. "\n];\n"
+end
+
+if exists(SITE) then remove_tree(SITE) end
+mkdir(SITE .. "/playground.bc.wasm.assets")
+copy(BUILT .. "/playground.bc.wasm.js", SITE .. "/playground.bc.wasm.js")
+local assets = glob(BUILT .. "/playground.bc.wasm.assets/*")
+if #assets == 0 then fail(WHO .. ": " .. BUILT .. "/playground.bc.wasm.assets holds nothing") end
+for p in assets do
+  local parts = split(p, "/")
+  copy(p, SITE .. "/playground.bc.wasm.assets/" .. parts[#parts])
+end
+for f in {"index.html", "playground.js"} do copy("browser_based_playground/" .. f, SITE .. "/" .. f) end
+create(SITE .. "/programs.js", programs_module())

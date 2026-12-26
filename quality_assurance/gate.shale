@@ -30,14 +30,14 @@ function kava(args)
   return run(argv, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava compiler the build just made"})
 end
 
-local build = run({"dune", "build", "--root", "."}, {timeout_ms = 300000, tail = 40})
+local build = run({real("opam:bin") .. "/dune", "build", "--root", "."}, {timeout_ms = 300000, tail = 40, env = {PATH = real("opam:bin") .. ":/usr/bin:/bin", OPAM_SWITCH_PREFIX = real("opam:.")}, want = "gate: the opam switch's dune, which builds wasm_of_ocaml's playground"})
 if build.ended ~= "exit" or build.code ~= 0 then
   print(build.out)
   gate_fail("the build failed")
 end
 ok("the build, warnings as errors (" .. build.ms .. " ms)")
 
-for pattern in {"compiler_layers/**/*.ml*", "command_line_tools/*.ml*"} do
+for pattern in {"compiler_layers/**/*.ml*", "command_line_tools/*.ml*", "browser_based_playground/*.ml*"} do
   local found = glob(pattern)
   if #found == 0 then gate_fail(pattern .. " matches no file; the lint would check nothing") end
   for p in found do
@@ -89,6 +89,26 @@ ok("each program beside its oracles")
 
 mkdir(OUT)
 
+local sources = {}
+for stem in programs do push(sources, stem .. ".kava") end
+local page_argv = {"node", "browser_based_playground/run_under_node.mjs", real("_build/default/browser_based_playground"), real(OUT)}
+for s in sources do push(page_argv, s) end
+local paged = run(page_argv, {timeout_ms = 60000, whole = 100000, want = "gate: the playground's wasm under node"})
+if paged.ended ~= "exit" or paged.code ~= 0 then
+  print(paged.out)
+  gate_fail("the playground's wasm failed under node")
+end
+
+function held_on_page(source, name, code, wanted)
+  local status = read(OUT .. "/" .. name .. ".page_status")
+  local text = read(OUT .. "/" .. name .. ".page")
+  if status ~= tostring(code) or text ~= wanted then
+    print("wanted status " .. code .. ":\n" .. wanted .. "got status " .. status .. ":\n" .. text)
+    gate_fail(source .. " on the playground page")
+  end
+  return nil
+end
+
 function held(what, r, code, wanted)
   if r.ended ~= "exit" or r.code ~= code or r.out ~= wanted then
     print("wanted exit " .. code .. ":\n" .. wanted .. "got " .. r.ended .. " " .. tostring(r.code) .. ":\n" .. r.out)
@@ -104,6 +124,7 @@ for stem in programs do
   end
   if has_key(have, stem .. ".refused") then
     local refused = read(stem .. ".refused")
+    held_on_page(source, re_find(stem, "[^/]+$").text, REFUSED_EXIT, refused)
     for target in {"vm", "wasm", "x86"} do
       held(source .. " refused on " .. target, kava({target, source, OUT .. "/refused"}), REFUSED_EXIT, refused)
     end
@@ -121,9 +142,18 @@ for stem in programs do
     held(source .. " to vm", kava({"vm", source, vm}), 0, "")
     held(source .. " to wasm", kava({"wasm", source, wasm}), 0, "")
     held(source .. " to x86", kava({"x86", source, x86}), 0, "")
+    held_on_page(source, name, code, wanted)
     held(source .. " on the vm", run({"_build/default/command_line_tools/kava_vm.exe", vm}, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava VM the build just made"}), code, wanted)
     held(source .. " on wasm", whole_run({"wasmtime", wasm}), code, wanted)
     held(source .. " on x86", run({"./" .. x86}, {timeout_ms = 60000, whole = 1000000, want = "gate: the x86 executable kava just wrote"}), code, wanted)
   end
 end
-ok("every program held to its oracles on vm, wasm and x86")
+ok("every program held to its oracles on vm, wasm, x86 and the playground page")
+
+local site = run({"shale", "browser_based_playground/build.shale"}, {timeout_ms = 60000, tail = 20, want = "gate: the playground page's assembly"})
+if site.ended ~= "exit" or site.code ~= 0 then
+  print(site.out)
+  gate_fail("the playground page failed to assemble")
+end
+ok("the playground page assembled in _build/playground_site/")
+

@@ -1,0 +1,6 @@
+(executable
+ (name playground)
+ (modes wasm)
+ (wasm_of_ocaml
+  (compilation_mode whole_program))
+ (libraries lex parse check vm js_of_ocaml))

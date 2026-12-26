@@ -15,6 +15,14 @@ targets: x86-64 executables, wasm, and kava's own VM.
   prints) and a `.refused` (the compiler's refusal), plus a `.trap` (how it
   ends) when it traps and a `.tokens` (the lexer's output) when the lexer is
   under test. The gate refuses any other file there.
+- `browser_based_playground/`: the playground page, which compiles the edited
+  program in the browser and runs it on the VM: `playground.ml` (the layers
+  linked for the page, built to wasm by wasm_of_ocaml), `index.html` and
+  `playground.js`. The gate holds the page's wasm to every program's oracles
+  under node and assembles the page in `_build/playground_site/`. Each
+  program in `kava_programs/playground/` starts with a `// <title>` line.
+- Building needs the opam switch the gate names (dune 3.17 or later,
+  wasm_of_ocaml, js_of_ocaml), wasmtime and node.
 - `quality_assurance/`: `gate.shale`, the one gate every commit passes:
   `shale quality_assurance/gate.shale`. Each `ok` line it prints names one
   thing it holds.
