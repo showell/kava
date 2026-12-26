@@ -10,6 +10,14 @@ language, so I reserve the right to make rules kind of on the fly." A rule
 here holds until Steve changes it; a change lands as a commit that names
 it, with the tests that held the old rule changed in the same commit.
 
+kava and Shale are complementary (Steve, 12-26: "I've been enormously
+happy with shale, so it should influence our language design to some
+degree. I also want Shale and Kava to be somewhat complementary."). Shale
+is for one-off programs and short scripts in the Linux shell, so it
+favors convenience; kava is for long-running, fast programs such as
+animations, so it plays nice with the browser, and may one day have GPU
+features.
+
 ## Types determine everything
 
 Steve, 12-26: "the one thing we absolutely need in WORKING.md is the mantra
@@ -140,6 +148,19 @@ with 8 as a caution"; Steve added the tenth later that day):
   a closed variant; the fragile-match warning (4) is an error in every
   library's flags (the root `dune` file), so a new constructor in a later column makes the build
   name every match that must decide.
+- **`const` and `let` each say what is true** (12-26, choosing Zig's
+  rule with JS's spelling: "I agree with the zig approach"). A `const` is
+  never assigned again, and a `let` must be: a `let` that nothing
+  assigns again is refused, so each binding has one right word. `const`
+  holds the binding, not what it refers to; whether an array's contents
+  can change waits for ownership. Steve: "The advantage of const/let in
+  JS is that you can state clearly that a value never changes with
+  `const` and thus freeze that intent in a program." And: "We don't mind
+  inconveniencing agents with a slighly unorthodox rule here, as long as
+  the rule is coherent."
+- **Each column brings a playground program** (12-26: "yeah, that's a
+  good idea. We should be able to have some nice little programs before
+  we get to the canvas-based stuff.").
 - **Programs drive the columns** (12-26: "yes, programs drive the
   columns"). Steve, 12-15: "If none of our benchmark programs or
   playground programs or soccer/campfire/queens examples motivate the need
