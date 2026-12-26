@@ -30,21 +30,22 @@ grows as Steve decides; nothing is written here ahead of a decision.
   before it, so a reach across layers fails the build.
 - **Expected outputs are written by hand; one gate holds all three
   targets to them** (12-26: "yes, hand-written expected outputs, one gate
-  for all three"). A column program's expected output is written by a
-  person who knows what the program means, never captured from a run; the
-  gate runs it on wasm, x86 and the VM and holds each to it byte for byte.
-  A program outside the built columns has a hand-written expected refusal.
-- **Tests live under the column that retires them** (12-26: "yes, tests
-  live under the column that retires them"). A test that states permanent
-  meaning (the lexer's tokens, the parse tree, a hand-written output, a
-  refusal of what kava will never have) is permanent; Steve, on the
-  lexer's oracle: it "will probably remain intact for the duration of the
-  project, because it's so inexpensive. And it's useful for any bugs in
-  the lexer to cause fast failures." Every other test (a "not built yet"
-  refusal, a bootstrap test, a dump of an intermediate form, a pin of an
-  undecided representation) lives in a folder named for the column whose
-  landing retires it, and the gate fails while a built column's folder
-  holds any.
+  for all three"). A program's expected output is written by a person who
+  knows what the program means, never captured from a run; the gate runs
+  it on wasm, x86 and the VM and holds each to it byte for byte.
+- **Cruft costs more than building; nothing is pending** (12-26: "Resist
+  the temptation to have \"pending\" at all. You vastly underestimate how
+  much more costly cruft is versus building. Cruft weighs us down over and
+  over again. We should not have build stuff that is pending. We should not
+  quasi-retire stuff. We should not have ratchets like 37 out of 53
+  passing."). Every test passes, and every test states what kava is.
+  There is no test of a gap, no folder of tests waiting on a column, and
+  no count of passing tests. A test whose reason ends is deleted in the
+  commit that ends it. Some tests are cheap and meaningful for the
+  project's whole life; Steve, on the lexer's oracle: it "will probably
+  remain intact for the duration of the project, because it's so
+  inexpensive. And it's useful for any bugs in the lexer to cause fast
+  failures."
 - **No comments in OCaml; comments in kava test programs** (12-26: "yes,
   no comments in OCaml. Let's allow comments in kava test programs from
   day one. I think that's the right balance."). Steve, 12-18: "A module's
