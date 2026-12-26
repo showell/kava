@@ -80,6 +80,13 @@ grows as Steve decides; nothing is written here ahead of a decision.
   in every way JS solves it." Each column is named for the program that
   motivates it and builds only what that program needs; fib's needs set
   the order after the first column. GOALS.md holds the programs.
+- **Programs live under kava_programs/, flat, each beside its oracles**
+  (12-26: "yes, start flat for sure. Certainly the playground should stay
+  flat."). `kava_programs/corpus/` holds the test programs and
+  `kava_programs/playground/` the playground's; a program's oracles sit
+  beside it (`j_eleven.kava`, its hand-written `j_eleven.out`, its
+  `j_eleven.tokens`), so they move and go together, and a gate finds a
+  program without its oracle or an oracle without its program.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.

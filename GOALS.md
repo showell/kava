@@ -8,7 +8,13 @@ the VM's opcodes). Steve, 12-26:
   playground or a benchmark, but it's a program that always needs to
   run."
 - **Playground programs.** "We need all of our playground programs to run
-  (eventually)."
+  (eventually)." They are copied over from day one and double as the
+  first refusal tests (Steve 12-26: "I want the playground programs to
+  double as our refusal tests at first. All 21 programs should be refused
+  as soon as your parser hits a keyword that we don't recognize."). Each
+  has its hand-written expected outcome beside it: today a refusal at its
+  first unrecognized keyword, and its output once the columns it needs
+  land. The playground stays flat.
 - **Benchmarks.** "We will eventually run benchmarks against Roc. Do not
   invest in anything benchmark-related until we pass major correctness
   milestones." That holds for folders too: there is none for benchmarks.
