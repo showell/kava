@@ -44,11 +44,17 @@ with 8 as a caution"):
 9. **A pass that gets complicated means a missing type.** When a pass
    juggles two shapes at once, the next layer is due, and its commit names
    the fact.
-10. **Data varies by program; conventions vary by machine** (12-26: "yes,
-    add it as principle 10"). Before a value goes into a tree or into
-    bytes, ask whether two valid programs could give it different values.
-    If not, it's a rule of the machine (a calling convention, a register, a
-    slot) and lives in that target's own definition.
+10. **Data varies by program; semantics hold on every machine; conventions
+    vary by machine** (12-26: "yes, reword principle 10 that way"). A fact
+    whose value can differ between two valid programs is data, and travels
+    in the checked tree. For any other fact, ask: if one backend chose
+    differently, would any program's behavior change (what it prints, its
+    trap messages, its exit status)? If yes, it's the language's meaning,
+    and lives once, above the backends (in check today). If no, it's that
+    backend's convention, and lives in its own definition; a convention may
+    never change a program's behavior. A thought experiment: a Python
+    backend would implement every semantic rule and inherit none of the
+    other backends' conventions.
 
 ## Steve's standing calls
 
