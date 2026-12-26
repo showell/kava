@@ -176,7 +176,8 @@ with 8 as a caution"; Steve added the tenth later that day):
   Shale script, `quality_assurance/gate.shale`, runs before every commit
   and push. It checks what the standing calls name, and each `ok` line it
   prints names one check; every program, refusals included, is held to its
-  hand-written oracles on all three targets. There are no tiers, no
+  hand-written oracles on all three targets and on the playground page's
+  wasm. There are no tiers, no
   stamps and no required lines in a commit message, which says what
   changed and why. Every gate result reported to
   Steve carries the gate's wall time (12-26: "develop the habit of
