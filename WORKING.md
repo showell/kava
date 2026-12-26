@@ -16,7 +16,7 @@ Steve, 12-26: "the one thing we absolutely need in WORKING.md is the mantra
 that "Types determine everything." We **have** to get the types correct." And: "the most important message is
 to always be thoughtful about shapes." The principles below come from
 what other OCaml compilers learned (agreed 12-26: "yes, record all nine,
-with 8 as a caution"):
+with 8 as a caution"; Steve added the tenth later that day):
 
 1. **A distinct type per phase.** A phase's output type holds exactly what
    that phase knows. A tree is never filled in over time: no field is an
@@ -64,8 +64,7 @@ with 8 as a caution"):
   again here. kava-compiler stays as a reference to crib from carefully
   and with discipline; nothing comes over without a design of its own.
 - **A column runs end to end on all three targets.** The targets are wasm,
-  x86 and the VM's opcodes; the language of the compiler is OCaml. The
-  first column's program is `test_programs/j11_i64.kava`.
+  x86 and the VM's opcodes; the language of the compiler is OCaml.
 - **Types grow column by column** (12-26: "Yes, we need to grow column by
   column. The row-by-row philosophy simply didn't work out once we hit the
   middle layer."). Each layer's types hold only what the built columns
@@ -139,7 +138,7 @@ with 8 as a caution"):
 - **Explicit over convenient** (12-26: "yes"). Steve, 12-10: "I prefer
   explicitness over convenience." No polymorphic variants; each family is
   a closed variant; the fragile-match warning (4) is an error in every
-  library's flags, so a new constructor in a later column makes the build
+  library's flags (the root `dune` file), so a new constructor in a later column makes the build
   name every match that must decide.
 - **Programs drive the columns** (12-26: "yes, programs drive the
   columns"). Steve, 12-15: "If none of our benchmark programs or
@@ -151,12 +150,9 @@ with 8 as a caution"):
   the order after the first column. GOALS.md holds the programs.
 - **Programs live under kava_programs/, flat, each beside its oracles**
   (12-26: "yes, start flat for sure. Certainly the playground should stay
-  flat."). `kava_programs/test_programs/` holds the test programs,
-  `kava_programs/playground_targets/` the playground programs still to run,
-  and `kava_programs/playground/` the ones the playground page offers; a program's oracles sit
-  beside it (`j11_i64.kava`, its hand-written `j11_i64.out`, its
-  `j11_i64.tokens`), so they move and go together, and a gate finds a
-  program without its oracle or an oracle without its program.
+  flat."). A program's oracles sit beside it, so they move and go
+  together, and the gate finds a program without its oracle or an oracle
+  without its program. README.md names the folders and the oracles.
 - **Test programs are sized to stay stable; tests come first** (12-26:
   "We always want to think about the granularity of our corpus programs.
   If programs get too big, they create lots of churn. Tons of tiny
@@ -177,10 +173,10 @@ with 8 as a caution"):
   question is whether the change builds anything the column's program
   doesn't need. The brief is below.
 - **One fast gate, no ceremony** (12-26: "Yes, avoid gate ceremony."). One
-  Shale script runs before every commit and push. It checks what the
-  standing calls name: the build with warnings as errors, the no-comments
-  lint, each program beside its oracles, and every column program on the
-  three targets against its hand-written output. There are no tiers, no
+  Shale script, `quality_assurance/gate.shale`, runs before every commit
+  and push. It checks what the standing calls name, and each `ok` line it
+  prints names one check; every program, refusals included, is held to its
+  hand-written oracles on all three targets. There are no tiers, no
   stamps and no required lines in a commit message, which says what
   changed and why. Every gate result reported to
   Steve carries the gate's wall time (12-26: "develop the habit of
@@ -246,7 +242,7 @@ The column's program is named, in full. The reviewer lists every constructor, fi
 - Every test passes and states what kava is. A test of a gap, a waiting test, or a count is a finding.
 - Each expected output was written by hand. The reviewer checks each one against the program's meaning, by reading the program, not by running anything.
 - Each oracle sits next to its program, and nothing is orphaned.
-- Each playground target's expected refusal names the right place and the right first unrecognized keyword.
+- Each playground target's expected refusal names the right place and the first thing kava doesn't recognize.
 - A test whose reason has ended is deleted in this commit.
 
 #### 6. The fact behind it

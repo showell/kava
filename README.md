@@ -7,10 +7,16 @@ targets: x86-64 executables, wasm, and kava's own VM.
   check, then the vm, wasm and x86 backends.
 - `command_line_tools/`: `kava`, the compiler's command, and `kava_vm`, the
   VM's runner.
-- `kava_programs/`: every kava program, each beside its expected outcome:
-  `test_programs/`, `playground/` (what the playground page offers) and
-  `playground_targets/` (playground programs that don't run yet).
+- `kava_programs/`: every kava program, flat in one of three folders:
+  `test_programs/` (what kava is: each program states a rule it holds),
+  `playground/` (what the playground page offers) and `playground_targets/`
+  (playground programs that don't run yet). Each program sits beside its
+  hand-written oracles, sharing its name: exactly one of a `.out` (what it
+  prints) and a `.refused` (the compiler's refusal), plus a `.trap` (how it
+  ends) when it traps and a `.tokens` (the lexer's output) when the lexer is
+  under test. The gate refuses any other file there.
 - `quality_assurance/`: `gate.shale`, the one gate every commit passes:
-  `shale quality_assurance/gate.shale`.
+  `shale quality_assurance/gate.shale`. Each `ok` line it prints names one
+  thing it holds.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
