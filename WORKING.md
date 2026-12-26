@@ -206,6 +206,17 @@ with 8 as a caution"; Steve added the tenth later that day):
 - **Work on main** (12-26: "Always work on master by default."; then,
   on GitHub's default branch: "you can keep it main, I don't really
   care. I forgot GH changed the default.").
+- **Pull the andon cord** (12-26, from Toyota's line: anyone who sees a
+  defect stops the line). Anyone working on kava may stop the work in
+  front of them the moment something is wrong: a gate result that
+  surprises, a fact found living in two places, a type that can represent
+  nonsense, a slip in process, or a call of Steve's that the work seems to
+  contradict. Pulling it is never a failure; letting a defect travel
+  downstream is. The line restarts only after the root cause is fixed, or
+  turned into an enforcement (a type, a gate, a lint), so the same defect
+  can't come back. A cord pulled for a question goes to Steve as one
+  question; a cord pulled for a defect is fixed in that same turn, or
+  queued before anything else moves.
 - **Check in at will, block only without a clear path** (12-26: "You can
   check in with me any time but you don't have to block on me when you
   have a clear path."). Within a column the session sets its own
