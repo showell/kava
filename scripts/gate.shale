@@ -25,9 +25,9 @@ function whole_run(argv)
 end
 
 function kava(args)
-  local argv = {"dune", "exec", "--root", ".", "--no-build", "--", "bin/kava.exe"}
+  local argv = {"_build/default/bin/kava.exe"}
   for a in args do push(argv, a) end
-  return whole_run(argv)
+  return run(argv, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava compiler the build just made"})
 end
 
 local build = run({"dune", "build", "--root", "."}, {timeout_ms = 300000, tail = 40})
@@ -108,7 +108,7 @@ for stem in programs do
     held(source .. " to vm", kava({"vm", source, vm}), 0, "")
     held(source .. " to wasm", kava({"wasm", source, wasm}), 0, "")
     held(source .. " to x86", kava({"x86", source, x86}), 0, "")
-    held(source .. " on the vm", whole_run({"dune", "exec", "--root", ".", "--no-build", "--", "bin/kava_vm.exe", vm}), code, wanted)
+    held(source .. " on the vm", run({"_build/default/bin/kava_vm.exe", vm}, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava VM the build just made"}), code, wanted)
     held(source .. " on wasm", whole_run({"wasmtime", wasm}), code, wanted)
     held(source .. " on x86", run({"./" .. x86}, {timeout_ms = 60000, whole = 1000000, want = "gate: the x86 executable kava just wrote"}), code, wanted)
   end
