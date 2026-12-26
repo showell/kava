@@ -1,5 +1,6 @@
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
-type routine = Print_i64 | Print_u64 | Trap of Check.trap
+type channel = Line | Bare
+type routine = Digits of (Check.signedness * channel) | Trap of Check.trap
 type callee = Routine of routine | Defined of int
 type label =
   | Digit_loop
@@ -11,6 +12,7 @@ type label =
   | Loop_exit of int
   | Divides of int
   | Divided of int
+  | Passed of int
 type condition =
   | Always
   | Overflow
@@ -22,6 +24,9 @@ type condition =
   | Less
   | Below
   | Above_or_equal
+  | Less_or_equal
+  | Above
+  | Below_or_equal
 type slot = Slot of int
 
 type instr =
@@ -49,7 +54,8 @@ type instr =
   | Pop of reg
   | Store_dl_at_rsi
   | Lea_stack of reg * int
-  | Lea_message of reg * Check.trap
+  | Load_stack of reg * int
+  | Lea_message of reg * string
   | Jump of condition * label
   | Trap_if of condition * Check.trap
   | Here of label
@@ -58,8 +64,8 @@ type instr =
   | Syscall
 
 type entry = Main | Entry of callee
-type program = { blocks : (entry * instr list) list; messages : (Check.trap * string) list }
-type place = Callee of callee | Inner of label | Message of Check.trap
+type program = { blocks : (entry * instr list) list; messages : string list }
+type place = Callee of callee | Inner of label | Message of string
 
 let buffer_bytes = 32
 
@@ -125,7 +131,7 @@ and expr next = function
   | Check.Arithmetic s -> arithmetic next s
   | Check.Choose { condition; chosen; otherwise } ->
       let k = next in
-      let test, next = unless_less (next + 1) condition (Otherwise k) in
+      let test, next = unless (next + 1) condition (Otherwise k) in
       let chosen, next = expr next chosen in
       let otherwise, next = expr next otherwise in
       ( test
@@ -135,15 +141,32 @@ and expr next = function
         @ [ Here (Joined k) ],
         next )
 
-and unless_less next (Check.Less (left, right)) label =
-  let at_least =
-    match Check.signedness (Check.arithmetic_integer left) with
-    | Check.Unsigned -> Above_or_equal
-    | Check.Signed -> Greater_or_equal
-  in
+and unless next (Check.Compare (relation, left, right)) label =
+  let integer = Check.arithmetic_integer left in
   let left, next = arithmetic next left in
   let right, next = arithmetic next right in
-  (pair left right @ [ Cmp (Rax, Rcx); Jump (at_least, label) ], next)
+  (pair left right @ [ Cmp (Rax, Rcx); Jump (holding integer (negated relation), label) ], next)
+
+and negated = function
+  | Check.Less -> Check.Greater_equal
+  | Check.Less_equal -> Check.Greater
+  | Check.Greater -> Check.Less_equal
+  | Check.Greater_equal -> Check.Less
+  | Check.Equal -> Check.Not_equal
+  | Check.Not_equal -> Check.Equal
+
+and holding integer relation =
+  match (Check.signedness integer, relation) with
+  | (Check.Signed | Check.Unsigned), Check.Equal -> Equal
+  | (Check.Signed | Check.Unsigned), Check.Not_equal -> Not_zero
+  | Check.Signed, Check.Less -> Less
+  | Check.Unsigned, Check.Less -> Below
+  | Check.Signed, Check.Less_equal -> Less_or_equal
+  | Check.Unsigned, Check.Less_equal -> Below_or_equal
+  | Check.Signed, Check.Greater -> Greater
+  | Check.Unsigned, Check.Greater -> Above
+  | Check.Signed, Check.Greater_equal -> Greater_or_equal
+  | Check.Unsigned, Check.Greater_equal -> Above_or_equal
 
 let in_order lower next items =
   List.fold_left
@@ -156,21 +179,34 @@ let store next local value =
   let code, next = expr next value in
   (code @ [ Store (slot local, Rax) ], next)
 
+let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
+let write_text text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, 2L); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
+
 let step next = function
   | Check.Print_line e ->
       let code, next = expr next e in
-      let routine =
-        match Check.signedness (Check.expr_integer e) with Check.Unsigned -> Print_u64 | Check.Signed -> Print_i64
-      in
-      (code @ [ Call (Routine routine) ], next)
+      (code @ [ Call (Routine (Digits (Check.signedness (Check.expr_integer e), Line))) ], next)
   | Check.Assign { local; value } -> store next local value
+  | Check.Expect { at; relation; actual; expected } ->
+      let integer = Check.arithmetic_integer actual in
+      let k = next in
+      let actual, next = arithmetic (next + 1) actual in
+      let expected, next = arithmetic next expected in
+      let shown offset = [ Load_stack (Rax, offset); Call (Routine (Digits (Check.signedness integer, Bare))) ] in
+      let piece = function Check.Text text -> write_text text | Check.Got -> shown 0 | Check.Expected -> shown 8 in
+      ( pair actual expected
+        @ [ Cmp (Rax, Rcx); Jump (holding integer relation, Passed k); Push Rcx; Push Rax ]
+        @ List.concat_map piece (Check.expect_message at relation)
+        @ exit_with Check.failure_status
+        @ [ Here (Passed k) ],
+        next )
 
 let statement next = function
   | Check.Bind { local; init } -> store next local init
   | Check.Step s -> step next s
   | Check.While { condition; body } ->
       let k = next in
-      let test, next = unless_less (next + 1) condition (Loop_exit k) in
+      let test, next = unless (next + 1) condition (Loop_exit k) in
       let body, next = in_order step next body in
       ( [ Here (Loop_top k) ]
         @ test
@@ -180,31 +216,35 @@ let statement next = function
 
 let statements main = fst (in_order statement 0 main)
 
-let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
+let digits (signedness, channel) =
+  let fd, start =
+    match channel with
+    | Line -> (1L, [ Dec Rsi; Mov_imm (Rdx, 10L); Store_dl_at_rsi ])
+    | Bare -> (2L, [])
+  in
+  let digit_loop =
+    match signedness with
+    | Check.Signed ->
+        [ Here Digit_loop; Cqo; Idiv Rcx; Test (Rdx, Rdx); Jump (Not_negative, Digit_positive); Neg Rdx;
+          Here Digit_positive; Add_imm (Rdx, 48); Dec Rsi; Store_dl_at_rsi;
+          Test (Rax, Rax); Jump (Not_zero, Digit_loop);
+          Test (Rdi, Rdi); Jump (Not_negative, Positive);
+          Dec Rsi; Mov_imm (Rdx, 45L); Store_dl_at_rsi; Here Positive ]
+    | Check.Unsigned ->
+        [ Here Digit_loop; Zero Rdx; Div Rcx; Add_imm (Rdx, 48); Dec Rsi; Store_dl_at_rsi;
+          Test (Rax, Rax); Jump (Not_zero, Digit_loop) ]
+  in
+  [ Sub_imm (Rsp, buffer_bytes); Lea_stack (Rsi, buffer_bytes) ]
+  @ start
+  @ (match signedness with Check.Signed -> [ Mov (Rdi, Rax) ] | Check.Unsigned -> [])
+  @ [ Mov_imm (Rcx, 10L) ]
+  @ digit_loop
+  @ [ Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
+      Mov_imm (Rax, 1L); Mov_imm (Rdi, fd); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
 
-let print_i64 =
-  [ Sub_imm (Rsp, buffer_bytes); Lea_stack (Rsi, buffer_bytes); Dec Rsi;
-    Mov_imm (Rdx, 10L); Store_dl_at_rsi; Mov (Rdi, Rax); Mov_imm (Rcx, 10L);
-    Here Digit_loop; Cqo; Idiv Rcx; Test (Rdx, Rdx); Jump (Not_negative, Digit_positive); Neg Rdx;
-    Here Digit_positive; Add_imm (Rdx, 48); Dec Rsi; Store_dl_at_rsi;
-    Test (Rax, Rax); Jump (Not_zero, Digit_loop);
-    Test (Rdi, Rdi); Jump (Not_negative, Positive);
-    Dec Rsi; Mov_imm (Rdx, 45L); Store_dl_at_rsi;
-    Here Positive; Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
-    Mov_imm (Rax, 1L); Mov_imm (Rdi, 1L); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
+let channels = [ (Check.Signed, Line); (Check.Unsigned, Line); (Check.Signed, Bare); (Check.Unsigned, Bare) ]
 
-let print_u64 =
-  [ Sub_imm (Rsp, buffer_bytes); Lea_stack (Rsi, buffer_bytes); Dec Rsi;
-    Mov_imm (Rdx, 10L); Store_dl_at_rsi; Mov_imm (Rcx, 10L);
-    Here Digit_loop; Zero Rdx; Div Rcx; Add_imm (Rdx, 48); Dec Rsi; Store_dl_at_rsi;
-    Test (Rax, Rax); Jump (Not_zero, Digit_loop);
-    Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
-    Mov_imm (Rax, 1L); Mov_imm (Rdi, 1L); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
-
-let trap_routine messages trap =
-  [ Mov_imm (Rax, 1L); Mov_imm (Rdi, 2L); Lea_message (Rsi, trap);
-    Mov_imm (Rdx, Int64.of_int (String.length (List.assoc trap messages))); Syscall ]
-  @ exit_with (Check.trap_status trap)
+let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
 let kava_function f =
   let returns, _ = expr 0 f.Check.returns in
@@ -215,16 +255,16 @@ let kava_function f =
   @ [ Dec Rbx; Mov (Rsp, Rbp); Pop Rbp; Ret ]
 
 let lower ({ Check.functions; main } as checked) =
-  let messages = List.map (fun t -> (t, Check.trap_text t)) Check.traps in
+  let messages = Check.texts checked in
   {
     blocks =
       [ ( Main,
           [ Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.main_locals checked); Zero Rbx ]
           @ statements main
           @ exit_with 0 );
-        (Entry (Routine Print_i64), print_i64);
-        (Entry (Routine Print_u64), print_u64) ]
-      @ List.map (fun (t, _) -> (Entry (Routine (Trap t)), trap_routine messages t)) messages
+      ]
+      @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
+      @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Check.traps
       @ List.map (fun f -> (Entry (Defined (Check.Func.index f.Check.id)), kava_function f)) functions;
     messages;
   }
@@ -239,6 +279,9 @@ let condition_code = function
   | Greater_or_equal -> Some 0x8d
   | Equal -> Some 0x84
   | Greater -> Some 0x8f
+  | Less_or_equal -> Some 0x8e
+  | Above -> Some 0x87
+  | Below_or_equal -> Some 0x86
   | Below -> Some 0x82
   | Above_or_equal -> Some 0x83
   | Less -> Some 0x8c
@@ -361,6 +404,13 @@ let instruction locate start i =
         byte 0x88;
         byte (0x10 lor number Rsi);
         None
+    | Load_stack (reg, disp) ->
+        byte rex_w;
+        byte 0x8b;
+        byte (0x84 lor (number reg lsl 3));
+        byte 0x24;
+        int32 disp;
+        None
     | Lea_stack (reg, disp) ->
         byte rex_w;
         byte 0x8d;
@@ -368,11 +418,11 @@ let instruction locate start i =
         byte 0x24;
         int32 disp;
         None
-    | Lea_message (reg, trap) ->
+    | Lea_message (reg, text) ->
         byte rex_w;
         byte 0x8d;
         byte (0x05 lor (number reg lsl 3));
-        relative_to (Message trap)
+        relative_to (Message text)
     | Jump (condition, label) -> jump condition (Inner label)
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
@@ -407,7 +457,7 @@ let inner_labels start instrs =
           | Here label -> (label, at) :: found
           | Mov_imm _ | Mov _ | Load _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
           | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
-          | Store_dl_at_rsi | Lea_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
+          | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
           | Syscall ->
               found
         in
@@ -426,7 +476,7 @@ let encode { blocks; messages } =
   in
   let placed, _ =
     List.fold_left
-      (fun (found, at) (t, text) -> ((t, at) :: found, at + String.length text))
+      (fun (found, at) text -> ((text, at) :: found, at + String.length text))
       ([], code_end) messages
   in
   let code = Buffer.create 256 in
@@ -440,7 +490,7 @@ let encode { blocks; messages } =
       in
       List.iter (fun i -> Buffer.add_string code (instruction locate (Buffer.length code) i)) instrs)
     blocks;
-  List.iter (fun (_, text) -> Buffer.add_string code text) messages;
+  List.iter (fun text -> Buffer.add_string code text) messages;
   let total = headers + Buffer.length code in
   let elf = Buffer.create total in
   let u16 n = Buffer.add_uint16_le elf n in

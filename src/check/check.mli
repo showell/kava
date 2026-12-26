@@ -48,13 +48,20 @@ val largest : integer -> value
 val least : integer -> value
 val value_text : value -> string
 type operator = Add | Subtract | Multiply | Divide | Remainder
+type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
+type position = { line : int; column : int }
 
 type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
-and comparison = Less of arithmetic * arithmetic
+and comparison = Compare of relation * arithmetic * arithmetic
 
-type step = Print_line of expr | Assign of { local : Local.t; value : expr }
+type step =
+  | Print_line of expr
+  | Assign of { local : Local.t; value : expr }
+  | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
+
+type piece = Text of string | Got | Expected
 
 type statement =
   | Bind of { local : Local.t; init : expr }
@@ -68,6 +75,10 @@ type trap = Overflow of integer | Division_by_zero | Call_too_deep
 val traps : trap list
 val trap_text : trap -> string
 val trap_status : trap -> int
+val failure_status : int
+val position_text : position -> string
+val position_of : Parse.position -> position
+val expect_message : position -> relation -> piece list
 val depth_limit : int
 val arithmetic_integer : arithmetic -> integer
 val expr_integer : expr -> integer
@@ -88,6 +99,7 @@ type refusal =
   | Return_not_i64 of Parse.name
   | Zero_divisor of Parse.position
 
+val texts : checked -> string list
 val main_locals : checked -> int
 val function_locals : func -> int
 val run : Parse.program -> (checked, refusal) result

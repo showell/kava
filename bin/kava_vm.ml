@@ -12,7 +12,12 @@ let () =
               print_string printed;
               flush stdout;
               prerr_string (Check.trap_text trap);
-              exit (Check.trap_status trap)))
+              exit (Check.trap_status trap)
+          | Vm.Failed (printed, message) ->
+              print_string printed;
+              flush stdout;
+              prerr_string message;
+              exit Check.failure_status))
   | _ ->
       prerr_string "usage: kava_vm FILE\n";
       exit 2

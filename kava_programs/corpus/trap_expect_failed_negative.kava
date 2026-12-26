@@ -1,0 +1,3 @@
+let zero: i32 = 0;
+let minus_one: i32 = zero - 1;
+expect minus_one > 0;

@@ -1,4 +1,4 @@
-let at { Lex.line; column } = Printf.sprintf "(line %d, column %d)" line column
+let at position = Check.position_text (Check.position_of position)
 let refused what position = Printf.sprintf "kava: refused: %s %s\n" what (at position)
 
 let lex_refusal = function

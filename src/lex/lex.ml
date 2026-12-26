@@ -8,6 +8,11 @@ type punctuation =
   | Slash
   | Percent
   | Less
+  | Less_equal
+  | Greater
+  | Greater_equal
+  | Double_equal
+  | Not_equal
   | Question
   | Colon
   | Semicolon
@@ -41,7 +46,7 @@ end = struct
 end
 
 type type_word = U8_word | U32_word | I32_word | U64_word | I64_word
-type kind = Let | Function | Return | While | Type of type_word | Name of string | Integer of Magnitude.t | Punctuation of punctuation
+type kind = Let | Function | Return | While | Expect | Type of type_word | Name of string | Integer of Magnitude.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
 type unbuilt = Const
@@ -60,6 +65,11 @@ let punctuation_text = function
   | Slash -> "/"
   | Percent -> "%"
   | Less -> "<"
+  | Less_equal -> "<="
+  | Greater -> ">"
+  | Greater_equal -> ">="
+  | Double_equal -> "=="
+  | Not_equal -> "!="
   | Question -> "?"
   | Colon -> ":"
   | Semicolon -> ";"
@@ -80,6 +90,7 @@ let text = function
   | Function -> "function"
   | Return -> "return"
   | While -> "while"
+  | Expect -> "expect"
   | Type word -> type_word_text word
   | Name spelling -> spelling
   | Integer n -> Magnitude.to_string n
@@ -102,6 +113,7 @@ let word spelling at =
   | "function" -> Ok Function
   | "return" -> Ok Return
   | "while" -> Ok While
+  | "expect" -> Ok Expect
   | "u8" -> Ok (Type U8_word)
   | "u32" -> Ok (Type U32_word)
   | "u64" -> Ok (Type U64_word)
@@ -124,7 +136,12 @@ let run source =
       | '/' when i + 1 < length && source.[i + 1] = '/' ->
           let stop = line_end source i in
           go stop line (column + stop - i) acc
+      | '=' when i + 1 < length && source.[i + 1] = '=' -> take (i + 2) (Punctuation Double_equal)
+      | '<' when i + 1 < length && source.[i + 1] = '=' -> take (i + 2) (Punctuation Less_equal)
+      | '>' when i + 1 < length && source.[i + 1] = '=' -> take (i + 2) (Punctuation Greater_equal)
+      | '!' when i + 1 < length && source.[i + 1] = '=' -> take (i + 2) (Punctuation Not_equal)
       | '=' -> single Equals
+      | '>' -> single Greater
       | '+' -> single Plus
       | '-' -> single Minus
       | '*' -> single Star

@@ -116,13 +116,20 @@ end = struct
 end
 
 type operator = Add | Subtract | Multiply | Divide | Remainder
+type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
+type position = { line : int; column : int }
 
 type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
-and comparison = Less of arithmetic * arithmetic
+and comparison = Compare of relation * arithmetic * arithmetic
 
-type step = Print_line of expr | Assign of { local : Local.t; value : expr }
+type step =
+  | Print_line of expr
+  | Assign of { local : Local.t; value : expr }
+  | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
+
+type piece = Text of string | Got | Expected
 
 type statement =
   | Bind of { local : Local.t; init : expr }
@@ -140,7 +147,31 @@ let trap_text = function
   | Division_by_zero -> "kava: division by zero\n"
   | Call_too_deep -> "kava: call stack too deep\n"
 
-let trap_status = function Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep -> 1
+let failure_status = 1
+let trap_status = function Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep -> failure_status
+let position_text { line; column } = Printf.sprintf "(line %d, column %d)" line column
+
+let relation_text = function
+  | Less -> "<"
+  | Less_equal -> "<="
+  | Greater -> ">"
+  | Greater_equal -> ">="
+  | Equal -> "=="
+  | Not_equal -> "!="
+
+let expect_message at relation =
+  [ Text ("kava: expect failed " ^ position_text at ^ ": got "); Got;
+    Text (", expected " ^ relation_text relation ^ " "); Expected; Text "\n" ]
+
+let relation_of = function
+  | Parse.Less -> Less
+  | Parse.Less_equal -> Less_equal
+  | Parse.Greater -> Greater
+  | Parse.Greater_equal -> Greater_equal
+  | Parse.Equal -> Equal
+  | Parse.Not_equal -> Not_equal
+
+let position_of at = { line = Parse.line_of at; column = Parse.column_of at }
 
 let operator_of = function
   | Parse.Add -> Add
@@ -184,6 +215,24 @@ type refusal =
   | Parameter_not_i64 of Parse.name
   | Return_not_i64 of Parse.name
   | Zero_divisor of Parse.position
+
+let step_texts = function
+  | Expect { at; relation; actual = _; expected = _ } ->
+      List.filter_map
+        (function Text text -> Some text | Got | Expected -> None)
+        (expect_message at relation)
+  | Print_line _ | Assign _ -> []
+
+let texts { main; functions = _ } =
+  let distinct = List.fold_left (fun found text -> if List.mem text found then found else found @ [ text ]) [] in
+  distinct
+  @@ List.map trap_text traps
+  @ List.concat_map
+      (function
+        | Step s -> step_texts s
+        | While { condition = _; body } -> List.concat_map step_texts body
+        | Bind _ -> [])
+      main
 
 let main_locals { main; functions = _ } =
   List.fold_left
@@ -293,11 +342,11 @@ and expr scope want = function
       let* otherwise = expr scope want otherwise in
       Ok (Choose { condition; chosen; otherwise })
 
-and comparison scope (Parse.Less (left, right)) =
+and comparison scope (Parse.Compare (relation, left, right)) =
   let typed want =
     let* left = arithmetic scope want left in
     let* right = arithmetic scope want right in
-    Ok (Less (left, right))
+    Ok (Compare (relation_of relation, left, right))
   in
   match arithmetic_type scope left with
   | Some want -> typed want
@@ -337,6 +386,24 @@ let step scope = function
           Ok (Print_line argument)
       | Some (Bound_function _) -> Error (Value_dropped callee)
       | Some (Bound_local _) | None -> Error (Unknown_function callee))
+  | Parse.Expect { at; relation; actual; expected } -> (
+      match arithmetic_type scope actual with
+      | None ->
+          let* _ = untyped (arithmetic scope I64 actual) (arithmetic_literal actual) in
+          Error (Untyped_literal at)
+      | Some want ->
+          let* actual = arithmetic scope want actual in
+          let* expected =
+            match expected with
+            | Parse.Operand (Parse.Integer { value; at }) ->
+                let* found = constant want value at in
+                Ok (Operand found)
+            | Parse.Operand (Parse.Variable _ | Parse.Call _) | Parse.Binary _ -> (
+                match arithmetic_type scope expected with
+                | Some _ -> arithmetic scope want expected
+                | None -> untyped (arithmetic scope want expected) (arithmetic_literal expected))
+          in
+          Ok (Expect { at = position_of at; relation = relation_of relation; actual; expected }))
   | Parse.Assign { target; value } -> (
       match lookup scope target with
       | Some (Bound_local local) ->

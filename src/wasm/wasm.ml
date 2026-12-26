@@ -1,6 +1,7 @@
 type valtype = I32 | I64
 type import = Fd_write | Proc_exit
-type routine = Print_i64 | Print_u64 | Trap of Check.trap
+type channel = Line | Bare
+type routine = Digits of (Check.signedness * channel) | Trap of Check.trap
 type func = Host of import | Own of routine | Kava of int
 type global = Depth
 
@@ -22,6 +23,11 @@ type instr =
   | I64_lt_s
   | I64_lt_u
   | I64_gt_s
+  | I64_gt_u
+  | I64_le_s
+  | I64_le_u
+  | I64_ge_s
+  | I64_ge_u
   | I64_ne
   | I64_rem_s
   | I64_div_s
@@ -33,6 +39,7 @@ type instr =
   | I32_or
   | I32_and
   | I32_wrap_i64
+  | I32_eqz
   | I32_store of int
   | I32_store8
   | Call of func
@@ -50,10 +57,9 @@ type body = { locals : valtype list; code : instr list }
 type wasm_module = {
   main : body;
   functions : (int * body) list;
-  print_i64 : body;
-  print_u64 : body;
+  digit_routines : ((Check.signedness * channel) * body) list;
   trap_routines : (Check.trap * body) list;
-  messages : (Check.trap * string) list;
+  messages : string list;
 }
 
 let iovec = 0l
@@ -62,12 +68,14 @@ let message_at = 48l
 let digits_end = message_at
 let scratch = [ I64; I64; I64 ]
 
-let message_offset messages trap =
+let message_offset messages wanted =
   let rec go at = function
-    | [] -> failwith "wasm: a trap the module's messages never list"
-    | (t, text) :: rest -> if t = trap then at else go (Int32.add at (Int32.of_int (String.length text))) rest
+    | [] -> failwith "wasm: a text the module's messages never list"
+    | text :: rest -> if String.equal text wanted then at else go (Int32.add at (Int32.of_int (String.length text))) rest
   in
   go message_at messages
+
+let channels = [ (Check.Signed, Line); (Check.Unsigned, Line); (Check.Signed, Bare); (Check.Unsigned, Bare) ]
 
 let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
 let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
@@ -150,79 +158,98 @@ and expr a = function
   | Check.Choose { condition; chosen; otherwise } ->
       comparison a condition @ [ If_i64 (expr a chosen, expr a otherwise) ]
 
-and comparison a (Check.Less (left, right)) =
-  let less =
-    match Check.signedness (Check.arithmetic_integer left) with Check.Unsigned -> I64_lt_u | Check.Signed -> I64_lt_s
-  in
-  arithmetic a left @ arithmetic a right @ [ less ]
+and comparison a (Check.Compare (relation, left, right)) =
+  arithmetic a left @ arithmetic a right @ [ test (Check.arithmetic_integer left) relation ]
+
+and test integer relation =
+  match (Check.signedness integer, relation) with
+  | (Check.Signed | Check.Unsigned), Check.Equal -> I64_eq
+  | (Check.Signed | Check.Unsigned), Check.Not_equal -> I64_ne
+  | Check.Signed, Check.Less -> I64_lt_s
+  | Check.Unsigned, Check.Less -> I64_lt_u
+  | Check.Signed, Check.Less_equal -> I64_le_s
+  | Check.Unsigned, Check.Less_equal -> I64_le_u
+  | Check.Signed, Check.Greater -> I64_gt_s
+  | Check.Unsigned, Check.Greater -> I64_gt_u
+  | Check.Signed, Check.Greater_equal -> I64_ge_s
+  | Check.Unsigned, Check.Greater_equal -> I64_ge_u
 
 let store a local value = expr a value @ [ Local_set (Check.Local.index local) ]
-
-let step a = function
-  | Check.Print_line e ->
-      let routine =
-        match Check.signedness (Check.expr_integer e) with Check.Unsigned -> Print_u64 | Check.Signed -> Print_i64
-      in
-      expr a e @ [ Call (Own routine) ]
-  | Check.Assign { local; value } -> store a local value
-
-let statement a = function
-  | Check.Bind { local; init } -> store a local init
-  | Check.Step s -> step a s
-  | Check.While { condition; body } ->
-      [ Loop (comparison a condition @ [ If (List.concat_map (step a) body @ [ Br 1 ]) ]) ]
 
 let write fd =
   [ I32_const fd; I32_const iovec; I32_const 1l; I32_const written; Call (Host Fd_write); Drop ]
 
-let print_i64 =
+let write_text messages fd text =
+  [ I32_const iovec; I32_const (message_offset messages text); I32_store 0;
+    I32_const iovec; I32_const (Int32.of_int (String.length text)); I32_store 4 ]
+  @ write fd
+
+let step messages a = function
+  | Check.Print_line e -> expr a e @ [ Call (Own (Digits (Check.signedness (Check.expr_integer e), Line))) ]
+  | Check.Assign { local; value } -> store a local value
+  | Check.Expect { at; relation; actual; expected } ->
+      let integer = Check.arithmetic_integer actual in
+      let shown local = [ Local_get local; Call (Own (Digits (Check.signedness integer, Bare))) ] in
+      let piece = function
+        | Check.Text text -> write_text messages 2l text
+        | Check.Got -> shown a
+        | Check.Expected -> shown (a + 1)
+      in
+      arithmetic a actual @ arithmetic a expected
+      @ [ Local_set (a + 1); Local_set a; Local_get a; Local_get (a + 1); test integer relation; I32_eqz;
+          If
+            (List.concat_map piece (Check.expect_message at relation)
+            @ [ I32_const (Int32.of_int Check.failure_status); Call (Host Proc_exit) ]) ]
+
+let statement messages a = function
+  | Check.Bind { local; init } -> store a local init
+  | Check.Step s -> step messages a s
+  | Check.While { condition; body } ->
+      [ Loop (comparison a condition @ [ If (List.concat_map (step messages a) body @ [ Br 1 ]) ]) ]
+
+let digits (signedness, channel) =
   let value = 0 in
   let at = 1 in
   let negative = 2 in
   let remainder = 3 in
+  let fd, finish =
+    match channel with
+    | Line -> (1l, [ I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8 ])
+    | Bare -> (2l, [ I32_const digits_end; Local_set at ])
+  in
+  let digit, step_down, sign, setup =
+    match signedness with
+    | Check.Signed ->
+        ( [ Local_get value; I64_const 10L; I64_rem_s; Local_set remainder;
+            I64_const 0L; Local_get remainder; I64_sub; Local_get remainder; Local_get negative; Select ],
+          I64_div_s,
+          [ Local_get negative; If [ Local_get at; I32_const 1l; I32_sub; Local_tee at; I32_const 45l; I32_store8 ] ],
+          [ Local_get value; I64_const 0L; I64_lt_s; Local_set negative ] )
+    | Check.Unsigned -> ([ Local_get value; I64_const 10L; I64_rem_u ], I64_div_u, [], [])
+  in
+  let locals = match signedness with Check.Signed -> [ I32; I32; I64 ] | Check.Unsigned -> [ I32 ] in
   {
-    locals = [ I32; I32; I64 ];
+    locals;
     code =
-      [ Local_get value; I64_const 0L; I64_lt_s; Local_set negative;
-        I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8;
-        Loop
-          [ Local_get at; I32_const 1l; I32_sub; Local_tee at;
-            Local_get value; I64_const 10L; I64_rem_s; Local_set remainder;
-            I64_const 0L; Local_get remainder; I64_sub; Local_get remainder; Local_get negative; Select;
-            I64_const 48L; I64_add; I32_wrap_i64; I32_store8;
-            Local_get value; I64_const 10L; I64_div_s; Local_tee value;
-            I64_const 0L; I64_ne; Br_if 0 ];
-        Local_get negative;
-        If [ Local_get at; I32_const 1l; I32_sub; Local_tee at; I32_const 45l; I32_store8 ];
-        I32_const iovec; Local_get at; I32_store 0;
-        I32_const iovec; I32_const digits_end; Local_get at; I32_sub; I32_store 4 ]
-      @ write 1l;
-  }
-
-let print_u64 =
-  let value = 0 in
-  let at = 1 in
-  {
-    locals = [ I32 ];
-    code =
-      [ I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8;
-        Loop
-          [ Local_get at; I32_const 1l; I32_sub; Local_tee at;
-            Local_get value; I64_const 10L; I64_rem_u; I64_const 48L; I64_add; I32_wrap_i64; I32_store8;
-            Local_get value; I64_const 10L; I64_div_u; Local_tee value;
-            I64_const 0L; I64_ne; Br_if 0 ];
-        I32_const iovec; Local_get at; I32_store 0;
-        I32_const iovec; I32_const digits_end; Local_get at; I32_sub; I32_store 4 ]
-      @ write 1l;
+      setup
+      @ finish
+      @ [ Loop
+            ([ Local_get at; I32_const 1l; I32_sub; Local_tee at ]
+            @ digit
+            @ [ I64_const 48L; I64_add; I32_wrap_i64; I32_store8;
+                Local_get value; I64_const 10L; step_down; Local_tee value;
+                I64_const 0L; I64_ne; Br_if 0 ]) ]
+      @ sign
+      @ [ I32_const iovec; Local_get at; I32_store 0;
+          I32_const iovec; I32_const digits_end; Local_get at; I32_sub; I32_store 4 ]
+      @ write fd;
   }
 
 let trap_routine messages trap =
   {
     locals = [];
     code =
-      [ I32_const iovec; I32_const (message_offset messages trap); I32_store 0;
-        I32_const iovec; I32_const (Int32.of_int (String.length (List.assoc trap messages))); I32_store 4 ]
-      @ write 2l
+      write_text messages 2l (Check.trap_text trap)
       @ [ I32_const (Int32.of_int (Check.trap_status trap)); Call (Host Proc_exit) ];
   }
 
@@ -240,14 +267,13 @@ let kava_function f =
 
 let lower ({ Check.functions; main } as checked) =
   let a = Check.main_locals checked in
-  let messages = List.map (fun t -> (t, Check.trap_text t)) Check.traps in
+  let messages = Check.texts checked in
   {
     main =
-      { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (statement a) main };
+      { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (statement messages a) main };
     functions = List.map (fun f -> (Check.Func.index f.Check.id, kava_function f)) functions;
-    print_i64;
-    print_u64;
-    trap_routines = List.map (fun (t, _) -> (t, trap_routine messages t)) messages;
+    digit_routines = List.map (fun c -> (c, digits c)) channels;
+    trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
     messages;
   }
 
@@ -288,7 +314,7 @@ let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_ex
 
 let defined_signature = function
   | Start | Routine (Trap _) -> Nothing
-  | Routine (Print_i64 | Print_u64) -> One_i64
+  | Routine (Digits _) -> One_i64
   | Kava_function _ -> One_i64_to_i64
 
 let position wanted items =
@@ -338,6 +364,11 @@ let rec instr index bytes =
   | I64_lt_s -> byte 0x53
   | I64_lt_u -> byte 0x54
   | I64_gt_s -> byte 0x55
+  | I64_gt_u -> byte 0x56
+  | I64_le_s -> byte 0x57
+  | I64_le_u -> byte 0x58
+  | I64_ge_s -> byte 0x59
+  | I64_ge_u -> byte 0x5a
   | I64_ne -> byte 0x52
   | I64_rem_s -> byte 0x81
   | I64_div_s -> byte 0x7f
@@ -349,6 +380,7 @@ let rec instr index bytes =
   | I32_or -> byte 0x72
   | I32_and -> byte 0x71
   | I32_wrap_i64 -> byte 0xa7
+  | I32_eqz -> byte 0x45
   | I32_store offset ->
       byte 0x36;
       unsigned bytes 2;
@@ -419,9 +451,10 @@ let function_body index bytes { locals; code } =
   unsigned bytes (Buffer.length content);
   Buffer.add_buffer bytes content
 
-let encode { main; functions; print_i64; print_u64; trap_routines; messages } =
+let encode { main; functions; digit_routines; trap_routines; messages } =
   let defined =
-    [ Start; Routine Print_i64; Routine Print_u64 ]
+    [ Start ]
+    @ List.map (fun (c, _) -> Routine (Digits c)) digit_routines
     @ List.map (fun (t, _) -> Routine (Trap t)) trap_routines
     @ List.map (fun (i, _) -> Kava_function i) functions
   in
@@ -433,8 +466,7 @@ let encode { main; functions; print_i64; print_u64; trap_routines; messages } =
   in
   let body = function
     | Start -> main
-    | Routine Print_i64 -> print_i64
-    | Routine Print_u64 -> print_u64
+    | Routine (Digits c) -> List.assoc c digit_routines
     | Routine (Trap t) -> List.assoc t trap_routines
     | Kava_function i -> List.assoc i functions
   in
@@ -449,10 +481,11 @@ let encode { main; functions; print_i64; print_u64; trap_routines; messages } =
           unsigned b (type_index (import_signature i))));
   section out 3 (fun b ->
       vector b defined (fun b d -> unsigned b (type_index (defined_signature d))));
+  let data_end = Int32.to_int message_at + String.length (String.concat "" messages) in
   section out 5 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
-      unsigned b 1);
+      unsigned b ((data_end + 65535) / 65536));
   section out 6 (fun b ->
       vector b globals (fun b Depth ->
           Buffer.add_char b (valtype I32);
@@ -470,7 +503,7 @@ let encode { main; functions; print_i64; print_u64; trap_routines; messages } =
       Buffer.add_char b '\x00';
       instr index b (I32_const message_at);
       Buffer.add_char b '\x0b';
-      name b (String.concat "" (List.map snd messages)));
+      name b (String.concat "" messages));
   Buffer.contents out
 
 let run checked = encode (lower checked)

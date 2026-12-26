@@ -9,13 +9,14 @@ type op =
   | Remainder of Check.integer
   | Print_line of Check.integer
   | Call of int
-  | Choose_less of { integer : Check.integer; chosen : op list; otherwise : op list }
-  | While_less of { integer : Check.integer; test : op list; body : op list }
+  | Choose of { integer : Check.integer; relation : Check.relation; chosen : op list; otherwise : op list }
+  | While of { integer : Check.integer; relation : Check.relation; test : op list; body : op list }
+  | Expect of { integer : Check.integer; relation : Check.relation; at : Check.position }
 
 type body = { slots : int; ops : op list }
 type code = { functions : body list; main : body }
 type undecodable = { at_byte : int }
-type outcome = Finished of string | Trapped of string * Check.trap
+type outcome = Finished of string | Trapped of string * Check.trap | Failed of string * string
 
 let slot local = Check.Local.index local
 let argument_slot = 0
@@ -33,6 +34,23 @@ let byte_type = function
   | '\002' -> Some Check.I32
   | '\003' -> Some Check.U64
   | '\004' -> Some Check.I64
+  | _ -> None
+
+let relation_byte = function
+  | Check.Less -> '\000'
+  | Check.Less_equal -> '\001'
+  | Check.Greater -> '\002'
+  | Check.Greater_equal -> '\003'
+  | Check.Equal -> '\004'
+  | Check.Not_equal -> '\005'
+
+let byte_relation = function
+  | '\000' -> Some Check.Less
+  | '\001' -> Some Check.Less_equal
+  | '\002' -> Some Check.Greater
+  | '\003' -> Some Check.Greater_equal
+  | '\004' -> Some Check.Equal
+  | '\005' -> Some Check.Not_equal
   | _ -> None
 
 let bits = function
@@ -63,24 +81,26 @@ and arithmetic = function
 and expr = function
   | Check.Arithmetic s -> arithmetic s
   | Check.Choose { condition; chosen; otherwise } ->
-      let integer, test = comparison condition in
-      test @ [ Choose_less { integer; chosen = expr chosen; otherwise = expr otherwise } ]
+      let integer, relation, test = comparison condition in
+      test @ [ Choose { integer; relation; chosen = expr chosen; otherwise = expr otherwise } ]
 
-and comparison (Check.Less (left, right)) =
-  (Check.arithmetic_integer left, arithmetic left @ arithmetic right)
+and comparison (Check.Compare (relation, left, right)) =
+  (Check.arithmetic_integer left, relation, arithmetic left @ arithmetic right)
 
 let store local value = expr value @ [ Store (slot local) ]
 
 let step = function
   | Check.Print_line e -> expr e @ [ Print_line (Check.expr_integer e) ]
   | Check.Assign { local; value } -> store local value
+  | Check.Expect { at; relation; actual; expected } ->
+      arithmetic actual @ arithmetic expected @ [ Expect { integer = Check.arithmetic_integer actual; relation; at } ]
 
 let statement = function
   | Check.Bind { local; init } -> store local init
   | Check.Step s -> step s
   | Check.While { condition; body } ->
-      let integer, test = comparison condition in
-      [ While_less { integer; test; body = List.concat_map step body } ]
+      let integer, relation, test = comparison condition in
+      [ While { integer; relation; test; body = List.concat_map step body } ]
 
 let lower ({ Check.functions; main } as checked) =
   {
@@ -124,14 +144,22 @@ let rec encode_ops bytes ops =
       | Call f ->
           Buffer.add_char bytes '\007';
           u32 bytes f
-      | Choose_less { integer; chosen; otherwise } ->
+      | Expect { integer; relation; at = { Check.line; column } } ->
+          Buffer.add_char bytes '\013';
+          Buffer.add_char bytes (type_byte integer);
+          Buffer.add_char bytes (relation_byte relation);
+          u32 bytes line;
+          u32 bytes column
+      | Choose { integer; relation; chosen; otherwise } ->
           Buffer.add_char bytes '\008';
           Buffer.add_char bytes (type_byte integer);
+          Buffer.add_char bytes (relation_byte relation);
           counted bytes chosen;
           counted bytes otherwise
-      | While_less { integer; test; body } ->
+      | While { integer; relation; test; body } ->
           Buffer.add_char bytes '\009';
           Buffer.add_char bytes (type_byte integer);
+          Buffer.add_char bytes (relation_byte relation);
           counted bytes test;
           counted bytes body)
     ops
@@ -173,7 +201,8 @@ let rec depth_after ~slots ~functions depth ops =
             if depth >= 2 then Some (depth - 1) else None
         | Print_line (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) -> if depth >= 1 then Some (depth - 1) else None
         | Call f -> if f < functions && depth >= 1 then Some depth else None
-        | Choose_less { integer = _; chosen; otherwise } -> (
+        | Expect { integer = _; relation = _; at = _ } -> if depth >= 2 then Some (depth - 2) else None
+        | Choose { integer = _; relation = _; chosen; otherwise } -> (
             if depth < 2 then None
             else
               match
@@ -182,7 +211,7 @@ let rec depth_after ~slots ~functions depth ops =
               with
               | Some a, Some b -> if a = b then Some a else None
               | Some _, None | None, Some _ | None, None -> None)
-        | While_less { integer = _; test; body } ->
+        | While { integer = _; relation = _; test; body } ->
             if
               depth_after ~slots ~functions depth test = Some (depth + 2)
               && depth_after ~slots ~functions depth body = Some depth
@@ -204,6 +233,7 @@ let read bytes =
     else if i > stop then Error { at_byte = i }
     else
       let typed_at j = if j >= stop then None else byte_type bytes.[j] in
+      let related_at j = if j >= stop then None else byte_relation bytes.[j] in
       let sized make =
         match typed_at (i + 1) with
         | Some integer -> ops (i + 2) stop (make integer :: acc)
@@ -227,19 +257,30 @@ let read bytes =
       | '\012' -> sized (fun w -> Remainder w)
       | '\007' -> indexed (fun n -> Call n)
       | '\008' -> (
-          match typed_at (i + 1) with
-          | None -> Error { at_byte = i + 1 }
-          | Some integer ->
-              let* chosen, after = block (i + 2) stop in
+          match (typed_at (i + 1), related_at (i + 2)) with
+          | Some integer, Some relation ->
+              let* chosen, after = block (i + 3) stop in
               let* otherwise, after = block after stop in
-              ops after stop (Choose_less { integer; chosen; otherwise } :: acc))
+              ops after stop (Choose { integer; relation; chosen; otherwise } :: acc)
+          | None, _ -> Error { at_byte = i + 1 }
+          | Some _, None -> Error { at_byte = i + 2 })
       | '\009' -> (
-          match typed_at (i + 1) with
-          | None -> Error { at_byte = i + 1 }
-          | Some integer ->
-              let* test, after = block (i + 2) stop in
+          match (typed_at (i + 1), related_at (i + 2)) with
+          | Some integer, Some relation ->
+              let* test, after = block (i + 3) stop in
               let* body, after = block after stop in
-              ops after stop (While_less { integer; test; body } :: acc))
+              ops after stop (While { integer; relation; test; body } :: acc)
+          | None, _ -> Error { at_byte = i + 1 }
+          | Some _, None -> Error { at_byte = i + 2 })
+      | '\013' -> (
+          match (typed_at (i + 1), related_at (i + 2)) with
+          | Some integer, Some relation ->
+              let* line = u32_at (i + 3) in
+              let* column = u32_at (i + 7) in
+              if i + 11 > stop then Error { at_byte = i }
+              else ops (i + 11) stop (Expect { integer; relation; at = { Check.line; column } } :: acc)
+          | None, _ -> Error { at_byte = i + 1 }
+          | Some _, None -> Error { at_byte = i + 2 })
       | _ -> Error { at_byte = i }
   and block i stop =
     let* size = u32_at i in
@@ -275,10 +316,21 @@ let narrow integer result =
   then overflow integer
   else result
 
-let less integer a b =
-  match Check.signedness integer with
-  | Check.Unsigned -> Int64.unsigned_compare a b < 0
-  | Check.Signed -> Int64.compare a b < 0
+let holds integer relation a b =
+  let order =
+    match Check.signedness integer with
+    | Check.Unsigned -> Int64.unsigned_compare a b
+    | Check.Signed -> Int64.compare a b
+  in
+  match relation with
+  | Check.Less -> order < 0
+  | Check.Less_equal -> order <= 0
+  | Check.Greater -> order > 0
+  | Check.Greater_equal -> order >= 0
+  | Check.Equal -> order = 0
+  | Check.Not_equal -> order <> 0
+
+exception Expect_failure of string
 
 let add integer a b =
   let sum = Int64.add a b in
@@ -371,14 +423,26 @@ let execute { functions; main } =
               | [ value ] -> value :: stack
               | [] | _ :: _ :: _ -> stuck ())
         | [] -> stuck ())
-    | Choose_less { integer; chosen; otherwise } -> (
+    | Choose { integer; relation; chosen; otherwise } -> (
         match stack with
-        | b :: a :: stack -> run depth frame stack (if less integer a b then chosen else otherwise)
+        | b :: a :: stack -> run depth frame stack (if holds integer relation a b then chosen else otherwise)
         | [ _ ] | [] -> stuck ())
-    | While_less { integer; test; body } as loop -> (
+    | While { integer; relation; test; body } as loop -> (
         match run depth frame stack test with
         | b :: a :: stack ->
-            if less integer a b then step depth frame (run depth frame stack body) loop else stack
+            if holds integer relation a b then step depth frame (run depth frame stack body) loop else stack
+        | [ _ ] | [] -> stuck ())
+    | Expect { integer; relation; at } -> (
+        match stack with
+        | expected :: actual :: stack ->
+            if holds integer relation actual expected then stack
+            else
+              let piece = function
+                | Check.Text text -> text
+                | Check.Got -> text integer actual
+                | Check.Expected -> text integer expected
+              in
+              raise (Expect_failure (String.concat "" (List.map piece (Check.expect_message at relation))))
         | [ _ ] | [] -> stuck ())
   and binary stack operation =
     match stack with b :: a :: stack -> operation a b :: stack | [ _ ] | [] -> stuck ()
@@ -386,3 +450,4 @@ let execute { functions; main } =
   match run 0 (Array.make main.slots 0L) [] main.ops with
   | _ -> Finished (Buffer.contents printed)
   | exception Trap trap -> Trapped (Buffer.contents printed, trap)
+  | exception Expect_failure message -> Failed (Buffer.contents printed, message)
