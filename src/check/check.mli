@@ -18,11 +18,12 @@ module Func : sig
 end
 
 type value = I32_value of Int32.t | I64_value of Int64.t
+type operator = Add | Subtract | Multiply | Divide | Remainder
 
 type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
-and sum = Operand of operand | Add of sum * operand | Subtract of sum * operand
-and expr = Sum of sum | Choose of { condition : comparison; chosen : expr; otherwise : expr }
-and comparison = Less of sum * sum
+and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
+and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
+and comparison = Less of arithmetic * arithmetic
 
 type step = Print_line of expr | Assign of { local : Local.t; value : expr }
 
@@ -33,13 +34,13 @@ type statement =
 
 type func = { id : Func.t; returns : expr }
 type checked = { functions : func list; main : statement list }
-type trap = Overflow of integer | Call_too_deep
+type trap = Overflow of integer | Division_by_zero | Call_too_deep
 
 val traps : trap list
 val trap_text : trap -> string
 val trap_status : trap -> int
 val depth_limit : int
-val sum_integer : sum -> integer
+val arithmetic_integer : arithmetic -> integer
 
 type refusal =
   | Unknown_name of Parse.name
@@ -55,6 +56,7 @@ type refusal =
   | Untyped_literal of Parse.position
   | Parameter_not_i64 of Parse.name
   | Return_not_i64 of Parse.name
+  | Zero_divisor of Parse.position
 
 val main_locals : checked -> int
 val function_locals : func -> int

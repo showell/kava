@@ -1,0 +1,41 @@
+// integer_arithmetic: each integer type's arithmetic, one result a line.
+// Division truncates toward zero, and % takes the dividend's sign.
+let a: i64 = 7;
+let b: i64 = 3;
+print_line(a + b);
+print_line(a - b);
+print_line(a * b);
+print_line(a / b);
+print_line(a % b);
+print_line(a + b * 2);
+let c: i64 = b - a;
+print_line(c);
+print_line(c / b);
+print_line(c % b);
+let i64_top: i64 = 9223372036854775807;
+print_line(i64_top);
+let i64_least: i64 = 0 - i64_top - 1;
+print_line(i64_least);
+let i64_zero: i64 = 0;
+let i64_minus_one: i64 = i64_zero - 1;
+print_line(i64_least % i64_minus_one);
+
+let d: i32 = 7;
+let e: i32 = 3;
+print_line(d + e);
+print_line(d - e);
+print_line(d * e);
+print_line(d / e);
+print_line(d % e);
+print_line(d + e * 2);
+let f: i32 = e - d;
+print_line(f);
+print_line(f / e);
+print_line(f % e);
+let i32_top: i32 = 2147483647;
+print_line(i32_top);
+let i32_least: i32 = 0 - i32_top - 1;
+print_line(i32_least);
+let i32_zero: i32 = 0;
+let i32_minus_one: i32 = i32_zero - 1;
+print_line(i32_least % i32_minus_one);

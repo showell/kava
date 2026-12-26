@@ -7,11 +7,13 @@ let annotation_text annotation = Lex.type_word_text (word_of annotation)
 
 type name = { spelling : string; at : position }
 
+type operator = Add | Subtract | Multiply | Divide | Remainder
+
 type call = { callee : name; argument : expr }
 and operand = Integer of { value : Int64.t; at : position } | Variable of name | Call of call
-and sum = Operand of operand | Add of sum * operand | Subtract of sum * operand
-and expr = Sum of sum | Choose of { condition : comparison; chosen : expr; otherwise : expr }
-and comparison = Less of sum * sum
+and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
+and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
+and comparison = Less of arithmetic * arithmetic
 
 type step = Assign of { target : name; value : expr } | Invoke of call
 
@@ -38,10 +40,11 @@ let expect wanted end_at tokens =
   let* token, rest = next end_at tokens in
   if token.Lex.kind = wanted then Ok rest else Error (Unexpected token)
 
+let precedence = function Add | Subtract -> 1 | Multiply | Divide | Remainder -> 2
+
 type continuation =
   | Opens_call
-  | Adds of Lex.token list
-  | Subtracts of Lex.token list
+  | Operates of operator * Lex.token list
   | Compares of Lex.token list
   | Assigns of Lex.token list
   | Ends
@@ -51,8 +54,11 @@ let continuation = function
   | token :: rest -> (
       match token.Lex.kind with
       | Lex.Punctuation Lex.Open_paren -> Opens_call
-      | Lex.Punctuation Lex.Plus -> Adds rest
-      | Lex.Punctuation Lex.Minus -> Subtracts rest
+      | Lex.Punctuation Lex.Plus -> Operates (Add, rest)
+      | Lex.Punctuation Lex.Minus -> Operates (Subtract, rest)
+      | Lex.Punctuation Lex.Star -> Operates (Multiply, rest)
+      | Lex.Punctuation Lex.Slash -> Operates (Divide, rest)
+      | Lex.Punctuation Lex.Percent -> Operates (Remainder, rest)
       | Lex.Punctuation Lex.Less -> Compares rest
       | Lex.Punctuation Lex.Equals -> Assigns rest
       | Lex.Punctuation
@@ -77,7 +83,7 @@ let rec operand end_at tokens =
       | Opens_call ->
           let* found, rest = call end_at named rest in
           Ok (Call found, rest)
-      | Adds _ | Subtracts _ | Compares _ | Assigns _ | Ends -> Ok (Variable named, rest))
+      | Operates _ | Compares _ | Assigns _ | Ends -> Ok (Variable named, rest))
   | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Type (Lex.I32_word | Lex.I64_word) | Lex.Punctuation _ -> Error (Unexpected token)
 
 and call end_at callee tokens =
@@ -86,24 +92,26 @@ and call end_at callee tokens =
   let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
   Ok ({ callee; argument }, rest)
 
-and sum end_at tokens =
+and arithmetic end_at tokens = climb end_at 1 tokens
+
+and climb end_at least tokens =
   let rec more left tokens =
     match continuation tokens with
-    | Adds rest ->
-        let* right, rest = operand end_at rest in
-        more (Add (left, right)) rest
-    | Subtracts rest ->
-        let* right, rest = operand end_at rest in
-        more (Subtract (left, right)) rest
+    | Operates (operator, after) ->
+        let level = precedence operator in
+        if level < least then Ok (left, tokens)
+        else
+          let* right, rest = climb end_at (level + 1) after in
+          more (Binary (operator, left, right)) rest
     | Opens_call | Compares _ | Assigns _ | Ends -> Ok (left, tokens)
   in
   let* first, rest = operand end_at tokens in
   more (Operand first) rest
 
 and expr end_at tokens =
-  let* left, rest = sum end_at tokens in
+  let* left, rest = arithmetic end_at tokens in
   match continuation rest with
-  | Opens_call | Adds _ | Subtracts _ | Assigns _ | Ends -> Ok (Sum left, rest)
+  | Opens_call | Operates _ | Assigns _ | Ends -> Ok (Arithmetic left, rest)
   | Compares rest ->
       let* condition, rest = less_than end_at left rest in
       let* rest = expect (Lex.Punctuation Lex.Question) end_at rest in
@@ -113,7 +121,7 @@ and expr end_at tokens =
       Ok (Choose { condition; chosen; otherwise }, rest)
 
 and less_than end_at left tokens =
-  let* right, rest = sum end_at tokens in
+  let* right, rest = arithmetic end_at tokens in
   Ok (Less (left, right), rest)
 
 let semicolon = expect (Lex.Punctuation Lex.Semicolon)
@@ -124,7 +132,7 @@ let annotation end_at tokens =
   | Lex.Type word -> Ok (annotation_of word, rest)
   | Lex.Name _ | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Integer _
   | Lex.Punctuation
-      ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Less | Lex.Question | Lex.Colon | Lex.Semicolon
+      ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Question | Lex.Colon | Lex.Semicolon
       | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace ) ->
       Error (Unexpected token)
 
@@ -135,7 +143,7 @@ let typed end_at untyped tokens =
       match token.Lex.kind with
       | Lex.Punctuation Lex.Colon -> annotation end_at rest
       | Lex.Punctuation
-          ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Less | Lex.Question | Lex.Semicolon | Lex.Open_paren
+          ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Question | Lex.Semicolon | Lex.Open_paren
           | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace )
       | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Type (Lex.I32_word | Lex.I64_word) | Lex.Name _ | Lex.Integer _ ->
           Error untyped)
@@ -150,7 +158,7 @@ let step end_at tokens =
           let* value, rest = expr end_at rest in
           let* rest = semicolon end_at rest in
           Ok (Assign { target = named; value }, rest)
-      | Opens_call | Adds _ | Subtracts _ | Compares _ | Ends ->
+      | Opens_call | Operates _ | Compares _ | Ends ->
           let* found, rest = call end_at named rest in
           let* rest = semicolon end_at rest in
           Ok (Invoke found, rest))
@@ -165,7 +173,7 @@ let rec steps end_at tokens acc =
       | Lex.Punctuation Lex.Close_brace -> (
           match acc with [] -> Error (Unexpected token) | _ :: _ -> Ok (List.rev acc, rest))
       | Lex.Punctuation
-          ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Less | Lex.Question | Lex.Colon | Lex.Semicolon
+          ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Question | Lex.Colon | Lex.Semicolon
           | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace )
       | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Type (Lex.I32_word | Lex.I64_word) | Lex.Name _ | Lex.Integer _ ->
           let* found, rest = step end_at tokens in
@@ -196,7 +204,7 @@ let statement end_at tokens =
       Ok (Function { named; parameter; takes; gives; returns }, rest)
   | Lex.While ->
       let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
-      let* left, rest = sum end_at rest in
+      let* left, rest = arithmetic end_at rest in
       let* rest = expect (Lex.Punctuation Lex.Less) end_at rest in
       let* condition, rest = less_than end_at left rest in
       let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in

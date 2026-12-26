@@ -6,6 +6,9 @@ type op =
   | Store of int
   | Add of width
   | Subtract of width
+  | Multiply of width
+  | Divide of width
+  | Remainder of width
   | Print_line
   | Call of int
   | Choose_less of { chosen : op list; otherwise : op list }
@@ -23,22 +26,31 @@ let integer = function W32 -> Check.I32 | W64 -> Check.I64
 let width_byte = function W32 -> '\000' | W64 -> '\001'
 let pushed = function Check.I32_value n -> Int64.of_int32 n | Check.I64_value n -> n
 
+let op_of operator w =
+  match operator with
+  | Check.Add -> Add w
+  | Check.Subtract -> Subtract w
+  | Check.Multiply -> Multiply w
+  | Check.Divide -> Divide w
+  | Check.Remainder -> Remainder w
+
 let rec operand = function
   | Check.Constant value -> [ Push (pushed value) ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Call { func; argument } -> expr argument @ [ Call (Check.Func.index func) ]
 
-and sum = function
+and arithmetic = function
   | Check.Operand o -> operand o
-  | Check.Add (left, right) -> sum left @ operand right @ [ Add (width (Check.sum_integer left)) ]
-  | Check.Subtract (left, right) -> sum left @ operand right @ [ Subtract (width (Check.sum_integer left)) ]
+  | Check.Binary (operator, left, right) ->
+      let w = width (Check.arithmetic_integer left) in
+      arithmetic left @ arithmetic right @ [ op_of operator w ]
 
 and expr = function
-  | Check.Sum s -> sum s
+  | Check.Arithmetic s -> arithmetic s
   | Check.Choose { condition; chosen; otherwise } ->
       comparison condition @ [ Choose_less { chosen = expr chosen; otherwise = expr otherwise } ]
 
-and comparison (Check.Less (left, right)) = sum left @ sum right
+and comparison (Check.Less (left, right)) = arithmetic left @ arithmetic right
 
 let store local value = expr value @ [ Store (slot local) ]
 
@@ -79,6 +91,15 @@ let rec encode_ops bytes ops =
       | Print_line -> Buffer.add_char bytes '\005'
       | Subtract w ->
           Buffer.add_char bytes '\006';
+          Buffer.add_char bytes (width_byte w)
+      | Multiply w ->
+          Buffer.add_char bytes '\010';
+          Buffer.add_char bytes (width_byte w)
+      | Divide w ->
+          Buffer.add_char bytes '\011';
+          Buffer.add_char bytes (width_byte w)
+      | Remainder w ->
+          Buffer.add_char bytes '\012';
           Buffer.add_char bytes (width_byte w)
       | Call f ->
           Buffer.add_char bytes '\007';
@@ -122,7 +143,12 @@ let rec depth_after ~slots ~functions depth ops =
         | Push _ -> Some (depth + 1)
         | Load s -> if s < slots then Some (depth + 1) else None
         | Store s -> if s < slots && depth >= 1 then Some (depth - 1) else None
-        | Add (W32 | W64) | Subtract (W32 | W64) -> if depth >= 2 then Some (depth - 1) else None
+        | Add (W32 | W64)
+        | Subtract (W32 | W64)
+        | Multiply (W32 | W64)
+        | Divide (W32 | W64)
+        | Remainder (W32 | W64) ->
+            if depth >= 2 then Some (depth - 1) else None
         | Print_line -> if depth >= 1 then Some (depth - 1) else None
         | Call f -> if f < functions && depth >= 1 then Some depth else None
         | Choose_less { chosen; otherwise } -> (
@@ -177,6 +203,9 @@ let read bytes =
       | '\004' -> sized (fun w -> Add w)
       | '\005' -> simple Print_line
       | '\006' -> sized (fun w -> Subtract w)
+      | '\010' -> sized (fun w -> Multiply w)
+      | '\011' -> sized (fun w -> Divide w)
+      | '\012' -> sized (fun w -> Remainder w)
       | '\007' -> indexed (fun n -> Call n)
       | '\008' ->
           let* chosen, after = block (i + 1) stop in
@@ -227,6 +256,21 @@ let checked w wrapped result =
   in
   if failed then raise (Trap (Check.Overflow (integer w))) else result
 
+let multiply_overflows a b product =
+  if Int64.equal b (-1L) then Int64.equal a Int64.min_int
+  else if Int64.equal b 0L then false
+  else not (Int64.equal (Int64.div product b) a)
+
+let quotient w a b =
+  if Int64.equal b 0L then raise (Trap Check.Division_by_zero)
+  else if Int64.equal b (-1L) then checked w (fun _ -> Int64.equal a Int64.min_int) (Int64.neg a)
+  else Int64.div a b
+
+let remainder a b =
+  if Int64.equal b 0L then raise (Trap Check.Division_by_zero)
+  else if Int64.equal b (-1L) then 0L
+  else Int64.rem a b
+
 let execute { functions; main } =
   let functions = Array.of_list functions in
   let printed = Buffer.create 64 in
@@ -250,6 +294,18 @@ let execute { functions; main } =
     | Subtract w -> (
         match stack with
         | b :: a :: stack -> checked w (subtract_overflows a b) (Int64.sub a b) :: stack
+        | [ _ ] | [] -> stuck ())
+    | Multiply w -> (
+        match stack with
+        | b :: a :: stack -> checked w (multiply_overflows a b) (Int64.mul a b) :: stack
+        | [ _ ] | [] -> stuck ())
+    | Divide w -> (
+        match stack with
+        | b :: a :: stack -> quotient w a b :: stack
+        | [ _ ] | [] -> stuck ())
+    | Remainder (W32 | W64) -> (
+        match stack with
+        | b :: a :: stack -> remainder a b :: stack
         | [ _ ] | [] -> stuck ())
     | Print_line -> (
         match stack with

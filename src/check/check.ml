@@ -37,11 +37,12 @@ end = struct
 end
 
 type value = I32_value of Int32.t | I64_value of Int64.t
+type operator = Add | Subtract | Multiply | Divide | Remainder
 
 type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
-and sum = Operand of operand | Add of sum * operand | Subtract of sum * operand
-and expr = Sum of sum | Choose of { condition : comparison; chosen : expr; otherwise : expr }
-and comparison = Less of sum * sum
+and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
+and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
+and comparison = Less of arithmetic * arithmetic
 
 type step = Print_line of expr | Assign of { local : Local.t; value : expr }
 
@@ -52,15 +53,23 @@ type statement =
 
 type func = { id : Func.t; returns : expr }
 type checked = { functions : func list; main : statement list }
-type trap = Overflow of integer | Call_too_deep
+type trap = Overflow of integer | Division_by_zero | Call_too_deep
 
-let traps = [ Overflow I32; Overflow I64; Call_too_deep ]
+let traps = [ Overflow I32; Overflow I64; Division_by_zero; Call_too_deep ]
 
 let trap_text = function
   | Overflow integer -> "kava: " ^ integer_text integer ^ " overflow\n"
+  | Division_by_zero -> "kava: division by zero\n"
   | Call_too_deep -> "kava: call stack too deep\n"
 
-let trap_status = function Overflow (I32 | I64) | Call_too_deep -> 1
+let trap_status = function Overflow (I32 | I64) | Division_by_zero | Call_too_deep -> 1
+
+let operator_of = function
+  | Parse.Add -> Add
+  | Parse.Subtract -> Subtract
+  | Parse.Multiply -> Multiply
+  | Parse.Divide -> Divide
+  | Parse.Remainder -> Remainder
 let depth_limit = 1000
 let value_integer = function I32_value _ -> I32 | I64_value _ -> I64
 
@@ -69,9 +78,9 @@ let rec operand_integer = function
   | Read local -> Local.integer local
   | Call { func; argument = _ } -> Func.gives func
 
-and sum_integer = function
+and arithmetic_integer = function
   | Operand o -> operand_integer o
-  | Add (left, _) | Subtract (left, _) -> sum_integer left
+  | Binary (_, left, _) -> arithmetic_integer left
 
 type refusal =
   | Unknown_name of Parse.name
@@ -87,6 +96,7 @@ type refusal =
   | Untyped_literal of Parse.position
   | Parameter_not_i64 of Parse.name
   | Return_not_i64 of Parse.name
+  | Zero_divisor of Parse.position
 
 let main_locals { main; functions = _ } =
   List.fold_left
@@ -111,28 +121,28 @@ let rec operand_type scope = function
       | Some (Bound_function func) -> Some (Func.gives func)
       | Some (Bound_local _ | Bound_print_line) | None -> None)
 
-and sum_type scope = function
+and arithmetic_type scope = function
   | Parse.Operand o -> operand_type scope o
-  | Parse.Add (left, right) | Parse.Subtract (left, right) -> (
-      match sum_type scope left with Some t -> Some t | None -> operand_type scope right)
+  | Parse.Binary (_, left, right) -> (
+      match arithmetic_type scope left with Some t -> Some t | None -> arithmetic_type scope right)
 
 and expr_type scope = function
-  | Parse.Sum s -> sum_type scope s
+  | Parse.Arithmetic s -> arithmetic_type scope s
   | Parse.Choose { condition = _; chosen; otherwise } -> (
       match expr_type scope chosen with Some t -> Some t | None -> expr_type scope otherwise)
 
-let rec operand_literal = function
+let operand_literal = function
   | Parse.Integer { value = _; at } -> Some at
   | Parse.Variable _ -> None
   | Parse.Call { callee = _; argument = _ } -> None
 
-and sum_literal = function
+let rec arithmetic_literal = function
   | Parse.Operand o -> operand_literal o
-  | Parse.Add (left, right) | Parse.Subtract (left, right) -> (
-      match sum_literal left with Some at -> Some at | None -> operand_literal right)
+  | Parse.Binary (_, left, right) -> (
+      match arithmetic_literal left with Some at -> Some at | None -> arithmetic_literal right)
 
 let rec branch_literal = function
-  | Parse.Sum s -> sum_literal s
+  | Parse.Arithmetic s -> arithmetic_literal s
   | Parse.Choose { condition = _; chosen; otherwise } -> (
       match branch_literal chosen with Some at -> Some at | None -> branch_literal otherwise)
 
@@ -144,6 +154,15 @@ let constant integer value at =
     | I64 -> Ok (Constant (I64_value value))
 
 let small value = Int64.compare value 2L <= 0
+
+let divisor operator right =
+  match (operator, right) with
+  | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Integer { value; at }) ->
+      if Int64.equal value 0L then Error (Zero_divisor at) else Ok ()
+  | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Variable _ | Parse.Call _)
+  | (Parse.Divide | Parse.Remainder), Parse.Binary _
+  | (Parse.Add | Parse.Subtract | Parse.Multiply), (Parse.Operand _ | Parse.Binary _) ->
+      Ok ()
 
 let untyped attempt literal =
   let* _ = attempt in
@@ -169,23 +188,20 @@ let rec operand scope want = function
       | Some Bound_print_line -> Error (No_value callee)
       | Some (Bound_local _) | None -> Error (Unknown_function callee))
 
-and sum scope want = function
+and arithmetic scope want = function
   | Parse.Operand o ->
       let* o = operand scope want o in
       Ok (Operand o)
-  | Parse.Add (left, right) ->
-      let* left = sum scope want left in
-      let* right = operand scope want right in
-      Ok (Add (left, right))
-  | Parse.Subtract (left, right) ->
-      let* left = sum scope want left in
-      let* right = operand scope want right in
-      Ok (Subtract (left, right))
+  | Parse.Binary (operator, left, right) ->
+      let* left = arithmetic scope want left in
+      let* () = divisor operator right in
+      let* right = arithmetic scope want right in
+      Ok (Binary (operator_of operator, left, right))
 
 and expr scope want = function
-  | Parse.Sum s ->
-      let* s = sum scope want s in
-      Ok (Sum s)
+  | Parse.Arithmetic s ->
+      let* s = arithmetic scope want s in
+      Ok (Arithmetic s)
   | Parse.Choose { condition; chosen; otherwise } ->
       let* condition = comparison scope condition in
       let* chosen = expr scope want chosen in
@@ -194,30 +210,29 @@ and expr scope want = function
 
 and comparison scope (Parse.Less (left, right)) =
   let typed want =
-    let* left = sum scope want left in
-    let* right = sum scope want right in
+    let* left = arithmetic scope want left in
+    let* right = arithmetic scope want right in
     Ok (Less (left, right))
   in
-  match sum_type scope left with
+  match arithmetic_type scope left with
   | Some want -> typed want
   | None -> (
-      match sum_type scope right with
+      match arithmetic_type scope right with
       | Some want -> typed want
       | None -> (
-          match sum_literal left with
+          match arithmetic_literal left with
           | Some at -> untyped (typed I64) (Some at)
-          | None -> untyped (typed I64) (sum_literal right)))
+          | None -> untyped (typed I64) (arithmetic_literal right)))
 
 and declared scope want e =
   match e with
-  | Parse.Sum (Parse.Operand (Parse.Integer { value; at })) ->
+  | Parse.Arithmetic (Parse.Operand (Parse.Integer { value; at })) ->
       let* found = constant want value at in
-      Ok (Sum (Operand found))
-  | Parse.Sum (Parse.Operand (Parse.Variable _ | Parse.Call _) as s) | Parse.Sum ((Parse.Add _ | Parse.Subtract _) as s)
-    -> (
-      match sum_type scope s with
+      Ok (Arithmetic (Operand found))
+  | Parse.Arithmetic (Parse.Operand (Parse.Variable _ | Parse.Call _) as s) | Parse.Arithmetic (Parse.Binary _ as s) -> (
+      match arithmetic_type scope s with
       | Some _ -> expr scope want e
-      | None -> untyped (expr scope want e) (sum_literal s))
+      | None -> untyped (expr scope want e) (arithmetic_literal s))
   | Parse.Choose { condition; chosen; otherwise } ->
       let* condition = comparison scope condition in
       let* chosen = declared scope want chosen in

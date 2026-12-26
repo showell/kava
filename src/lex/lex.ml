@@ -4,6 +4,9 @@ type punctuation =
   | Equals
   | Plus
   | Minus
+  | Star
+  | Slash
+  | Percent
   | Less
   | Question
   | Colon
@@ -29,6 +32,9 @@ let punctuation_text = function
   | Equals -> "="
   | Plus -> "+"
   | Minus -> "-"
+  | Star -> "*"
+  | Slash -> "/"
+  | Percent -> "%"
   | Less -> "<"
   | Question -> "?"
   | Colon -> ":"
@@ -99,6 +105,9 @@ let run source =
       | '=' -> single Equals
       | '+' -> single Plus
       | '-' -> single Minus
+      | '*' -> single Star
+      | '/' -> single Slash
+      | '%' -> single Percent
       | '<' -> single Less
       | '?' -> single Question
       | ':' -> single Colon

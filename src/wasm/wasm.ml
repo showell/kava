@@ -14,6 +14,9 @@ type instr =
   | Global_set of global
   | I64_add
   | I64_sub
+  | I64_mul
+  | I64_eq
+  | I64_eqz
   | I64_xor
   | I64_and
   | I64_lt_s
@@ -25,6 +28,7 @@ type instr =
   | I32_sub
   | I32_gt_s
   | I32_or
+  | I32_and
   | I32_wrap_i64
   | I32_store of int
   | I32_store8
@@ -33,6 +37,7 @@ type instr =
   | Select
   | If of instr list
   | If_i64 of instr list * instr list
+  | If_i32 of instr list * instr list
   | Loop of instr list
   | Br of int
   | Br_if of int
@@ -60,43 +65,72 @@ let message_offset messages trap =
   in
   go message_at messages
 
-let checked a integer operation overflow =
+let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
+let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
+
+let binary a integer operator =
   let b = a + 1 in
   let result = a + 2 in
-  let outside =
-    match integer with
-    | Check.I64 -> overflow ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s ]
-    | Check.I32 ->
-        [ Local_get result; I64_const (Check.least integer); I64_lt_s;
-          Local_get result; I64_const (Check.largest integer); I64_gt_s; I32_or ]
+  let trap t = [ Call (Own (Trap t)) ] in
+  let overflow = trap (Check.Overflow integer) in
+  let signed_wrap sign = sign ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s; If overflow ] in
+  let i64_only code = match integer with Check.I64 -> code | Check.I32 -> [] in
+  let minus_one = [ Local_get b; I64_const (-1L); I64_eq ] in
+  let nonzero = [ Local_get b; I64_eqz; If (trap Check.Division_by_zero) ] in
+  let computed op = [ Local_get a; Local_get b; op; Local_set result ] in
+  let body =
+    match operator with
+    | Check.Add -> computed I64_add @ i64_only (signed_wrap add_overflow)
+    | Check.Subtract -> computed I64_sub @ i64_only (signed_wrap subtract_overflow)
+    | Check.Multiply ->
+        computed I64_mul
+        @ i64_only
+          (minus_one
+          @ [ If_i32
+                ( [ Local_get a; I64_const Int64.min_int; I64_eq ],
+                  [ Local_get b; I64_eqz;
+                    If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; I64_div_s; Local_get a; I64_ne ]) ] );
+              If overflow ])
+    | Check.Divide ->
+        nonzero
+        @ i64_only (minus_one @ [ Local_get a; I64_const Int64.min_int; I64_eq; I32_and; If overflow ])
+        @ minus_one
+        @ [ If_i64 ([ I64_const 0L; Local_get a; I64_sub ], [ Local_get a; Local_get b; I64_div_s ]); Local_set result ]
+    | Check.Remainder ->
+        nonzero
+        @ minus_one
+        @ [ If_i64 ([ I64_const 0L ], [ Local_get a; Local_get b; I64_rem_s ]); Local_set result ]
   in
-  [ Local_set b; Local_set a; Local_get a; Local_get b; operation; Local_set result ]
-  @ outside
-  @ [ If [ Call (Own (Trap (Check.Overflow integer))) ]; Local_get result ]
+  let in_range =
+    match (integer, operator) with
+    | Check.I64, (Check.Add | Check.Subtract | Check.Multiply | Check.Divide | Check.Remainder)
+    | Check.I32, Check.Remainder ->
+        []
+    | Check.I32, (Check.Add | Check.Subtract | Check.Multiply | Check.Divide) ->
+        [ Local_get result; I64_const (Check.least integer); I64_lt_s;
+          Local_get result; I64_const (Check.largest integer); I64_gt_s; I32_or; If overflow ]
+  in
+  [ Local_set b; Local_set a ] @ body @ in_range @ [ Local_get result ]
 
 let constant = function Check.I32_value n -> Int64.of_int32 n | Check.I64_value n -> n
 
-let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
-let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
 
 let rec operand a = function
   | Check.Constant value -> [ I64_const (constant value) ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Call { func; argument } -> expr a argument @ [ Call (Kava (Check.Func.index func)) ]
 
-and sum a = function
+and arithmetic a = function
   | Check.Operand o -> operand a o
-  | Check.Add (left, right) ->
-      sum a left @ operand a right @ checked a (Check.sum_integer left) I64_add add_overflow
-  | Check.Subtract (left, right) ->
-      sum a left @ operand a right @ checked a (Check.sum_integer left) I64_sub subtract_overflow
+  | Check.Binary (operator, left, right) ->
+      arithmetic a left @ arithmetic a right @ binary a (Check.arithmetic_integer left) operator
 
 and expr a = function
-  | Check.Sum s -> sum a s
+  | Check.Arithmetic s -> arithmetic a s
   | Check.Choose { condition; chosen; otherwise } ->
       comparison a condition @ [ If_i64 (expr a chosen, expr a otherwise) ]
 
-and comparison a (Check.Less (left, right)) = sum a left @ sum a right @ [ I64_lt_s ]
+and comparison a (Check.Less (left, right)) = arithmetic a left @ arithmetic a right @ [ I64_lt_s ]
 
 let store a local value = expr a value @ [ Local_set (Check.Local.index local) ]
 
@@ -250,6 +284,9 @@ let rec instr index bytes =
       unsigned bytes (position g globals)
   | I64_add -> byte 0x7c
   | I64_sub -> byte 0x7d
+  | I64_mul -> byte 0x7e
+  | I64_eq -> byte 0x51
+  | I64_eqz -> byte 0x50
   | I64_xor -> byte 0x85
   | I64_and -> byte 0x83
   | I64_lt_s -> byte 0x53
@@ -261,6 +298,7 @@ let rec instr index bytes =
   | I32_sub -> byte 0x6b
   | I32_gt_s -> byte 0x4a
   | I32_or -> byte 0x72
+  | I32_and -> byte 0x71
   | I32_wrap_i64 -> byte 0xa7
   | I32_store offset ->
       byte 0x36;
@@ -282,6 +320,11 @@ let rec instr index bytes =
   | If_i64 (chosen, otherwise) ->
       byte 0x04;
       block 0x7e chosen;
+      block 0x05 otherwise;
+      byte 0x0b
+  | If_i32 (chosen, otherwise) ->
+      byte 0x04;
+      block 0x7f chosen;
       block 0x05 otherwise;
       byte 0x0b
   | Loop body ->

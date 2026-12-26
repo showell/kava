@@ -1,6 +1,0 @@
-// `-` reaches below zero, so a negative must print right; i64's least
-// has no positive to negate into.
-let zero: i64 = 0;
-let top: i64 = 9223372036854775807;
-print_line(zero - 1);
-print_line(zero - top - 1);

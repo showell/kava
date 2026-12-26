@@ -50,6 +50,7 @@ let check_refusal = function
       refused (Printf.sprintf "`%s` is not an i64; for now every parameter is one" name.Parse.spelling) name.Parse.at
   | Check.Return_not_i64 name ->
       refused (Printf.sprintf "`%s` does not return an i64; for now every function does" name.Parse.spelling) name.Parse.at
+  | Check.Zero_divisor at -> refused "this divides by a literal 0, which always traps" at
 
 type target = Vm | Wasm | X86
 

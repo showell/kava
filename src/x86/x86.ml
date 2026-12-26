@@ -9,7 +9,9 @@ type label =
   | Joined of int
   | Loop_top of int
   | Loop_exit of int
-type condition = Always | Overflow | Not_zero | Not_negative | Greater_or_equal | Greater | Less
+  | Divides of int
+  | Divided of int
+type condition = Always | Overflow | Equal | Not_zero | Not_negative | Greater_or_equal | Greater | Less
 type slot = Slot of int
 
 type instr =
@@ -19,6 +21,7 @@ type instr =
   | Store of slot * reg
   | Add of reg * reg
   | Sub of reg * reg
+  | Imul of reg * reg
   | Add_imm of reg * int
   | Sub_imm of reg * int
   | Cmp of reg * reg
@@ -60,26 +63,42 @@ let rec operand next = function
       let code, next = expr next argument in
       (code @ [ Call (Defined (Check.Func.index func)) ], next)
 
-and sum next = function
+and arithmetic next = function
   | Check.Operand o -> operand next o
-  | Check.Add (left, right) -> arithmetic next left right (Add (Rax, Rcx))
-  | Check.Subtract (left, right) -> arithmetic next left right (Sub (Rax, Rcx))
+  | Check.Binary (operator, left, right) ->
+      let integer = Check.arithmetic_integer left in
+      let k = next in
+      let left, next = arithmetic (next + 1) left in
+      let right, next = arithmetic next right in
+      (pair left right @ binary k integer operator, next)
 
-and in_range integer =
-  match integer with
-  | Check.I64 -> [ Trap_if (Overflow, Check.Overflow integer) ]
-  | Check.I32 ->
-      [ Cmp_imm (Rax, Int64.to_int (Check.largest integer)); Trap_if (Greater, Check.Overflow integer);
-        Cmp_imm (Rax, Int64.to_int (Check.least integer)); Trap_if (Less, Check.Overflow integer) ]
-
-and arithmetic next left right operation =
-  let integer = Check.sum_integer left in
-  let left, next = sum next left in
-  let right, next = operand next right in
-  (pair left right @ [ operation ] @ in_range integer, next)
+and binary k integer operator =
+  let overflow = Check.Overflow integer in
+  let flagged = match integer with Check.I64 -> [ Trap_if (Overflow, overflow) ] | Check.I32 -> [] in
+  let ranged =
+    match integer with
+    | Check.I64 -> []
+    | Check.I32 ->
+        [ Cmp_imm (Rax, Int64.to_int (Check.largest integer)); Trap_if (Greater, overflow);
+          Cmp_imm (Rax, Int64.to_int (Check.least integer)); Trap_if (Less, overflow) ]
+  in
+  let divide by_minus_one machine =
+    [ Test (Rcx, Rcx); Trap_if (Equal, Check.Division_by_zero);
+      Cmp_imm (Rcx, -1); Jump (Not_zero, Divides k) ]
+    @ by_minus_one
+    @ [ Jump (Always, Divided k); Here (Divides k); Cqo; Idiv Rcx ]
+    @ machine
+    @ [ Here (Divided k) ]
+  in
+  match operator with
+  | Check.Add -> (Add (Rax, Rcx) :: flagged) @ ranged
+  | Check.Subtract -> (Sub (Rax, Rcx) :: flagged) @ ranged
+  | Check.Multiply -> (Imul (Rax, Rcx) :: flagged) @ ranged
+  | Check.Divide -> divide (Neg Rax :: flagged) [] @ ranged
+  | Check.Remainder -> divide [ Zero Rax ] [ Mov (Rax, Rdx) ]
 
 and expr next = function
-  | Check.Sum s -> sum next s
+  | Check.Arithmetic s -> arithmetic next s
   | Check.Choose { condition; chosen; otherwise } ->
       let k = next in
       let test, next = unless_less (next + 1) condition (Otherwise k) in
@@ -93,8 +112,8 @@ and expr next = function
         next )
 
 and unless_less next (Check.Less (left, right)) label =
-  let left, next = sum next left in
-  let right, next = sum next right in
+  let left, next = arithmetic next left in
+  let right, next = arithmetic next right in
   (pair left right @ [ Cmp (Rax, Rcx); Jump (Greater_or_equal, label) ], next)
 
 let in_order lower next items =
@@ -177,6 +196,7 @@ let condition_code = function
   | Not_zero -> Some 0x85
   | Not_negative -> Some 0x89
   | Greater_or_equal -> Some 0x8d
+  | Equal -> Some 0x84
   | Greater -> Some 0x8f
   | Less -> Some 0x8c
 
@@ -240,6 +260,12 @@ let instruction locate start i =
         None
     | Sub (dst, src) ->
         register_pair 0x29 dst src;
+        None
+    | Imul (dst, src) ->
+        byte rex_w;
+        byte 0x0f;
+        byte 0xaf;
+        byte (0xc0 lor (number dst lsl 3) lor number src);
         None
     | Add_imm (reg, n) ->
         immediate 0 reg n;
@@ -330,7 +356,7 @@ let inner_labels start instrs =
         let found =
           match i with
           | Here label -> (label, at) :: found
-          | Mov_imm _ | Mov _ | Load _ | Store _ | Add _ | Sub _ | Add_imm _ | Sub_imm _ | Cmp _
+          | Mov_imm _ | Mov _ | Load _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
           | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Push _ | Pop _
           | Store_dl_at_rsi | Lea_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
           | Syscall ->
