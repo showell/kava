@@ -8,6 +8,7 @@ let lex_refusal = function
       refused (Printf.sprintf "the character `%s` is not in kava" (Char.escaped c)) position
   | Lex.Integer_too_large position ->
       refused ("this integer is past an i64's largest, " ^ Int64.to_string Int64.max_int) position
+  | Lex.Leading_zero position -> refused "an integer starts with 0 only when it is 0" position
 
 let parse_refusal = function
   | Parse.Unexpected token ->

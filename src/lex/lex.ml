@@ -9,6 +9,7 @@ type refusal =
   | Unbuilt_word of unbuilt * position
   | Unexpected_character of char * position
   | Integer_too_large of position
+  | Leading_zero of position
 
 let punctuation_text = function
   | Equals -> "="
@@ -72,9 +73,11 @@ let run source =
       | ')' -> single Close_paren
       | c when is_digit c -> (
           let stop = scan is_digit source i in
-          match integer_of_digits source i stop with
-          | None -> Error (Integer_too_large at)
-          | Some n -> take stop (Integer n))
+          if c = '0' && stop > i + 1 then Error (Leading_zero at)
+          else
+            match integer_of_digits source i stop with
+            | None -> Error (Integer_too_large at)
+            | Some n -> take stop (Integer n))
       | c when is_word_start c -> (
           let stop = scan is_word source i in
           match word (String.sub source i (stop - i)) at with

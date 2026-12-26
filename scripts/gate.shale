@@ -4,10 +4,12 @@
 --   shale scripts/gate.shale
 --
 -- Shale's run merges a program's stdout and stderr, so a trapping
--- program's .trap is held as the line after its .out, with exit 1.
+-- program's .trap is held as the line after its .out.
 
 const WHO = "gate.shale"
 const OUT = "_build/gate"
+const REFUSED_EXIT = 1
+const TRAP_EXIT = 1
 
 function gate_fail(what)
   fail(WHO .. ": " .. what)
@@ -91,14 +93,14 @@ for stem in programs do
     held(source .. " tokens", kava({"tokens", source}), 0, read(stem .. ".tokens"))
   end
   if has_key(have, stem .. ".refused") then
-    held(source .. " refused", kava({"vm", source, OUT .. "/refused"}), 1, read(stem .. ".refused"))
+    held(source .. " refused", kava({"vm", source, OUT .. "/refused"}), REFUSED_EXIT, read(stem .. ".refused"))
   else
     local name = re_find(stem, "[^/]+$").text
     local wanted = read(stem .. ".out")
     local code = 0
     if has_key(have, stem .. ".trap") then
       wanted = wanted .. read(stem .. ".trap")
-      code = 1
+      code = TRAP_EXIT
     end
     local vm = OUT .. "/" .. name .. ".kvm"
     local wasm = OUT .. "/" .. name .. ".wasm"
