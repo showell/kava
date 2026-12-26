@@ -3,7 +3,13 @@
 How kava is built: Steve's standing calls and the order of work. This file
 grows as Steve decides; nothing is written here ahead of a decision.
 
+## Types determine everything
+
+Steve, 12-26: "the one thing we absolutely need in WORKING.md is the mantra
+that "Types determine everything." We **have** to get the types correct."
+
 ## Steve's standing calls
+
 
 - **A fresh start, built in columns from day one** (12-26). kava-compiler
   carried too much debt to keep building on ("The amount of debt in
@@ -93,6 +99,13 @@ grows as Steve decides; nothing is written here ahead of a decision.
   writing, the gates and the commits stay with the session. Its first
   question is whether the change builds anything the column's program
   doesn't need. The brief is below.
+- **One fast gate, no ceremony** (12-26: "Yes, avoid gate ceremony."). One
+  Shale script runs before every commit and push. It checks what the
+  standing calls name: the build with warnings as errors, the no-comments
+  lint, each program beside its oracles, and every column program on the
+  three targets against its hand-written output. There are no tiers, no
+  stamps and no required lines in a commit message, which says what
+  changed and why.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
