@@ -4,7 +4,7 @@ Every goal is a kava program that runs on all three targets (wasm, x86 and
 the VM's opcodes). Steve, 12-26:
 
 - **Test programs.** Each one always runs. The first prints `j` as eleven
-  (`corpus/j11_i64.kava`); it "will never be seen in
+  (`test_programs/j11_i64.kava`); it "will never be seen in
   playground or a benchmark, but it's a program that always needs to
   run."
 - **Playground programs.** "We need all of our playground programs to run

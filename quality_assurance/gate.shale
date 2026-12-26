@@ -1,7 +1,7 @@
--- scripts/gate.shale: kava's one gate (WORKING.md, "One fast gate, no
+-- quality_assurance/gate.shale: kava's one gate (WORKING.md, "One fast gate, no
 -- ceremony"), run from the repository's root before every commit and push:
 --
---   shale scripts/gate.shale
+--   shale quality_assurance/gate.shale
 --
 -- Shale's run merges a program's stdout and stderr, so a trapping
 -- program's .trap is held as the line after its .out.
@@ -25,7 +25,7 @@ function whole_run(argv)
 end
 
 function kava(args)
-  local argv = {"_build/default/bin/kava.exe"}
+  local argv = {"_build/default/command_line_tools/kava.exe"}
   for a in args do push(argv, a) end
   return run(argv, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava compiler the build just made"})
 end
@@ -37,20 +37,30 @@ if build.ended ~= "exit" or build.code ~= 0 then
 end
 ok("the build, warnings as errors (" .. build.ms .. " ms)")
 
-for pattern in {"src/**/*.ml", "src/**/*.mli", "bin/*.ml", "bin/*.mli"} do
-  for p in glob(pattern) do
+for pattern in {"compiler_layers/**/*.ml*", "command_line_tools/*.ml*"} do
+  local found = glob(pattern)
+  if #found == 0 then gate_fail(pattern .. " matches no file; the lint would check nothing") end
+  for p in found do
     if #grep(p, "(*") > 0 then gate_fail(p .. " holds a comment; kava's OCaml has none") end
   end
 end
 ok("no comments in OCaml")
 
-for p in glob("src/*/dune") do
+local layers = glob("compiler_layers/*/dune")
+if #layers == 0 then gate_fail("compiler_layers/*/dune matches no file; the layer check would check nothing") end
+for p in layers do
   local m = re_find(read(p), "\\(libraries([^)]*)\\)")
   if m ~= nil and re_find(m.groups[1], "\\S+\\s+\\S+") ~= nil then
     gate_fail(p .. " names more than one library; a layer depends on one library")
   end
 end
 ok("each layer depends on one library")
+
+for p in glob("kava_programs/*") do
+  if re_find(p, "^kava_programs/(test_programs|playground|playground_targets)$") == nil then
+    gate_fail(p .. ": kava_programs holds test_programs, playground and playground_targets alone")
+  end
+end
 
 local have = {}
 for p in glob("kava_programs/*/*") do have[p] = true end
@@ -111,7 +121,7 @@ for stem in programs do
     held(source .. " to vm", kava({"vm", source, vm}), 0, "")
     held(source .. " to wasm", kava({"wasm", source, wasm}), 0, "")
     held(source .. " to x86", kava({"x86", source, x86}), 0, "")
-    held(source .. " on the vm", run({"_build/default/bin/kava_vm.exe", vm}, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava VM the build just made"}), code, wanted)
+    held(source .. " on the vm", run({"_build/default/command_line_tools/kava_vm.exe", vm}, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava VM the build just made"}), code, wanted)
     held(source .. " on wasm", whole_run({"wasmtime", wasm}), code, wanted)
     held(source .. " on x86", run({"./" .. x86}, {timeout_ms = 60000, whole = 1000000, want = "gate: the x86 executable kava just wrote"}), code, wanted)
   end

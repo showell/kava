@@ -65,7 +65,7 @@ with 8 as a caution"):
   and with discipline; nothing comes over without a design of its own.
 - **A column runs end to end on all three targets.** The targets are wasm,
   x86 and the VM's opcodes; the language of the compiler is OCaml. The
-  first column's program is `corpus/j11_i64.kava`.
+  first column's program is `test_programs/j11_i64.kava`.
 - **Types grow column by column** (12-26: "Yes, we need to grow column by
   column. The row-by-row philosophy simply didn't work out once we hit the
   middle layer."). Each layer's types hold only what the built columns
@@ -151,20 +151,20 @@ with 8 as a caution"):
   the order after the first column. GOALS.md holds the programs.
 - **Programs live under kava_programs/, flat, each beside its oracles**
   (12-26: "yes, start flat for sure. Certainly the playground should stay
-  flat."). `kava_programs/corpus/` holds the test programs,
+  flat."). `kava_programs/test_programs/` holds the test programs,
   `kava_programs/playground_targets/` the playground programs still to run,
   and `kava_programs/playground/` the ones the playground page offers; a program's oracles sit
   beside it (`j11_i64.kava`, its hand-written `j11_i64.out`, its
   `j11_i64.tokens`), so they move and go together, and a gate finds a
   program without its oracle or an oracle without its program.
-- **Corpus programs are sized to stay stable; tests come first** (12-26:
+- **Test programs are sized to stay stable; tests come first** (12-26:
   "We always want to think about the granularity of our corpus programs.
   If programs get too big, they create lots of churn. Tons of tiny
   programs means gates start getting slow with too many kava
   compilations. A well-structured integer program should stay mostly
   stable." And: "We want a bit of a test-first mentality in our
   language."). A design note names the target program that will run
-  soon; a corpus program that tests one feature family is mostly plain
+  soon; a test program for one feature family is mostly plain
   statements, so it isn't conflated with other features.
   A trap ends a program, so each trap is a tiny program of its own, named
   for it (12-26: "let's be thoughtful about naming here. I think our tiny
