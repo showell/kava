@@ -96,8 +96,6 @@ type refusal =
   | Type_mismatch of { at : Parse.name; wanted : integer; found : integer }
   | Literal_too_large of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
-  | Parameter_not_i64 of Parse.name
-  | Return_not_i64 of Parse.name
   | Zero_divisor of Parse.position
 
 val texts : checked -> string list

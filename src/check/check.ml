@@ -213,8 +213,6 @@ type refusal =
   | Type_mismatch of { at : Parse.name; wanted : integer; found : integer }
   | Literal_too_large of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
-  | Parameter_not_i64 of Parse.name
-  | Return_not_i64 of Parse.name
   | Zero_divisor of Parse.position
 
 let rec step_texts = function
@@ -428,9 +426,6 @@ and steps scope acc = function
 let callable (_, binding) =
   match binding with Bound_function _ | Bound_print_line -> true | Bound_local _ -> false
 
-let i64_only refusal annotation =
-  match annotation with Parse.I64 -> Ok () | Parse.U8 | Parse.U32 | Parse.I32 | Parse.U64 -> Error refusal
-
 let run program =
   let rec go scope local func functions main = function
     | [] ->
@@ -449,8 +444,6 @@ let run program =
     | Parse.Function { named; parameter = bound; takes; gives; returns } :: rest ->
         if Option.is_some (lookup scope named) then Error (Bound_twice named)
         else
-          let* () = i64_only (Parameter_not_i64 bound) takes in
-          let* () = i64_only (Return_not_i64 named) gives in
           let parameter = Local.make 0 (integer_of takes) in
           let id = Func.make func parameter (integer_of gives) in
           let scope = (named.Parse.spelling, Bound_function id) :: scope in
