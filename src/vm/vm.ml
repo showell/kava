@@ -7,6 +7,7 @@ type op =
   | Print_line
   | Call of int
   | Choose_less of { chosen : op list; otherwise : op list }
+  | While_less of { test : op list; body : op list }
 
 type body = { slots : int; ops : op list }
 type code = { functions : body list; main : body }
@@ -27,12 +28,20 @@ and sum = function
 
 and expr = function
   | Check.Sum s -> sum s
-  | Check.Choose { condition = Check.Less (left, right); chosen; otherwise } ->
-      sum left @ sum right @ [ Choose_less { chosen = expr chosen; otherwise = expr otherwise } ]
+  | Check.Choose { condition; chosen; otherwise } ->
+      comparison condition @ [ Choose_less { chosen = expr chosen; otherwise = expr otherwise } ]
+
+and comparison (Check.Less (left, right)) = sum left @ sum right
+
+let step = function
+  | Check.Print_line e -> expr e @ [ Print_line ]
+  | Check.Assign { local; value } -> expr value @ [ Store (slot local) ]
 
 let statement = function
   | Check.Bind { local; init } -> expr init @ [ Store (slot local) ]
-  | Check.Print_line e -> expr e @ [ Print_line ]
+  | Check.Step s -> step s
+  | Check.While { condition; body } ->
+      [ While_less { test = comparison condition; body = List.concat_map step body } ]
 
 let lower ({ Check.functions; main } as checked) =
   {
@@ -64,7 +73,11 @@ let rec encode_ops bytes ops =
       | Choose_less { chosen; otherwise } ->
           Buffer.add_char bytes '\008';
           counted bytes chosen;
-          counted bytes otherwise)
+          counted bytes otherwise
+      | While_less { test; body } ->
+          Buffer.add_char bytes '\009';
+          counted bytes test;
+          counted bytes body)
     ops
 
 and counted bytes ops =
@@ -108,6 +121,12 @@ let rec depth_after ~slots ~functions depth ops =
               with
               | Some a, Some b -> if a = b then Some a else None
               | Some _, None | None, Some _ | None, None -> None)
+        | While_less { test; body } ->
+            if
+              depth_after ~slots ~functions depth test = Some (depth + 2)
+              && depth_after ~slots ~functions depth body = Some depth
+            then Some depth
+            else None
       in
       match next with Some depth -> depth_after ~slots ~functions depth rest | None -> None)
 
@@ -142,6 +161,10 @@ let read bytes =
           let* chosen, after = block (i + 1) stop in
           let* otherwise, after = block after stop in
           ops after stop (Choose_less { chosen; otherwise } :: acc)
+      | '\009' ->
+          let* test, after = block (i + 1) stop in
+          let* body, after = block after stop in
+          ops after stop (While_less { test; body } :: acc)
       | _ -> Error { at_byte = i }
   and block i stop =
     let* size = u32_at i in
@@ -225,6 +248,11 @@ let execute { functions; main } =
     | Choose_less { chosen; otherwise } -> (
         match stack with
         | b :: a :: stack -> run depth frame stack (if Int64.compare a b < 0 then chosen else otherwise)
+        | [ _ ] | [] -> stuck ())
+    | While_less { test; body } as loop -> (
+        match run depth frame stack test with
+        | b :: a :: stack ->
+            if Int64.compare a b < 0 then step depth frame (run depth frame stack body) loop else stack
         | [ _ ] | [] -> stuck ())
   in
   match run 0 (Array.make main.slots 0L) [] main.ops with

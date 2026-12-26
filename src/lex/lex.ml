@@ -13,7 +13,7 @@ type punctuation =
   | Open_brace
   | Close_brace
 
-type kind = Let | Function | Return | Name of string | Integer of Int64.t | Punctuation of punctuation
+type kind = Let | Function | Return | While | Name of string | Integer of Int64.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
 type unbuilt = Const
@@ -41,6 +41,7 @@ let text = function
   | Let -> "let"
   | Function -> "function"
   | Return -> "return"
+  | While -> "while"
   | Name spelling -> spelling
   | Integer n -> Int64.to_string n
   | Punctuation p -> punctuation_text p
@@ -71,6 +72,7 @@ let word spelling at =
   | "let" -> Ok Let
   | "function" -> Ok Function
   | "return" -> Ok Return
+  | "while" -> Ok While
   | "const" -> Error (Unbuilt_word (Const, at))
   | _ -> Ok (Name spelling)
 

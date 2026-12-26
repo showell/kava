@@ -20,7 +20,13 @@ and sum = Operand of operand | Add of sum * operand | Subtract of sum * operand
 and expr = Sum of sum | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Less of sum * sum
 
-type statement = Bind of { local : Local.t; init : expr } | Print_line of expr
+type step = Print_line of expr | Assign of { local : Local.t; value : expr }
+
+type statement =
+  | Bind of { local : Local.t; init : expr }
+  | Step of step
+  | While of { condition : comparison; body : step list }
+
 type func = { returns : expr }
 type checked = { functions : func list; main : statement list }
 type trap = I64_overflow | Call_too_deep
@@ -43,10 +49,11 @@ type refusal =
   | No_value of Parse.name
   | Value_dropped of Parse.name
   | Nothing_runs
+  | Not_assignable of Parse.name
 
 let main_locals { main; _ } =
   List.fold_left
-    (fun count statement -> match statement with Bind _ -> count + 1 | Print_line _ -> count)
+    (fun count statement -> match statement with Bind _ -> count + 1 | Step _ | While _ -> count)
     0 main
 
 let function_locals { returns = _ } = Local.index parameter + 1
@@ -88,12 +95,38 @@ and expr scope = function
   | Parse.Sum s ->
       let* s = sum scope s in
       Ok (Sum s)
-  | Parse.Choose { condition = Parse.Less (left, right); chosen; otherwise } ->
-      let* left = sum scope left in
-      let* right = sum scope right in
+  | Parse.Choose { condition; chosen; otherwise } ->
+      let* condition = comparison scope condition in
       let* chosen = expr scope chosen in
       let* otherwise = expr scope otherwise in
-      Ok (Choose { condition = Less (left, right); chosen; otherwise })
+      Ok (Choose { condition; chosen; otherwise })
+
+and comparison scope (Parse.Less (left, right)) =
+  let* left = sum scope left in
+  let* right = sum scope right in
+  Ok (Less (left, right))
+
+let step scope = function
+  | Parse.Invoke { callee; argument } -> (
+      match lookup scope callee with
+      | Some Bound_print_line ->
+          let* argument = expr scope argument in
+          Ok (Print_line argument)
+      | Some (Bound_function _) -> Error (Value_dropped callee)
+      | Some (Bound_local _) | None -> Error (Unknown_function callee))
+  | Parse.Assign { target; value } -> (
+      match lookup scope target with
+      | Some (Bound_local local) ->
+          let* value = expr scope value in
+          Ok (Assign { local; value })
+      | Some (Bound_function _ | Bound_print_line) -> Error (Not_assignable target)
+      | None -> Error (Unknown_name target))
+
+let rec steps scope acc = function
+  | [] -> Ok (List.rev acc)
+  | found :: rest ->
+      let* found = step scope found in
+      steps scope (found :: acc) rest
 
 let callable (_, binding) =
   match binding with Bound_function _ | Bound_print_line -> true | Bound_local _ -> false
@@ -121,12 +154,12 @@ let run program =
           else
             let* returns = expr ((bound.Parse.spelling, Bound_local parameter) :: visible) returns in
             go scope local (Func.next func) ({ returns } :: functions) main rest
-    | Parse.Invoke { callee; argument } :: rest -> (
-        match lookup scope callee with
-        | Some Bound_print_line ->
-            let* argument = expr scope argument in
-            go scope local func functions (Print_line argument :: main) rest
-        | Some (Bound_function _) -> Error (Value_dropped callee)
-        | Some (Bound_local _) | None -> Error (Unknown_function callee))
+    | Parse.Step found :: rest ->
+        let* found = step scope found in
+        go scope local func functions (Step found :: main) rest
+    | Parse.While { condition; body } :: rest ->
+        let* condition = comparison scope condition in
+        let* body = steps scope [] body in
+        go scope local func functions (While { condition; body } :: main) rest
   in
   go [ ("print_line", Bound_print_line) ] Local.first Func.first [] [] program

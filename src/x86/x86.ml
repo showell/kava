@@ -1,7 +1,14 @@
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
 type routine = Print_i64 | Trap of Check.trap
 type callee = Routine of routine | Defined of int
-type label = Digit_loop | Digit_positive | Positive | Otherwise of int | Joined of int
+type label =
+  | Digit_loop
+  | Digit_positive
+  | Positive
+  | Otherwise of int
+  | Joined of int
+  | Loop_top of int
+  | Loop_exit of int
 type condition = Always | Overflow | Not_zero | Not_negative | Greater_or_equal | Greater
 type slot = Slot of int
 
@@ -64,37 +71,54 @@ and arithmetic next left right operation =
 
 and expr next = function
   | Check.Sum s -> sum next s
-  | Check.Choose { condition = Check.Less (left, right); chosen; otherwise } ->
+  | Check.Choose { condition; chosen; otherwise } ->
       let k = next in
-      let left, next = sum (next + 1) left in
-      let right, next = sum next right in
+      let test, next = unless_less (next + 1) condition (Otherwise k) in
       let chosen, next = expr next chosen in
       let otherwise, next = expr next otherwise in
-      ( pair left right
-        @ [ Cmp (Rax, Rcx); Jump (Greater_or_equal, Otherwise k) ]
+      ( test
         @ chosen
         @ [ Jump (Always, Joined k); Here (Otherwise k) ]
         @ otherwise
         @ [ Here (Joined k) ],
         next )
 
+and unless_less next (Check.Less (left, right)) label =
+  let left, next = sum next left in
+  let right, next = sum next right in
+  (pair left right @ [ Cmp (Rax, Rcx); Jump (Greater_or_equal, label) ], next)
+
+let in_order lower next items =
+  List.fold_left
+    (fun (code, next) item ->
+      let more, next = lower next item in
+      (code @ more, next))
+    ([], next) items
+
+let step next = function
+  | Check.Print_line e ->
+      let code, next = expr next e in
+      (code @ [ Call (Routine Print_i64) ], next)
+  | Check.Assign { local; value } ->
+      let code, next = expr next value in
+      (code @ [ Store (slot local, Rax) ], next)
+
 let statement next = function
   | Check.Bind { local; init } ->
       let code, next = expr next init in
       (code @ [ Store (slot local, Rax) ], next)
-  | Check.Print_line e ->
-      let code, next = expr next e in
-      (code @ [ Call (Routine Print_i64) ], next)
+  | Check.Step s -> step next s
+  | Check.While { condition; body } ->
+      let k = next in
+      let test, next = unless_less (next + 1) condition (Loop_exit k) in
+      let body, next = in_order step next body in
+      ( [ Here (Loop_top k) ]
+        @ test
+        @ body
+        @ [ Jump (Always, Loop_top k); Here (Loop_exit k) ],
+        next )
 
-let statements main =
-  let _, code =
-    List.fold_left
-      (fun (next, code) s ->
-        let more, next = statement next s in
-        (next, code @ more))
-      (0, []) main
-  in
-  code
+let statements main = fst (in_order statement 0 main)
 
 let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
 

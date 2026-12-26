@@ -32,6 +32,7 @@ type instr =
   | If of instr list
   | If_i64 of instr list * instr list
   | Loop of instr list
+  | Br of int
   | Br_if of int
 
 type body = { locals : valtype list; code : instr list }
@@ -79,12 +80,20 @@ and sum a = function
 
 and expr a = function
   | Check.Sum s -> sum a s
-  | Check.Choose { condition = Check.Less (left, right); chosen; otherwise } ->
-      sum a left @ sum a right @ [ I64_lt_s; If_i64 (expr a chosen, expr a otherwise) ]
+  | Check.Choose { condition; chosen; otherwise } ->
+      comparison a condition @ [ If_i64 (expr a chosen, expr a otherwise) ]
+
+and comparison a (Check.Less (left, right)) = sum a left @ sum a right @ [ I64_lt_s ]
+
+let step a = function
+  | Check.Print_line e -> expr a e @ [ Call (Own Print_i64) ]
+  | Check.Assign { local; value } -> expr a value @ [ Local_set (Check.Local.index local) ]
 
 let statement a = function
   | Check.Bind { local; init } -> expr a init @ [ Local_set (Check.Local.index local) ]
-  | Check.Print_line e -> expr a e @ [ Call (Own Print_i64) ]
+  | Check.Step s -> step a s
+  | Check.While { condition; body } ->
+      [ Loop (comparison a condition @ [ If (List.concat_map (step a) body @ [ Br 1 ]) ]) ]
 
 let write fd =
   [ I32_const fd; I32_const iovec; I32_const 1l; I32_const written; Call (Host Fd_write); Drop ]
@@ -262,6 +271,9 @@ let rec instr index bytes =
       byte 0x03;
       block 0x40 body;
       byte 0x0b
+  | Br depth ->
+      byte 0x0c;
+      unsigned bytes depth
   | Br_if depth ->
       byte 0x0d;
       unsigned bytes depth

@@ -15,7 +15,13 @@ and sum = Operand of operand | Add of sum * operand | Subtract of sum * operand
 and expr = Sum of sum | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Less of sum * sum
 
-type statement = Bind of { local : Local.t; init : expr } | Print_line of expr
+type step = Print_line of expr | Assign of { local : Local.t; value : expr }
+
+type statement =
+  | Bind of { local : Local.t; init : expr }
+  | Step of step
+  | While of { condition : comparison; body : step list }
+
 type func = { returns : expr }
 type checked = { functions : func list; main : statement list }
 type trap = I64_overflow | Call_too_deep
@@ -34,6 +40,7 @@ type refusal =
   | No_value of Parse.name
   | Value_dropped of Parse.name
   | Nothing_runs
+  | Not_assignable of Parse.name
 
 val main_locals : checked -> int
 val function_locals : func -> int

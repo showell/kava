@@ -29,6 +29,8 @@ let check_refusal = function
   | Check.Value_dropped name ->
       refused (Printf.sprintf "`%s` gives a value this statement would drop" name.Parse.spelling) name.Parse.at
   | Check.Nothing_runs -> "kava: refused: nothing runs; the program only defines functions\n"
+  | Check.Not_assignable name ->
+      refused (Printf.sprintf "`%s` is not a let; only a let can be assigned" name.Parse.spelling) name.Parse.at
 
 type target = Vm | Wasm | X86
 

@@ -106,6 +106,18 @@ with 8 as a caution"):
   it. We err on refusing non-sensical programs. An empty program that
   gets accepted opens up a lot of pitfalls."). When kava could give a
   doubtful program a meaning or refuse it, it refuses.
+- **A refusal is permanent or provisional** (12-26: "we do want to
+  distinguish permanent refusals from provisional refusals. We could have
+  `let` inside of loops for kava when we have a motivating program for it.
+  Until we do, and especially until we actually support it, we refuse it.
+  But don't over-calibrate this in the future. When in doubt, ask."). A
+  provisional refusal holds until a program motivates the feature; a
+  permanent one is what kava is. When it isn't clear which, ask.
+- **Mainstream conventions by default, for now** (12-26: "Until we get
+  deeper, mainstream conventions should mostly be our default. Most
+  mainstream languages protect against stack overflows but allow for
+  infinite loops."). So a recursion past the depth limit traps, and a loop
+  that never ends runs on.
 - **Explicit over convenient** (12-26: "yes"). Steve, 12-10: "I prefer
   explicitness over convenience." No polymorphic variants; each family is
   a closed variant; the fragile-match warning (4) is an error in every
