@@ -50,6 +50,13 @@ grows as Steve decides; nothing is written here ahead of a decision.
   day one. I think that's the right balance."). Steve, 12-18: "A module's
   contract is its types." There are no debt markers either: what isn't
   built is refused by name. A lint holds it from the first commit.
+- **Only the layers a column forces** (12-26: "yes, only the layers j = 11
+  forces"). Steve, 12-21: "The ideal compiler holds things that are the
+  same in the same structures up until the point we need to diverge." The
+  first column has text to tokens, tokens to a tree, the tree to one
+  checked record the three targets read, and one library per target. A
+  layer is added only when a column meets a fact that needs it, and the
+  commit that adds it names the fact.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
