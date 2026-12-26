@@ -93,7 +93,10 @@ for stem in programs do
     held(source .. " tokens", kava({"tokens", source}), 0, read(stem .. ".tokens"))
   end
   if has_key(have, stem .. ".refused") then
-    held(source .. " refused", kava({"vm", source, OUT .. "/refused"}), REFUSED_EXIT, read(stem .. ".refused"))
+    local refused = read(stem .. ".refused")
+    for target in {"vm", "wasm", "x86"} do
+      held(source .. " refused on " .. target, kava({target, source, OUT .. "/refused"}), REFUSED_EXIT, refused)
+    end
   else
     local name = re_find(stem, "[^/]+$").text
     local wanted = read(stem .. ".out")
