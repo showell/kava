@@ -66,6 +66,11 @@ grows as Steve decides; nothing is written here ahead of a decision.
   compromises." The VM is the third target and decides as independently.
   The record holds no field for one target's sake: a fact a target needs
   is stated about the program.
+- **Explicit over convenient** (12-26: "yes"). Steve, 12-10: "I prefer
+  explicitness over convenience." No polymorphic variants; each family is
+  a closed variant; the fragile-match warning (4) is an error in every
+  library's flags, so a new constructor in a later column makes the build
+  name every match that must decide.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
