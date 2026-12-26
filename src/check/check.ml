@@ -102,24 +102,24 @@ end
 module Func : sig
   type t
 
-  val make : int -> Local.t -> integer -> t
+  val make : int -> integer list -> integer -> t
   val index : t -> int
-  val parameter : t -> Local.t
+  val parameters : t -> Local.t list
   val gives : t -> integer
 end = struct
-  type t = { index : int; parameter : Local.t; gives : integer }
+  type t = { index : int; parameters : Local.t list; gives : integer }
 
-  let make index parameter gives = { index; parameter; gives }
-  let index { index; parameter = _; gives = _ } = index
-  let parameter { index = _; parameter; gives = _ } = parameter
-  let gives { index = _; parameter = _; gives } = gives
+  let make index takes gives = { index; parameters = List.mapi Local.make takes; gives }
+  let index { index; parameters = _; gives = _ } = index
+  let parameters { index = _; parameters; gives = _ } = parameters
+  let gives { index = _; parameters = _; gives } = gives
 end
 
 type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 type position = { line : int; column : int }
 
-type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
+type operand = Constant of value | Read of Local.t | Call of { func : Func.t; arguments : expr list }
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
@@ -191,7 +191,7 @@ let value_integer = function
 let rec operand_integer = function
   | Constant value -> value_integer value
   | Read local -> Local.integer local
-  | Call { func; argument = _ } -> Func.gives func
+  | Call { func; arguments = _ } -> Func.gives func
 
 and arithmetic_integer = function
   | Operand o -> operand_integer o
@@ -214,6 +214,7 @@ type refusal =
   | Literal_too_large of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
   | Zero_divisor of Parse.position
+  | Argument_count of { at : Parse.name; wanted : int; found : int }
 
 let rec step_texts = function
   | Expect { at; relation; actual = _; expected = _ } ->
@@ -239,7 +240,7 @@ let main_locals { main; functions = _ } =
     (fun count statement -> match statement with Bind _ -> count + 1 | Step _ | While _ -> count)
     0 main
 
-let function_locals { id; returns = _ } = Local.index (Func.parameter id) + 1
+let function_locals { id; returns = _ } = List.length (Func.parameters id)
 
 type binding = Bound_local of Local.t | Bound_function of Func.t | Bound_print_line
 
@@ -252,7 +253,7 @@ let rec operand_type scope = function
       match lookup scope name with
       | Some (Bound_local local) -> Some (Local.integer local)
       | Some (Bound_function _ | Bound_print_line) | None -> None)
-  | Parse.Call { callee; argument = _ } -> (
+  | Parse.Call { callee; arguments = _ } -> (
       match lookup scope callee with
       | Some (Bound_function func) -> Some (Func.gives func)
       | Some (Bound_local _ | Bound_print_line) | None -> None)
@@ -270,7 +271,7 @@ and expr_type scope = function
 let operand_literal = function
   | Parse.Integer { value = _; at } -> Some at
   | Parse.Variable _ -> None
-  | Parse.Call { callee = _; argument = _ } -> None
+  | Parse.Call { callee = _; arguments = _ } -> None
 
 let rec arithmetic_literal = function
   | Parse.Operand o -> operand_literal o
@@ -311,14 +312,14 @@ let rec operand scope want = function
           if found = want then Ok (Read local) else Error (Type_mismatch { at = name; wanted = want; found })
       | Some (Bound_function _ | Bound_print_line) -> Error (Not_a_value name)
       | None -> Error (Unknown_name name))
-  | Parse.Call { callee; argument } -> (
+  | Parse.Call { callee; arguments } -> (
       match lookup scope callee with
       | Some (Bound_function func) ->
           let found = Func.gives func in
           if found <> want then Error (Type_mismatch { at = callee; wanted = want; found })
           else
-            let* argument = declared scope (Local.integer (Func.parameter func)) argument in
-            Ok (Call { func; argument })
+            let* arguments = passed scope callee (Func.parameters func) arguments in
+            Ok (Call { func; arguments })
       | Some Bound_print_line -> Error (No_value callee)
       | Some (Bound_local _) | None -> Error (Unknown_function callee))
 
@@ -373,6 +374,18 @@ and declared scope want e =
       let* otherwise = declared scope want otherwise in
       Ok (Choose { condition; chosen; otherwise })
 
+and passed scope callee parameters arguments =
+  let wanted = List.length parameters and found = List.length arguments in
+  if wanted <> found then Error (Argument_count { at = callee; wanted; found })
+  else
+    let rec each acc = function
+      | [] -> Ok (List.rev acc)
+      | (parameter, argument) :: rest ->
+          let* argument = declared scope (Local.integer parameter) argument in
+          each (argument :: acc) rest
+    in
+    each [] (List.combine parameters arguments)
+
 let printed scope e =
   match expr_type scope e with
   | Some want -> declared scope want e
@@ -384,11 +397,14 @@ let rec step scope = function
       let* chosen = steps scope [] chosen in
       let* otherwise = steps scope [] otherwise in
       Ok (If { condition; chosen; otherwise })
-  | Parse.Invoke { callee; argument } -> (
+  | Parse.Invoke { callee; arguments } -> (
       match lookup scope callee with
-      | Some Bound_print_line ->
-          let* argument = printed scope argument in
-          Ok (Print_line argument)
+      | Some Bound_print_line -> (
+          match arguments with
+          | [ argument ] ->
+              let* argument = printed scope argument in
+              Ok (Print_line argument)
+          | [] | _ :: _ :: _ -> Error (Argument_count { at = callee; wanted = 1; found = List.length arguments }))
       | Some (Bound_function _) -> Error (Value_dropped callee)
       | Some (Bound_local _) | None -> Error (Unknown_function callee))
   | Parse.Expect { at; relation; actual; expected } -> (
@@ -426,6 +442,12 @@ and steps scope acc = function
 let callable (_, binding) =
   match binding with Bound_function _ | Bound_print_line -> true | Bound_local _ -> false
 
+let rec bound_parameters scope = function
+  | [] -> Ok scope
+  | ({ Parse.bound; takes = _ }, local) :: rest ->
+      if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
+      else bound_parameters ((bound.Parse.spelling, Bound_local local) :: scope) rest
+
 let run program =
   let rec go scope local func functions main = function
     | [] ->
@@ -441,17 +463,15 @@ let run program =
             (local + 1) func functions
             (Bind { local = id; init } :: main)
             rest
-    | Parse.Function { named; parameter = bound; takes; gives; returns } :: rest ->
+    | Parse.Function { named; parameters; gives; returns } :: rest ->
         if Option.is_some (lookup scope named) then Error (Bound_twice named)
         else
-          let parameter = Local.make 0 (integer_of takes) in
-          let id = Func.make func parameter (integer_of gives) in
+          let takes = List.map (fun { Parse.bound = _; takes } -> integer_of takes) parameters in
+          let id = Func.make func takes (integer_of gives) in
           let scope = (named.Parse.spelling, Bound_function id) :: scope in
-          let visible = List.filter callable scope in
-          if Option.is_some (lookup visible bound) then Error (Bound_twice bound)
-          else
-            let* returns = declared ((bound.Parse.spelling, Bound_local parameter) :: visible) (Func.gives id) returns in
-            go scope local (func + 1) ({ id; returns } :: functions) main rest
+          let* inner = bound_parameters (List.filter callable scope) (List.combine parameters (Func.parameters id)) in
+          let* returns = declared inner (Func.gives id) returns in
+          go scope local (func + 1) ({ id; returns } :: functions) main rest
     | Parse.Step found :: rest ->
         let* found = step scope found in
         go scope local func functions (Step found :: main) rest

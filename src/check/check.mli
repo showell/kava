@@ -16,7 +16,7 @@ module Func : sig
   type t
 
   val index : t -> int
-  val parameter : t -> Local.t
+  val parameters : t -> Local.t list
 end
 
 module U8 : sig
@@ -51,7 +51,7 @@ type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 type position = { line : int; column : int }
 
-type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
+type operand = Constant of value | Read of Local.t | Call of { func : Func.t; arguments : expr list }
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
@@ -97,6 +97,7 @@ type refusal =
   | Literal_too_large of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
   | Zero_divisor of Parse.position
+  | Argument_count of { at : Parse.name; wanted : int; found : int }
 
 val texts : checked -> string list
 val main_locals : checked -> int

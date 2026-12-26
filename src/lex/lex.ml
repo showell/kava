@@ -16,6 +16,7 @@ type punctuation =
   | Question
   | Colon
   | Semicolon
+  | Comma
   | Open_paren
   | Close_paren
   | Open_brace
@@ -76,6 +77,7 @@ let punctuation_text = function
   | Question -> "?"
   | Colon -> ":"
   | Semicolon -> ";"
+  | Comma -> ","
   | Open_paren -> "("
   | Close_paren -> ")"
   | Open_brace -> "{"
@@ -161,6 +163,7 @@ let run source =
       | '?' -> single Question
       | ':' -> single Colon
       | ';' -> single Semicolon
+      | ',' -> single Comma
       | '(' -> single Open_paren
       | ')' -> single Close_paren
       | '{' -> single Open_brace

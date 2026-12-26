@@ -13,13 +13,12 @@ type op =
   | While of { integer : Check.integer; relation : Check.relation; test : op list; body : op list }
   | Expect of { integer : Check.integer; relation : Check.relation; at : Check.position }
 
-type body = { slots : int; ops : op list }
+type body = { arguments : int; slots : int; ops : op list }
 type code = { functions : body list; main : body }
 type undecodable = { at_byte : int }
 type outcome = Finished of string | Trapped of string * Check.trap | Failed of string * string
 
 let slot local = Check.Local.index local
-let argument_slot = 0
 
 let type_byte = function
   | Check.U8 -> '\000'
@@ -71,7 +70,7 @@ let op_of operator integer =
 let rec operand = function
   | Check.Constant value -> [ Push (bits value) ]
   | Check.Read local -> [ Load (slot local) ]
-  | Check.Call { func; argument } -> expr argument @ [ Call (Check.Func.index func) ]
+  | Check.Call { func; arguments } -> List.concat_map expr arguments @ [ Call (Check.Func.index func) ]
 
 and arithmetic = function
   | Check.Operand o -> operand o
@@ -108,8 +107,15 @@ let statement = function
 let lower ({ Check.functions; main } as checked) =
   {
     functions =
-      List.map (fun f -> { slots = Check.function_locals f; ops = expr f.Check.returns }) functions;
-    main = { slots = Check.main_locals checked; ops = List.concat_map statement main };
+      List.map
+        (fun f ->
+          {
+            arguments = List.length (Check.Func.parameters f.Check.id);
+            slots = Check.function_locals f;
+            ops = expr f.Check.returns;
+          })
+        functions;
+    main = { arguments = 0; slots = Check.main_locals checked; ops = List.concat_map statement main };
   }
 
 let u32 bytes n = Buffer.add_int32_le bytes (Int32.of_int n)
@@ -173,7 +179,8 @@ and counted bytes ops =
   u32 bytes (Buffer.length inner);
   Buffer.add_buffer bytes inner
 
-let encode_body bytes { slots; ops } =
+let encode_body bytes { arguments; slots; ops } =
+  u32 bytes arguments;
   u32 bytes slots;
   counted bytes ops
 
@@ -187,7 +194,7 @@ let encode { functions; main } =
 let run checked = encode (lower checked)
 let ( let* ) = Result.bind
 
-let rec depth_after ~slots ~functions depth ops =
+let rec depth_after ~slots ~arities depth ops =
   match ops with
   | [] -> Some depth
   | op :: rest -> (
@@ -203,25 +210,25 @@ let rec depth_after ~slots ~functions depth ops =
         | Remainder (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
             if depth >= 2 then Some (depth - 1) else None
         | Print_line (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) -> if depth >= 1 then Some (depth - 1) else None
-        | Call f -> if f < functions && depth >= 1 then Some depth else None
+        | Call f -> if f < Array.length arities && depth >= arities.(f) then Some (depth - arities.(f) + 1) else None
         | Expect { integer = _; relation = _; at = _ } -> if depth >= 2 then Some (depth - 2) else None
         | Choose { integer = _; relation = _; chosen; otherwise } -> (
             if depth < 2 then None
             else
               match
-                ( depth_after ~slots ~functions (depth - 2) chosen,
-                  depth_after ~slots ~functions (depth - 2) otherwise )
+                ( depth_after ~slots ~arities (depth - 2) chosen,
+                  depth_after ~slots ~arities (depth - 2) otherwise )
               with
               | Some a, Some b -> if a = b then Some a else None
               | Some _, None | None, Some _ | None, None -> None)
         | While { integer = _; relation = _; test; body } ->
             if
-              depth_after ~slots ~functions depth test = Some (depth + 2)
-              && depth_after ~slots ~functions depth body = Some depth
+              depth_after ~slots ~arities depth test = Some (depth + 2)
+              && depth_after ~slots ~arities depth body = Some depth
             then Some depth
             else None
       in
-      match next with Some depth -> depth_after ~slots ~functions depth rest | None -> None)
+      match next with Some depth -> depth_after ~slots ~arities depth rest | None -> None)
 
 let read bytes =
   let length = String.length bytes in
@@ -293,22 +300,36 @@ let read bytes =
       Ok (found, i + 4 + size)
   in
   let* count = u32_at 0 in
-  let body ~least_slots ~ending i =
-    let* slots = u32_at i in
-    let* found, after = block (i + 4) length in
-    if slots >= least_slots && depth_after ~slots ~functions:count 0 found = Some ending then
-      Ok ({ slots; ops = found }, after)
-    else Error { at_byte = i }
+  let body i =
+    let* arguments = u32_at i in
+    let* slots = u32_at (i + 4) in
+    let* ops, after = block (i + 8) length in
+    if slots >= arguments then Ok ((i, { arguments; slots; ops }), after) else Error { at_byte = i }
   in
   let rec functions i left acc =
     if left = 0 then Ok (List.rev acc, i)
     else
-      let* frame, after = body ~least_slots:(argument_slot + 1) ~ending:1 i in
-      functions after (left - 1) (frame :: acc)
+      let* found, after = body i in
+      functions after (left - 1) (found :: acc)
   in
   let* functions, after = functions 4 count [] in
-  let* main, after = body ~least_slots:0 ~ending:0 after in
-  if after <> length then Error { at_byte = after } else Ok { functions; main }
+  let* (main_at, main), after = body after in
+  if after <> length then Error { at_byte = after }
+  else if main.arguments <> 0 then Error { at_byte = main_at }
+  else
+    let arities = Array.of_list (List.map (fun (_, { arguments; slots = _; ops = _ }) -> arguments) functions) in
+    let fits ~ending (at, { arguments = _; slots; ops }) =
+      if depth_after ~slots ~arities 0 ops = Some ending then Ok () else Error { at_byte = at }
+    in
+    let rec all = function
+      | [] -> Ok ()
+      | found :: rest ->
+          let* () = fits ~ending:1 found in
+          all rest
+    in
+    let* () = all functions in
+    let* () = fits ~ending:0 (main_at, main) in
+    Ok { functions = List.map snd functions; main }
 
 exception Trap of Check.trap
 
@@ -415,17 +436,23 @@ let execute { functions; main } =
             stack
         | [] -> stuck ())
     | Call f -> (
-        match stack with
-        | argument :: stack -> (
-            if depth >= Check.depth_limit then raise (Trap Check.Call_too_deep)
+        if depth >= Check.depth_limit then raise (Trap Check.Call_too_deep)
+        else
+          let { arguments; slots; ops } = functions.(f) in
+          let callee = Array.make slots 0L in
+          let rec take left stack =
+            if left = 0 then stack
             else
-              let { slots; ops } = functions.(f) in
-              let callee = Array.make slots 0L in
-              callee.(argument_slot) <- argument;
-              match run (depth + 1) callee [] ops with
-              | [ value ] -> value :: stack
-              | [] | _ :: _ :: _ -> stuck ())
-        | [] -> stuck ())
+              match stack with
+              | value :: stack ->
+                  callee.(left - 1) <- value;
+                  take (left - 1) stack
+              | [] -> stuck ()
+          in
+          let stack = take arguments stack in
+          match run (depth + 1) callee [] ops with
+          | [ value ] -> value :: stack
+          | [] | _ :: _ :: _ -> stuck ())
     | Choose { integer; relation; chosen; otherwise } -> (
         match stack with
         | b :: a :: stack -> run depth frame stack (if holds integer relation a b then chosen else otherwise)

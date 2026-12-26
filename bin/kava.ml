@@ -47,6 +47,9 @@ let check_refusal = function
         at
   | Check.Untyped_literal at -> refused "this literal has no declared type; give it one with an annotated let" at
   | Check.Zero_divisor at -> refused "this divides by a literal 0, which always traps" at
+  | Check.Argument_count { at = name; wanted; found } ->
+      let counted n = Printf.sprintf "%d argument%s" n (if n = 1 then "" else "s") in
+      refused (Printf.sprintf "`%s` takes %s; this call passes %s" name.Parse.spelling (counted wanted) (counted found)) name.Parse.at
 
 type target = Vm | Wasm | X86
 

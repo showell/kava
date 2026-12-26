@@ -33,6 +33,7 @@ type instr =
   | Mov_imm of reg * Int64.t
   | Mov of reg * reg
   | Load of reg * slot
+  | Load_argument of reg * int
   | Store of slot * reg
   | Add of reg * reg
   | Sub of reg * reg
@@ -83,9 +84,14 @@ let pair left right = left @ [ Push Rax ] @ right @ [ Mov (Rcx, Rax); Pop Rax ]
 let rec operand next = function
   | Check.Constant value -> ([ Mov_imm (Rax, bits value) ], next)
   | Check.Read local -> ([ Load (Rax, slot local) ], next)
-  | Check.Call { func; argument } ->
-      let code, next = expr next argument in
-      (code @ [ Call (Defined (Check.Func.index func)) ], next)
+  | Check.Call { func; arguments } ->
+      let pushed (code, next) argument =
+        let more, next = expr next argument in
+        (code @ more @ [ Push Rax ], next)
+      in
+      let code, next = List.fold_left pushed ([], next) arguments in
+      let popped = match arguments with [] -> [] | _ :: _ -> [ Add_imm (Rsp, 8 * List.length arguments) ] in
+      (code @ [ Call (Defined (Check.Func.index func)) ] @ popped, next)
 
 and arithmetic next = function
   | Check.Operand o -> operand next o
@@ -251,10 +257,15 @@ let channels = [ (Check.Signed, Line); (Check.Unsigned, Line); (Check.Signed, Ba
 let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
 let kava_function f =
+  let parameters = Check.Func.parameters f.Check.id in
   let returns, _ = expr 0 f.Check.returns in
   [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.function_locals f);
     Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep);
-    Store (slot (Check.Func.parameter f.Check.id), Rax) ]
+  ]
+  @ List.concat
+      (List.mapi
+         (fun k local -> [ Load_argument (Rax, List.length parameters - 1 - k); Store (slot local, Rax) ])
+         parameters)
   @ returns
   @ [ Dec Rbx; Mov (Rsp, Rbp); Pop Rbp; Ret ]
 
@@ -344,6 +355,12 @@ let instruction locate start i =
         None
     | Store (s, reg) ->
         frame_operand 0x89 reg s;
+        None
+    | Load_argument (reg, k) ->
+        byte rex_w;
+        byte 0x8b;
+        byte (0x85 lor (number reg lsl 3));
+        int32 (16 + (8 * k));
         None
     | Add (dst, src) ->
         register_pair 0x01 dst src;
@@ -459,7 +476,7 @@ let inner_labels start instrs =
         let found =
           match i with
           | Here label -> (label, at) :: found
-          | Mov_imm _ | Mov _ | Load _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
+          | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
           | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
           | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
           | Syscall ->

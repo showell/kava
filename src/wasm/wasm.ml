@@ -54,11 +54,13 @@ type instr =
 
 type body = { locals : valtype list; code : instr list }
 
+type kava_function = { arguments : int; body : body }
+
 let when_true body = If (body, [])
 
 type wasm_module = {
   main : body;
-  functions : (int * body) list;
+  functions : (int * kava_function) list;
   digit_routines : ((Check.signedness * channel) * body) list;
   trap_routines : (Check.trap * body) list;
   messages : string list;
@@ -148,7 +150,7 @@ let binary a integer operator =
 let rec operand a = function
   | Check.Constant value -> [ I64_const (bits value) ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
-  | Check.Call { func; argument } -> expr a argument @ [ Call (Kava (Check.Func.index func)) ]
+  | Check.Call { func; arguments } -> List.concat_map (expr a) arguments @ [ Call (Kava (Check.Func.index func)) ]
 
 and arithmetic a = function
   | Check.Operand o -> operand a o
@@ -259,15 +261,15 @@ let trap_routine messages trap =
 
 let kava_function f =
   let a = Check.function_locals f in
-  {
-    locals = scratch;
-    code =
-      [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
-        Global_get Depth; I32_const (Int32.of_int Check.depth_limit); I32_gt_s;
-        when_true [ Call (Own (Trap Check.Call_too_deep)) ] ]
-      @ expr a f.Check.returns
-      @ [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ];
-  }
+  let arguments = List.length (Check.Func.parameters f.Check.id) in
+  let code =
+    [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
+      Global_get Depth; I32_const (Int32.of_int Check.depth_limit); I32_gt_s;
+      when_true [ Call (Own (Trap Check.Call_too_deep)) ] ]
+    @ expr a f.Check.returns
+    @ [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
+  in
+  { arguments; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch; code } }
 
 let lower ({ Check.functions; main } as checked) =
   let a = Check.main_locals checked in
@@ -300,26 +302,25 @@ let rec signed64 bytes n =
     signed64 bytes rest)
 
 type defined = Start | Routine of routine | Kava_function of int
-type signature = Fd_write_type | Proc_exit_type | Nothing | One_i64 | One_i64_to_i64
+type signature = Fd_write_type | Proc_exit_type | Nothing | One_i64 | I64s_to_i64 of int
 
 let imports = [ Fd_write; Proc_exit ]
 let globals = [ Depth ]
-let signatures = [ Fd_write_type; Proc_exit_type; Nothing; One_i64; One_i64_to_i64 ]
 
 let shape = function
   | Fd_write_type -> ([ I32; I32; I32; I32 ], [ I32 ])
   | Proc_exit_type -> ([ I32 ], [])
   | Nothing -> ([], [])
   | One_i64 -> ([ I64 ], [])
-  | One_i64_to_i64 -> ([ I64 ], [ I64 ])
+  | I64s_to_i64 n -> (List.init n (fun _ -> I64), [ I64 ])
 
 let import_name = function Fd_write -> "fd_write" | Proc_exit -> "proc_exit"
 let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_exit_type
 
-let defined_signature = function
+let defined_signature functions = function
   | Start | Routine (Trap _) -> Nothing
   | Routine (Digits _) -> One_i64
-  | Kava_function _ -> One_i64_to_i64
+  | Kava_function i -> I64s_to_i64 (List.assoc i functions).arguments
 
 let position wanted items =
   let rec go i = function
@@ -328,7 +329,6 @@ let position wanted items =
   in
   go 0 items
 
-let type_index s = position s signatures
 
 let rec instr index bytes =
   let byte n = Buffer.add_char bytes (Char.chr n) in
@@ -473,8 +473,13 @@ let encode { main; functions; digit_routines; trap_routines; messages } =
     | Start -> main
     | Routine (Digits c) -> List.assoc c digit_routines
     | Routine (Trap t) -> List.assoc t trap_routines
-    | Kava_function i -> List.assoc i functions
+    | Kava_function i -> (List.assoc i functions).body
   in
+  let signatures =
+    [ Fd_write_type; Proc_exit_type; Nothing; One_i64 ]
+    @ List.map (fun n -> I64s_to_i64 n) (List.sort_uniq compare (List.map (fun (_, f) -> f.arguments) functions))
+  in
+  let type_index s = position s signatures in
   let out = Buffer.create 256 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
   section out 1 (fun b -> vector b (List.map shape signatures) functype);
@@ -485,7 +490,7 @@ let encode { main; functions; digit_routines; trap_routines; messages } =
           Buffer.add_char b '\x00';
           unsigned b (type_index (import_signature i))));
   section out 3 (fun b ->
-      vector b defined (fun b d -> unsigned b (type_index (defined_signature d))));
+      vector b defined (fun b d -> unsigned b (type_index (defined_signature functions d))));
   let data_end = Int32.to_int message_at + String.length (String.concat "" messages) in
   section out 5 (fun b ->
       unsigned b 1;
