@@ -128,6 +128,7 @@ type step =
   | Print_line of expr
   | Assign of { local : Local.t; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
+  | If of { condition : comparison; chosen : step list; otherwise : step list }
 
 type piece = Text of string | Got | Expected
 
@@ -216,11 +217,12 @@ type refusal =
   | Return_not_i64 of Parse.name
   | Zero_divisor of Parse.position
 
-let step_texts = function
+let rec step_texts = function
   | Expect { at; relation; actual = _; expected = _ } ->
       List.filter_map
         (function Text text -> Some text | Got | Expected -> None)
         (expect_message at relation)
+  | If { condition = _; chosen; otherwise } -> List.concat_map step_texts chosen @ List.concat_map step_texts otherwise
   | Print_line _ | Assign _ -> []
 
 let texts { main; functions = _ } =
@@ -378,7 +380,12 @@ let printed scope e =
   | Some want -> declared scope want e
   | None -> untyped (expr scope I64 e) (branch_literal e)
 
-let step scope = function
+let rec step scope = function
+  | Parse.If { condition; chosen; otherwise } ->
+      let* condition = comparison scope condition in
+      let* chosen = steps scope [] chosen in
+      let* otherwise = steps scope [] otherwise in
+      Ok (If { condition; chosen; otherwise })
   | Parse.Invoke { callee; argument } -> (
       match lookup scope callee with
       | Some Bound_print_line ->
@@ -412,7 +419,7 @@ let step scope = function
       | Some (Bound_function _ | Bound_print_line) -> Error (Not_assignable target)
       | None -> Error (Unknown_name target))
 
-let rec steps scope acc = function
+and steps scope acc = function
   | [] -> Ok (List.rev acc)
   | found :: rest ->
       let* found = step scope found in

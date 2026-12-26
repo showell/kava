@@ -134,12 +134,10 @@ and expr next = function
       let test, next = unless (next + 1) condition (Otherwise k) in
       let chosen, next = expr next chosen in
       let otherwise, next = expr next otherwise in
-      ( test
-        @ chosen
-        @ [ Jump (Always, Joined k); Here (Otherwise k) ]
-        @ otherwise
-        @ [ Here (Joined k) ],
-        next )
+      (branch k test chosen otherwise, next)
+
+and branch k test chosen otherwise =
+  test @ chosen @ [ Jump (Always, Joined k); Here (Otherwise k) ] @ otherwise @ [ Here (Joined k) ]
 
 and unless next (Check.Compare (relation, left, right)) label =
   let integer = Check.arithmetic_integer left in
@@ -182,7 +180,13 @@ let store next local value =
 let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
 let write_text text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, 2L); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
 
-let step next = function
+let rec step next = function
+  | Check.If { condition; chosen; otherwise } ->
+      let k = next in
+      let test, next = unless (next + 1) condition (Otherwise k) in
+      let chosen, next = in_order step next chosen in
+      let otherwise, next = in_order step next otherwise in
+      (branch k test chosen otherwise, next)
   | Check.Print_line e ->
       let code, next = expr next e in
       (code @ [ Call (Routine (Digits (Check.signedness (Check.expr_integer e), Line))) ], next)

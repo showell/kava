@@ -89,7 +89,10 @@ and comparison (Check.Compare (relation, left, right)) =
 
 let store local value = expr value @ [ Store (slot local) ]
 
-let step = function
+let rec step = function
+  | Check.If { condition; chosen; otherwise } ->
+      let integer, relation, test = comparison condition in
+      test @ [ Choose { integer; relation; chosen = List.concat_map step chosen; otherwise = List.concat_map step otherwise } ]
   | Check.Print_line e -> expr e @ [ Print_line (Check.expr_integer e) ]
   | Check.Assign { local; value } -> store local value
   | Check.Expect { at; relation; actual; expected } ->

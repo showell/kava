@@ -60,6 +60,7 @@ type step =
   | Print_line of expr
   | Assign of { local : Local.t; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
+  | If of { condition : comparison; chosen : step list; otherwise : step list }
 
 type piece = Text of string | Got | Expected
 

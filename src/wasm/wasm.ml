@@ -45,7 +45,7 @@ type instr =
   | Call of func
   | Drop
   | Select
-  | If of instr list
+  | If of instr list * instr list
   | If_i64 of instr list * instr list
   | If_i32 of instr list * instr list
   | Loop of instr list
@@ -53,6 +53,8 @@ type instr =
   | Br_if of int
 
 type body = { locals : valtype list; code : instr list }
+
+let when_true body = If (body, [])
 
 type wasm_module = {
   main : body;
@@ -93,16 +95,16 @@ let binary a integer operator =
   let trap t = [ Call (Own (Trap t)) ] in
   let overflow = trap (Check.Overflow integer) in
   let minus_one = [ Local_get b; I64_const (-1L); I64_eq ] in
-  let nonzero = [ Local_get b; I64_eqz; If (trap Check.Division_by_zero) ] in
+  let nonzero = [ Local_get b; I64_eqz; when_true (trap Check.Division_by_zero) ] in
   let computed op = [ Local_get a; Local_get b; op; Local_set result ] in
-  let signed_wrap sign = sign ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s; If overflow ] in
+  let signed_wrap sign = sign ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s; when_true overflow ] in
   let divides_back divide =
     [ Local_get b; I64_eqz;
-      If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; divide; Local_get a; I64_ne ]); If overflow ]
+      If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; divide; Local_get a; I64_ne ]); when_true overflow ]
   in
   let narrow =
     [ Local_get result; I64_const (bits (Check.least integer)); I64_lt_s;
-      Local_get result; I64_const (bits (Check.largest integer)); I64_gt_s; I32_or; If overflow ]
+      Local_get result; I64_const (bits (Check.largest integer)); I64_gt_s; I32_or; when_true overflow ]
   in
   let body =
     match (integer, operator) with
@@ -115,11 +117,11 @@ let binary a integer operator =
               ( [ Local_get a; I64_const Int64.min_int; I64_eq ],
                 [ Local_get b; I64_eqz;
                   If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; I64_div_s; Local_get a; I64_ne ]) ] );
-            If overflow ]
+            when_true overflow ]
     | Check.I64, Check.Divide ->
         nonzero
         @ minus_one
-        @ [ Local_get a; I64_const Int64.min_int; I64_eq; I32_and; If overflow ]
+        @ [ Local_get a; I64_const Int64.min_int; I64_eq; I32_and; when_true overflow ]
         @ minus_one
         @ [ If_i64 ([ I64_const 0L; Local_get a; I64_sub ], [ Local_get a; Local_get b; I64_div_s ]); Local_set result ]
     | (Check.I64 | Check.I32), Check.Remainder ->
@@ -132,8 +134,8 @@ let binary a integer operator =
     | Check.I32, Check.Add -> computed I64_add @ narrow
     | Check.I32, Check.Subtract -> computed I64_sub @ narrow
     | Check.I32, Check.Multiply -> computed I64_mul @ narrow
-    | Check.U64, Check.Add -> computed I64_add @ [ Local_get result; Local_get a; I64_lt_u; If overflow ]
-    | Check.U64, Check.Subtract -> computed I64_sub @ [ Local_get a; Local_get b; I64_lt_u; If overflow ]
+    | Check.U64, Check.Add -> computed I64_add @ [ Local_get result; Local_get a; I64_lt_u; when_true overflow ]
+    | Check.U64, Check.Subtract -> computed I64_sub @ [ Local_get a; Local_get b; I64_lt_u; when_true overflow ]
     | Check.U64, Check.Multiply -> computed I64_mul @ divides_back I64_div_u
     | (Check.U8 | Check.U32), Check.Add -> computed I64_add @ narrow
     | (Check.U8 | Check.U32), Check.Subtract -> computed I64_sub @ narrow
@@ -184,7 +186,9 @@ let write_text messages fd text =
     I32_const iovec; I32_const (Int32.of_int (String.length text)); I32_store 4 ]
   @ write fd
 
-let step messages a = function
+let rec step messages a = function
+  | Check.If { condition; chosen; otherwise } ->
+      comparison a condition @ [ If (List.concat_map (step messages a) chosen, List.concat_map (step messages a) otherwise) ]
   | Check.Print_line e -> expr a e @ [ Call (Own (Digits (Check.signedness (Check.expr_integer e), Line))) ]
   | Check.Assign { local; value } -> store a local value
   | Check.Expect { at; relation; actual; expected } ->
@@ -197,7 +201,7 @@ let step messages a = function
       in
       arithmetic a actual @ arithmetic a expected
       @ [ Local_set (a + 1); Local_set a; Local_get a; Local_get (a + 1); test integer relation; I32_eqz;
-          If
+          when_true
             (List.concat_map piece (Check.expect_message at relation)
             @ [ I32_const (Int32.of_int Check.failure_status); Call (Host Proc_exit) ]) ]
 
@@ -205,7 +209,7 @@ let statement messages a = function
   | Check.Bind { local; init } -> store a local init
   | Check.Step s -> step messages a s
   | Check.While { condition; body } ->
-      [ Loop (comparison a condition @ [ If (List.concat_map (step messages a) body @ [ Br 1 ]) ]) ]
+      [ Loop (comparison a condition @ [ when_true (List.concat_map (step messages a) body @ [ Br 1 ]) ]) ]
 
 let digits (signedness, channel) =
   let value = 0 in
@@ -223,7 +227,7 @@ let digits (signedness, channel) =
         ( [ Local_get value; I64_const 10L; I64_rem_s; Local_set remainder;
             I64_const 0L; Local_get remainder; I64_sub; Local_get remainder; Local_get negative; Select ],
           I64_div_s,
-          [ Local_get negative; If [ Local_get at; I32_const 1l; I32_sub; Local_tee at; I32_const 45l; I32_store8 ] ],
+          [ Local_get negative; when_true [ Local_get at; I32_const 1l; I32_sub; Local_tee at; I32_const 45l; I32_store8 ] ],
           [ Local_get value; I64_const 0L; I64_lt_s; Local_set negative ] )
     | Check.Unsigned -> ([ Local_get value; I64_const 10L; I64_rem_u ], I64_div_u, [], [])
   in
@@ -260,7 +264,7 @@ let kava_function f =
     code =
       [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
         Global_get Depth; I32_const (Int32.of_int Check.depth_limit); I32_gt_s;
-        If [ Call (Own (Trap Check.Call_too_deep)) ] ]
+        when_true [ Call (Own (Trap Check.Call_too_deep)) ] ]
       @ expr a f.Check.returns
       @ [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ];
   }
@@ -394,10 +398,11 @@ let rec instr index bytes =
       unsigned bytes (index f)
   | Drop -> byte 0x1a
   | Select -> byte 0x1b
-  | If body ->
+  | If (chosen, otherwise) -> (
       byte 0x04;
-      block 0x40 body;
-      byte 0x0b
+      block 0x40 chosen;
+      (match otherwise with [] -> () | _ :: _ -> block 0x05 otherwise);
+      byte 0x0b)
   | If_i64 (chosen, otherwise) ->
       byte 0x04;
       block 0x7e chosen;

@@ -49,10 +49,10 @@ end = struct
 end
 
 type type_word = U8_word | U32_word | I32_word | U64_word | I64_word
-type kind = Let | Function | Return | While | Expect | Type of type_word | Name of string | Integer of Magnitude.t | Punctuation of punctuation
+type kind = Let | Function | Return | While | If | Else | Expect | Type of type_word | Name of string | Integer of Magnitude.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
-type unbuilt = Const
+type unbuilt = Const | And | Or | Not
 
 type refusal =
   | Unbuilt_word of unbuilt * position
@@ -93,13 +93,15 @@ let text = function
   | Function -> "function"
   | Return -> "return"
   | While -> "while"
+  | If -> "if"
+  | Else -> "else"
   | Expect -> "expect"
   | Type word -> type_word_text word
   | Name spelling -> spelling
   | Integer n -> Magnitude.to_string n
   | Punctuation p -> punctuation_text p
 
-let unbuilt_text = function Const -> "const"
+let unbuilt_text = function Const -> "const" | And -> "and" | Or -> "or" | Not -> "not"
 let is_digit c = c >= '0' && c <= '9'
 let is_word_start c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
 let is_word c = is_word_start c || is_digit c
@@ -116,6 +118,11 @@ let word spelling at =
   | "function" -> Ok Function
   | "return" -> Ok Return
   | "while" -> Ok While
+  | "if" -> Ok If
+  | "else" -> Ok Else
+  | "and" -> Error (Unbuilt_word (And, at))
+  | "or" -> Error (Unbuilt_word (Or, at))
+  | "not" -> Error (Unbuilt_word (Not, at))
   | "expect" -> Ok Expect
   | "u8" -> Ok (Type U8_word)
   | "u32" -> Ok (Type U32_word)

@@ -46,6 +46,7 @@ type step =
   | Assign of { target : name; value : expr }
   | Invoke of call
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
+  | If of { condition : comparison; chosen : step list; otherwise : step list }
 
 type statement =
   | Let of { bound : name; typed : annotation; init : expr }
@@ -98,14 +99,14 @@ let continuation = function
       | Lex.Punctuation Lex.Equals -> Assigns rest
       | Lex.Punctuation
           (Lex.Question | Lex.Colon | Lex.Semicolon | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace)
-      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Name _ | Lex.Integer _ ->
+      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Name _ | Lex.Integer _ ->
           Ends)
 
 let name end_at tokens =
   let* token, rest = next end_at tokens in
   match token.Lex.kind with
   | Lex.Name spelling -> Ok ({ spelling; at = token.Lex.at }, rest)
-  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Integer _ | Lex.Punctuation _ ->
+  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Integer _ | Lex.Punctuation _ ->
       Error (Unexpected token)
 
 let rec operand end_at tokens =
@@ -119,7 +120,7 @@ let rec operand end_at tokens =
           let* found, rest = call end_at named rest in
           Ok (Call found, rest)
       | Operates _ | Compares _ | Assigns _ | Ends -> Ok (Variable named, rest))
-  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Punctuation _ -> Error (Unexpected token)
+  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Punctuation _ -> Error (Unexpected token)
 
 and call end_at callee tokens =
   let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at tokens in
@@ -172,7 +173,7 @@ let annotation end_at tokens =
   let* token, rest = next end_at tokens in
   match token.Lex.kind with
   | Lex.Type word -> Ok (annotation_of word, rest)
-  | Lex.Name _ | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Expect | Lex.Integer _
+  | Lex.Name _ | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Integer _
   | Lex.Punctuation
       ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal | Lex.Greater | Lex.Greater_equal | Lex.Double_equal | Lex.Not_equal | Lex.Question | Lex.Colon | Lex.Semicolon
       | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace ) ->
@@ -187,10 +188,10 @@ let typed end_at untyped tokens =
       | Lex.Punctuation
           ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal | Lex.Greater | Lex.Greater_equal | Lex.Double_equal | Lex.Not_equal | Lex.Question | Lex.Semicolon | Lex.Open_paren
           | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace )
-      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Name _ | Lex.Integer _ ->
+      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Name _ | Lex.Integer _ ->
           Error untyped)
 
-let step end_at tokens =
+let rec step end_at tokens =
   let* token, rest = next end_at tokens in
   match token.Lex.kind with
   | Lex.Name spelling -> (
@@ -209,10 +210,49 @@ let step end_at tokens =
       let* rest = semicolon end_at rest in
       match found with
       | Compare (relation, actual, expected) -> Ok (Expect { at = token.Lex.at; relation; actual; expected }, rest))
-  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Integer _ | Lex.Punctuation _ ->
+  | Lex.If ->
+      let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
+      let* condition, rest = comparison end_at rest in
+      let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
+      let* rest = expect (Lex.Punctuation Lex.Open_brace) end_at rest in
+      let* chosen, rest = steps end_at rest [] in
+      let* otherwise, rest = alternative end_at rest in
+      Ok (If { condition; chosen; otherwise }, rest)
+  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Else
+  | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word)
+  | Lex.Integer _ | Lex.Punctuation _ ->
       Error (Unexpected token)
 
-let rec steps end_at tokens acc =
+and alternative end_at tokens =
+  match tokens with
+  | [] -> Ok ([], tokens)
+  | token :: rest -> (
+      match token.Lex.kind with
+      | Lex.Else -> (
+          let* after, inside = next end_at rest in
+          match after.Lex.kind with
+          | Lex.If ->
+              let* found, rest = step end_at rest in
+              Ok ([ found ], rest)
+          | Lex.Punctuation Lex.Open_brace -> steps end_at inside []
+          | Lex.Punctuation
+              ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal
+              | Lex.Greater | Lex.Greater_equal | Lex.Double_equal | Lex.Not_equal | Lex.Question | Lex.Colon
+              | Lex.Semicolon | Lex.Open_paren | Lex.Close_paren | Lex.Close_brace )
+          | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Else | Lex.Expect
+          | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word)
+          | Lex.Name _ | Lex.Integer _ ->
+              Error (Unexpected after))
+      | Lex.Punctuation
+          ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal
+          | Lex.Greater | Lex.Greater_equal | Lex.Double_equal | Lex.Not_equal | Lex.Question | Lex.Colon
+          | Lex.Semicolon | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace )
+      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Expect
+      | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word)
+      | Lex.Name _ | Lex.Integer _ ->
+          Ok ([], tokens))
+
+and steps end_at tokens acc =
   match tokens with
   | [] -> Error (Ended_early end_at)
   | token :: rest -> (
@@ -222,7 +262,7 @@ let rec steps end_at tokens acc =
       | Lex.Punctuation
           ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal | Lex.Greater | Lex.Greater_equal | Lex.Double_equal | Lex.Not_equal | Lex.Question | Lex.Colon | Lex.Semicolon
           | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace )
-      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Name _ | Lex.Integer _ ->
+      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Name _ | Lex.Integer _ ->
           let* found, rest = step end_at tokens in
           steps end_at rest (found :: acc))
 
@@ -256,10 +296,10 @@ let statement end_at tokens =
       let* rest = expect (Lex.Punctuation Lex.Open_brace) end_at rest in
       let* body, rest = steps end_at rest [] in
       Ok (While { condition; body }, rest)
-  | Lex.Name _ | Lex.Expect ->
+  | Lex.Name _ | Lex.Expect | Lex.If ->
       let* found, rest = step end_at tokens in
       Ok (Step found, rest)
-  | Lex.Return | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Integer _ | Lex.Punctuation _ -> Error (Unexpected token)
+  | Lex.Return | Lex.Else | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Integer _ | Lex.Punctuation _ -> Error (Unexpected token)
 
 let run { Lex.tokens; end_at } =
   let rec go tokens acc =

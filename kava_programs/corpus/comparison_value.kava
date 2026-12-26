@@ -1,2 +1,4 @@
-// kava has no booleans yet: `<` is only a ternary's condition.
-print_line(1 < 2);
+// Comparisons are conditions only; kava has no booleans yet (Steve, 12-26).
+let a: i64 = 1;
+let b: i64 = 2;
+print_line(a < b);
