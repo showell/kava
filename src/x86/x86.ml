@@ -13,6 +13,7 @@ type label =
   | Divides of int
   | Divided of int
   | Passed of int
+  | Epilogue
 type condition =
   | Always
   | Overflow
@@ -186,13 +187,14 @@ let store next local value =
 let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
 let write_text text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, 2L); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
 
-let rec step next = function
+let rec step returning next = function
   | Check.If { condition; chosen; otherwise } ->
       let k = next in
       let test, next = unless (next + 1) condition (Otherwise k) in
-      let chosen, next = in_order step next chosen in
-      let otherwise, next = in_order step next otherwise in
+      let chosen, next = in_order (step returning) next chosen in
+      let otherwise, next = in_order (step returning) next otherwise in
       (branch k test chosen otherwise, next)
+  | Check.Return r -> returning next r
   | Check.Print_line e ->
       let code, next = expr next e in
       (code @ [ Call (Routine (Digits (Check.signedness (Check.expr_integer e), Line))) ], next)
@@ -211,20 +213,24 @@ let rec step next = function
         @ [ Here (Passed k) ],
         next )
 
-let statement next = function
+let statement returning next = function
   | Check.Bind { local; init } -> store next local init
-  | Check.Step s -> step next s
+  | Check.Step s -> step returning next s
   | Check.While { condition; body } ->
       let k = next in
       let test, next = unless (next + 1) condition (Loop_exit k) in
-      let body, next = in_order step next body in
+      let body, next = in_order (step returning) next body in
       ( [ Here (Loop_top k) ]
         @ test
         @ body
         @ [ Jump (Always, Loop_top k); Here (Loop_exit k) ],
         next )
 
-let statements main = fst (in_order statement 0 main)
+let never _ (n : Check.nothing) = match n with _ -> .
+
+let returned next value =
+  let code, next = expr next value in
+  (code @ [ Jump (Always, Epilogue) ], next)
 
 let digits (signedness, channel) =
   let fd, start =
@@ -258,7 +264,7 @@ let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.tra
 
 let kava_function f =
   let parameters = Check.Func.parameters f.Check.id in
-  let returns, _ = expr 0 f.Check.returns in
+  let body, _ = in_order (statement returned) 0 f.Check.body in
   [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.function_locals f);
     Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep);
   ]
@@ -266,8 +272,8 @@ let kava_function f =
       (List.mapi
          (fun k local -> [ Load_argument (Rax, List.length parameters - 1 - k); Store (slot local, Rax) ])
          parameters)
-  @ returns
-  @ [ Dec Rbx; Mov (Rsp, Rbp); Pop Rbp; Ret ]
+  @ body
+  @ [ Here Epilogue; Dec Rbx; Mov (Rsp, Rbp); Pop Rbp; Ret ]
 
 let lower ({ Check.functions; main } as checked) =
   let messages = Check.texts checked in
@@ -275,7 +281,7 @@ let lower ({ Check.functions; main } as checked) =
     blocks =
       [ ( Main,
           [ Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.main_locals checked); Zero Rbx ]
-          @ statements main
+          @ fst (in_order (statement never) 0 main)
           @ exit_with 0 );
       ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels

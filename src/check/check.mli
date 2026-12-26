@@ -56,21 +56,24 @@ and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmet
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
 
-type step =
+type nothing = |
+
+type 'returns step =
   | Print_line of expr
   | Assign of { local : Local.t; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
-  | If of { condition : comparison; chosen : step list; otherwise : step list }
+  | If of { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list }
+  | Return of 'returns
 
 type piece = Text of string | Got | Expected
 
-type statement =
+type 'returns statement =
   | Bind of { local : Local.t; init : expr }
-  | Step of step
-  | While of { condition : comparison; body : step list }
+  | Step of 'returns step
+  | While of { condition : comparison; body : 'returns step list }
 
-type func = { id : Func.t; returns : expr }
-type checked = { functions : func list; main : statement list }
+type func = { id : Func.t; body : expr statement list }
+type checked = { functions : func list; main : nothing statement list }
 type trap = Overflow of integer | Division_by_zero | Call_too_deep
 
 val traps : trap list
@@ -98,6 +101,10 @@ type refusal =
   | Untyped_literal of Parse.position
   | Zero_divisor of Parse.position
   | Argument_count of { at : Parse.name; wanted : int; found : int }
+  | Nested_function of Parse.name
+  | Missing_return of Parse.name
+  | Unreachable of Parse.position
+  | Return_outside_function of Parse.position
 
 val texts : checked -> string list
 val main_locals : checked -> int

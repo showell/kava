@@ -1,0 +1,1 @@
+kava: refused: `inner` is defined inside a function; kava functions are defined at the top level (line 2, column 12)

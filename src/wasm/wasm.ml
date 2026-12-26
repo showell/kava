@@ -51,6 +51,8 @@ type instr =
   | Loop of instr list
   | Br of int
   | Br_if of int
+  | Return
+  | Unreachable
 
 type body = { locals : valtype list; code : instr list }
 
@@ -188,9 +190,11 @@ let write_text messages fd text =
     I32_const iovec; I32_const (Int32.of_int (String.length text)); I32_store 4 ]
   @ write fd
 
-let rec step messages a = function
+let rec step returning messages a = function
   | Check.If { condition; chosen; otherwise } ->
-      comparison a condition @ [ If (List.concat_map (step messages a) chosen, List.concat_map (step messages a) otherwise) ]
+      comparison a condition
+      @ [ If (List.concat_map (step returning messages a) chosen, List.concat_map (step returning messages a) otherwise) ]
+  | Check.Return r -> returning a r
   | Check.Print_line e -> expr a e @ [ Call (Own (Digits (Check.signedness (Check.expr_integer e), Line))) ]
   | Check.Assign { local; value } -> store a local value
   | Check.Expect { at; relation; actual; expected } ->
@@ -207,11 +211,15 @@ let rec step messages a = function
             (List.concat_map piece (Check.expect_message at relation)
             @ [ I32_const (Int32.of_int Check.failure_status); Call (Host Proc_exit) ]) ]
 
-let statement messages a = function
+let statement returning messages a = function
   | Check.Bind { local; init } -> store a local init
-  | Check.Step s -> step messages a s
+  | Check.Step s -> step returning messages a s
   | Check.While { condition; body } ->
-      [ Loop (comparison a condition @ [ when_true (List.concat_map (step messages a) body @ [ Br 1 ]) ]) ]
+      [ Loop (comparison a condition @ [ when_true (List.concat_map (step returning messages a) body @ [ Br 1 ]) ]) ]
+
+let leave = [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
+let returned a value = expr a value @ leave @ [ Return ]
+let never _ (n : Check.nothing) = match n with _ -> .
 
 let digits (signedness, channel) =
   let value = 0 in
@@ -259,15 +267,15 @@ let trap_routine messages trap =
       @ [ I32_const (Int32.of_int (Check.trap_status trap)); Call (Host Proc_exit) ];
   }
 
-let kava_function f =
+let kava_function messages f =
   let a = Check.function_locals f in
   let arguments = List.length (Check.Func.parameters f.Check.id) in
   let code =
     [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
       Global_get Depth; I32_const (Int32.of_int Check.depth_limit); I32_gt_s;
       when_true [ Call (Own (Trap Check.Call_too_deep)) ] ]
-    @ expr a f.Check.returns
-    @ [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
+    @ List.concat_map (statement returned messages a) f.Check.body
+    @ [ Unreachable ]
   in
   { arguments; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch; code } }
 
@@ -276,8 +284,8 @@ let lower ({ Check.functions; main } as checked) =
   let messages = Check.texts checked in
   {
     main =
-      { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (statement messages a) main };
-    functions = List.map (fun f -> (Check.Func.index f.Check.id, kava_function f)) functions;
+      { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (statement never messages a) main };
+    functions = List.map (fun f -> (Check.Func.index f.Check.id, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
     messages;
@@ -423,6 +431,8 @@ let rec instr index bytes =
   | Br_if depth ->
       byte 0x0d;
       unsigned bytes depth
+  | Return -> byte 0x0f
+  | Unreachable -> byte 0x00
 
 let valtype = function I32 -> '\x7f' | I64 -> '\x7e'
 
