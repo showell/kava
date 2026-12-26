@@ -151,8 +151,9 @@ with 8 as a caution"):
   the order after the first column. GOALS.md holds the programs.
 - **Programs live under kava_programs/, flat, each beside its oracles**
   (12-26: "yes, start flat for sure. Certainly the playground should stay
-  flat."). `kava_programs/corpus/` holds the test programs and
-  `kava_programs/playground/` the playground's; a program's oracles sit
+  flat."). `kava_programs/corpus/` holds the test programs,
+  `kava_programs/playground_targets/` the playground programs still to run,
+  and `kava_programs/playground/` the ones the playground page offers; a program's oracles sit
   beside it (`j11_i64.kava`, its hand-written `j11_i64.out`, its
   `j11_i64.tokens`), so they move and go together, and a gate finds a
   program without its oracle or an oracle without its program.
@@ -245,7 +246,7 @@ The column's program is named, in full. The reviewer lists every constructor, fi
 - Every test passes and states what kava is. A test of a gap, a waiting test, or a count is a finding.
 - Each expected output was written by hand. The reviewer checks each one against the program's meaning, by reading the program, not by running anything.
 - Each oracle sits next to its program, and nothing is orphaned.
-- Each playground program's expected refusal names the right place and the right first unrecognized keyword.
+- Each playground target's expected refusal names the right place and the right first unrecognized keyword.
 - A test whose reason has ended is deleted in this commit.
 
 #### 6. The fact behind it

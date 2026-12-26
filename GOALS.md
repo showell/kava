@@ -17,7 +17,9 @@ the VM's opcodes). Steve, 12-26:
   land. The playground stays flat. ticking_clock and fractal_tree need
   kava's math library; how a program gets a library is designed when their
   column needs it (kava-compiler pasted it in front with a `.program`
-  recipe, which stays behind).
+  recipe, which stays behind). They live in `kava_programs/playground_targets/`;
+  `kava_programs/playground/` holds only the programs the playground page
+  offers today (Steve 12-26: "yes, move them to playground_targets").
 - **Benchmarks.** "We will eventually run benchmarks against Roc. Do not
   invest in anything benchmark-related until we pass major correctness
   milestones." That holds for folders too: there is none for benchmarks.
