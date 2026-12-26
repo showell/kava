@@ -87,7 +87,31 @@ let encode { functions; main } =
 let run checked = encode (lower checked)
 let ( let* ) = Result.bind
 
-let decode bytes =
+let rec depth_after ~slots ~functions depth ops =
+  match ops with
+  | [] -> Some depth
+  | op :: rest -> (
+      let next =
+        match op with
+        | Push _ -> Some (depth + 1)
+        | Load s -> if s < slots then Some (depth + 1) else None
+        | Store s -> if s < slots && depth >= 1 then Some (depth - 1) else None
+        | Add | Subtract -> if depth >= 2 then Some (depth - 1) else None
+        | Print_line -> if depth >= 1 then Some (depth - 1) else None
+        | Call f -> if f < functions && depth >= 1 then Some depth else None
+        | Choose_less { chosen; otherwise } -> (
+            if depth < 2 then None
+            else
+              match
+                ( depth_after ~slots ~functions (depth - 2) chosen,
+                  depth_after ~slots ~functions (depth - 2) otherwise )
+              with
+              | Some a, Some b -> if a = b then Some a else None
+              | Some _, None | None, Some _ | None, None -> None)
+      in
+      match next with Some depth -> depth_after ~slots ~functions depth rest | None -> None)
+
+let read bytes =
   let length = String.length bytes in
   let u32_at i =
     if i < 0 || i + 4 > length then Error { at_byte = i }
@@ -126,62 +150,23 @@ let decode bytes =
       let* found = ops (i + 4) (i + 4 + size) [] in
       Ok (found, i + 4 + size)
   in
-  let body i =
+  let* count = u32_at 0 in
+  let body ~least_slots ~ending i =
     let* slots = u32_at i in
     let* found, after = block (i + 4) length in
-    Ok ({ slots; ops = found }, after)
+    if slots >= least_slots && depth_after ~slots ~functions:count 0 found = Some ending then
+      Ok ({ slots; ops = found }, after)
+    else Error { at_byte = i }
   in
-  let rec bodies i count acc =
-    if count = 0 then Ok (List.rev acc, i)
+  let rec functions i left acc =
+    if left = 0 then Ok (List.rev acc, i)
     else
-      let* found, after = body i in
-      bodies after (count - 1) ((i, found) :: acc)
+      let* found, after = body ~least_slots:(Check.Local.index Check.parameter + 1) ~ending:1 i in
+      functions after (left - 1) (found :: acc)
   in
-  let* count = u32_at 0 in
-  let* functions, after = bodies 4 count [] in
-  let* main, after = body after in
-  if after <> length then Error { at_byte = after } else Ok (functions, (after, main))
-
-let rec depth_after ~slots ~functions depth ops =
-  match ops with
-  | [] -> Some depth
-  | op :: rest -> (
-      let next =
-        match op with
-        | Push _ -> Some (depth + 1)
-        | Load s -> if s < slots then Some (depth + 1) else None
-        | Store s -> if s < slots && depth >= 1 then Some (depth - 1) else None
-        | Add | Subtract -> if depth >= 2 then Some (depth - 1) else None
-        | Print_line -> if depth >= 1 then Some (depth - 1) else None
-        | Call f -> if f < functions && depth >= 1 then Some depth else None
-        | Choose_less { chosen; otherwise } -> (
-            if depth < 2 then None
-            else
-              match
-                ( depth_after ~slots ~functions (depth - 2) chosen,
-                  depth_after ~slots ~functions (depth - 2) otherwise )
-              with
-              | Some a, Some b -> if a = b then Some a else None
-              | Some _, None | None, Some _ | None, None -> None)
-      in
-      match next with Some depth -> depth_after ~slots ~functions depth rest | None -> None)
-
-let ends_at ~functions ending at { slots; ops } =
-  if depth_after ~slots ~functions 0 ops = Some ending then Ok () else Error { at_byte = at }
-
-let read bytes =
-  let* functions, (main_at, main) = decode bytes in
-  let count = List.length functions in
-  let parameter = Check.Local.index Check.parameter in
-  let* () =
-    List.fold_left
-      (fun so_far (at, f) ->
-        let* () = so_far in
-        if f.slots <= parameter then Error { at_byte = at } else ends_at ~functions:count 1 at f)
-      (Ok ()) functions
-  in
-  let* () = ends_at ~functions:count 0 main_at main in
-  Ok { functions = List.map snd functions; main }
+  let* functions, after = functions 4 count [] in
+  let* main, after = body ~least_slots:0 ~ending:0 after in
+  if after <> length then Error { at_byte = after } else Ok { functions; main }
 
 let add_overflows a b sum = Int64.compare (Int64.logand (Int64.logxor a sum) (Int64.logxor b sum)) 0L < 0
 let subtract_overflows a b difference =

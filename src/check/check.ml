@@ -1,4 +1,4 @@
-module Local : sig
+module Numbered () : sig
   type t
 
   val first : t
@@ -8,23 +8,12 @@ end = struct
   type t = int
 
   let first = 0
-  let next local = local + 1
-  let index local = local
+  let next n = n + 1
+  let index n = n
 end
 
-module Func : sig
-  type t
-
-  val first : t
-  val next : t -> t
-  val index : t -> int
-end = struct
-  type t = int
-
-  let first = 0
-  let next func = func + 1
-  let index func = func
-end
+module Local = Numbered ()
+module Func = Numbered ()
 
 type operand = Constant of Int64.t | Read of Local.t | Call of { func : Func.t; argument : expr }
 and sum = Operand of operand | Add of sum * operand | Subtract of sum * operand
