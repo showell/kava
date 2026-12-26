@@ -17,6 +17,17 @@ grows as Steve decides; nothing is written here ahead of a decision.
   column. The row-by-row philosophy simply didn't work out once we hit the
   middle layer."). Each layer's types hold only what the built columns
   need: a family with no column has no constructor.
+- **The layer rule, enforced by dune** (12-26: "yes, carry the layer rule
+  over with dune enforcing it"). Steve, 12-22: "Each layer transforms
+  values of one OCaml type into values of the next layer's input type.
+  Each layer should produce literally a value of a single type. That type
+  might be a record of a tree and a couple lookup tables, but it should be
+  a type. Even at edges. The input to the compiler has a single type that
+  is a string of characters. The output of the compiler is a string of
+  bytes. Every layer is a big function that converts a value from one type
+  to another." And: "the whole concept of layers forbids reaching across
+  layers". Each layer is a dune library whose only dependency is the layer
+  before it, so a reach across layers fails the build.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
