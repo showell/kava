@@ -20,8 +20,7 @@ with 8 as a caution"):
 3. **Names resolve to unique identifiers.** After resolution nothing
    compares names by spelling.
 4. **Errors are a closed variant, rendered at the edge.** A refusal is a
-   constructor carrying its data; its text is a printer's. A test checks
-   the constructor and the printer separately.
+   constructor carrying its data; its text is a printer's.
 5. **Each target has a typed model of its machine, then an encoder.** The
    wasm module and its instructions, x86's instructions and the VM's
    opcodes are each a precise type; turning them into bytes or running
