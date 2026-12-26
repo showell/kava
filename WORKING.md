@@ -3,6 +3,13 @@
 How kava is built: Steve's standing calls and the order of work. This file
 grows as Steve decides; nothing is written here ahead of a decision.
 
+## A research language
+
+Steve, 12-26: "One thing to understand about kava is that is a research
+language, so I reserve the right to make rules kind of on the fly." A rule
+here holds until Steve changes it; a change lands as a commit that names
+it, with the tests that held the old rule changed in the same commit.
+
 ## Types determine everything
 
 Steve, 12-26: "the one thing we absolutely need in WORKING.md is the mantra
