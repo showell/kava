@@ -2,4 +2,4 @@
 let big = 9223372036854775807;
 print_line(big);
 let past = big + 1;
-print_line(past)
+print_line(past);

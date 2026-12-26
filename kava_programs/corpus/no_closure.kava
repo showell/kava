@@ -1,0 +1,6 @@
+// A function's body sees its parameter and functions, never a top-level let.
+let k = 1;
+function f(n) {
+  return k;
+}
+print_line(f(2));

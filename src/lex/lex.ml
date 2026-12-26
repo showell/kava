@@ -1,9 +1,22 @@
 type position = { line : int; column : int }
-type punctuation = Equals | Plus | Semicolon | Open_paren | Close_paren
-type kind = Let | Name of string | Integer of Int64.t | Punctuation of punctuation
+
+type punctuation =
+  | Equals
+  | Plus
+  | Minus
+  | Less
+  | Question
+  | Colon
+  | Semicolon
+  | Open_paren
+  | Close_paren
+  | Open_brace
+  | Close_brace
+
+type kind = Let | Function | Return | Name of string | Integer of Int64.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
-type unbuilt = Const | Function
+type unbuilt = Const
 
 type refusal =
   | Unbuilt_word of unbuilt * position
@@ -14,17 +27,25 @@ type refusal =
 let punctuation_text = function
   | Equals -> "="
   | Plus -> "+"
+  | Minus -> "-"
+  | Less -> "<"
+  | Question -> "?"
+  | Colon -> ":"
   | Semicolon -> ";"
   | Open_paren -> "("
   | Close_paren -> ")"
+  | Open_brace -> "{"
+  | Close_brace -> "}"
 
 let text = function
   | Let -> "let"
+  | Function -> "function"
+  | Return -> "return"
   | Name spelling -> spelling
   | Integer n -> Int64.to_string n
   | Punctuation p -> punctuation_text p
 
-let unbuilt_text = function Const -> "const" | Function -> "function"
+let unbuilt_text = function Const -> "const"
 let is_digit c = c >= '0' && c <= '9'
 let is_word_start c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
 let is_word c = is_word_start c || is_digit c
@@ -48,8 +69,9 @@ let integer_of_digits source start stop =
 let word spelling at =
   match spelling with
   | "let" -> Ok Let
+  | "function" -> Ok Function
+  | "return" -> Ok Return
   | "const" -> Error (Unbuilt_word (Const, at))
-  | "function" -> Error (Unbuilt_word (Function, at))
   | _ -> Ok (Name spelling)
 
 let run source =
@@ -68,9 +90,15 @@ let run source =
           go stop line (column + stop - i) acc
       | '=' -> single Equals
       | '+' -> single Plus
+      | '-' -> single Minus
+      | '<' -> single Less
+      | '?' -> single Question
+      | ':' -> single Colon
       | ';' -> single Semicolon
       | '(' -> single Open_paren
       | ')' -> single Close_paren
+      | '{' -> single Open_brace
+      | '}' -> single Close_brace
       | c when is_digit c -> (
           let stop = scan is_digit source i in
           if c = '0' && stop > i + 1 then Error (Leading_zero at)

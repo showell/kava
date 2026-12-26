@@ -1,0 +1,2 @@
+let x = print_line(1);
+print_line(x);

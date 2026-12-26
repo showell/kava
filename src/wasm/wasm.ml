@@ -1,7 +1,8 @@
 type valtype = I32 | I64
 type import = Fd_write | Proc_exit
-type routine = Print_i64 | Trap_overflow
-type func = Host of import | Own of routine
+type routine = Print_i64 | Trap of Check.trap
+type func = Host of import | Own of routine | Kava of int
+type global = Depth
 
 type instr =
   | I32_const of Int32.t
@@ -9,85 +10,141 @@ type instr =
   | Local_get of int
   | Local_set of int
   | Local_tee of int
+  | Global_get of global
+  | Global_set of global
   | I64_add
+  | I64_sub
   | I64_xor
   | I64_and
   | I64_lt_s
   | I64_ne
-  | I64_rem_u
-  | I64_div_u
+  | I64_rem_s
+  | I64_div_s
+  | I32_add
   | I32_sub
+  | I32_gt_s
   | I32_wrap_i64
   | I32_store of int
   | I32_store8
   | Call of func
   | Drop
+  | Select
   | If of instr list
+  | If_i64 of instr list * instr list
   | Loop of instr list
   | Br_if of int
 
 type body = { locals : valtype list; code : instr list }
-type wasm_module = { main : body; print_i64 : body; trap_overflow : body }
+
+type wasm_module = {
+  main : body;
+  functions : body list;
+  print_i64 : body;
+  trap_routines : (Check.trap * body) list;
+  messages : (Check.trap * string) list;
+}
 
 let iovec = 0l
 let written = 8l
 let message_at = 48l
 let digits_end = message_at
-let message = Check.trap_text Check.I64_overflow
+let scratch = [ I64; I64; I64 ]
 
-let operand = function
+let message_offset messages trap =
+  let rec go at = function
+    | [] -> failwith "wasm: a trap the module's messages never list"
+    | (t, text) :: rest -> if t = trap then at else go (Int32.add at (Int32.of_int (String.length text))) rest
+  in
+  go message_at messages
+
+let checked a operation overflow =
+  let b = a + 1 in
+  let result = a + 2 in
+  [ Local_set b; Local_set a; Local_get a; Local_get b; operation; Local_set result ]
+  @ overflow ~a ~b ~result
+  @ [ I64_and; I64_const 0L; I64_lt_s; If [ Call (Own (Trap Check.I64_overflow)) ]; Local_get result ]
+
+let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
+let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
+
+let rec operand a = function
   | Check.Constant n -> [ I64_const n ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
+  | Check.Call { func; argument } -> expr a argument @ [ Call (Kava (Check.Func.index func)) ]
 
-let lower checked =
-  let a = Check.local_count checked in
-  let b = a + 1 in
-  let sum = a + 2 in
-  let checked_add =
-    [ Local_set b; Local_set a; Local_get a; Local_get b; I64_add; Local_set sum;
-      Local_get a; Local_get sum; I64_xor; Local_get b; Local_get sum; I64_xor; I64_and;
-      I64_const 0L; I64_lt_s; If [ Call (Own Trap_overflow) ]; Local_get sum ]
-  in
-  let rec expr = function
-    | Check.Operand o -> operand o
-    | Check.Add (left, right) -> expr left @ operand right @ checked_add
-  in
-  let statement = function
-    | Check.Bind { local; init } -> expr init @ [ Local_set (Check.Local.index local) ]
-    | Check.Print_line e -> expr e @ [ Call (Own Print_i64) ]
-  in
+and sum a = function
+  | Check.Operand o -> operand a o
+  | Check.Add (left, right) -> sum a left @ operand a right @ checked a I64_add add_overflow
+  | Check.Subtract (left, right) -> sum a left @ operand a right @ checked a I64_sub subtract_overflow
+
+and expr a = function
+  | Check.Sum s -> sum a s
+  | Check.Choose { condition = Check.Less (left, right); chosen; otherwise } ->
+      sum a left @ sum a right @ [ I64_lt_s; If_i64 (expr a chosen, expr a otherwise) ]
+
+let statement a = function
+  | Check.Bind { local; init } -> expr a init @ [ Local_set (Check.Local.index local) ]
+  | Check.Print_line e -> expr a e @ [ Call (Own Print_i64) ]
+
+let write fd =
+  [ I32_const fd; I32_const iovec; I32_const 1l; I32_const written; Call (Host Fd_write); Drop ]
+
+let print_i64 =
   let value = 0 in
   let at = 1 in
-  let write fd =
-    [ I32_const fd; I32_const iovec; I32_const 1l; I32_const written; Call (Host Fd_write); Drop ]
-  in
+  let negative = 2 in
+  let remainder = 3 in
+  {
+    locals = [ I32; I32; I64 ];
+    code =
+      [ Local_get value; I64_const 0L; I64_lt_s; Local_set negative;
+        I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8;
+        Loop
+          [ Local_get at; I32_const 1l; I32_sub; Local_tee at;
+            Local_get value; I64_const 10L; I64_rem_s; Local_set remainder;
+            I64_const 0L; Local_get remainder; I64_sub; Local_get remainder; Local_get negative; Select;
+            I64_const 48L; I64_add; I32_wrap_i64; I32_store8;
+            Local_get value; I64_const 10L; I64_div_s; Local_tee value;
+            I64_const 0L; I64_ne; Br_if 0 ];
+        Local_get negative;
+        If [ Local_get at; I32_const 1l; I32_sub; Local_tee at; I32_const 45l; I32_store8 ];
+        I32_const iovec; Local_get at; I32_store 0;
+        I32_const iovec; I32_const digits_end; Local_get at; I32_sub; I32_store 4 ]
+      @ write 1l;
+  }
+
+let trap_routine messages trap =
+  {
+    locals = [];
+    code =
+      [ I32_const iovec; I32_const (message_offset messages trap); I32_store 0;
+        I32_const iovec; I32_const (Int32.of_int (String.length (List.assoc trap messages))); I32_store 4 ]
+      @ write 2l
+      @ [ I32_const (Int32.of_int (Check.trap_status trap)); Call (Host Proc_exit) ];
+  }
+
+let kava_function f =
+  let a = Check.function_locals f in
+  {
+    locals = scratch;
+    code =
+      [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
+        Global_get Depth; I32_const (Int32.of_int Check.depth_limit); I32_gt_s;
+        If [ Call (Own (Trap Check.Call_too_deep)) ] ]
+      @ expr a f.Check.returns
+      @ [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ];
+  }
+
+let lower ({ Check.functions; main } as checked) =
+  let a = Check.main_locals checked in
+  let messages = List.map (fun t -> (t, Check.trap_text t)) Check.traps in
   {
     main =
-      { locals = List.init (sum + 1) (fun _ -> I64); code = List.concat_map statement checked };
-    print_i64 =
-      {
-        locals = [ I32 ];
-        code =
-          [ I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8;
-            Loop
-              [ Local_get at; I32_const 1l; I32_sub; Local_tee at;
-                Local_get value; I64_const 10L; I64_rem_u; I64_const 48L; I64_add; I32_wrap_i64;
-                I32_store8;
-                Local_get value; I64_const 10L; I64_div_u; Local_tee value;
-                I64_const 0L; I64_ne; Br_if 0 ];
-            I32_const iovec; Local_get at; I32_store 0;
-            I32_const iovec; I32_const digits_end; Local_get at; I32_sub; I32_store 4 ]
-          @ write 1l;
-      };
-    trap_overflow =
-      {
-        locals = [];
-        code =
-          [ I32_const iovec; I32_const message_at; I32_store 0;
-            I32_const iovec; I32_const (Int32.of_int (String.length message)); I32_store 4 ]
-          @ write 2l
-          @ [ I32_const (Int32.of_int (Check.trap_status Check.I64_overflow)); Call (Host Proc_exit) ];
-      };
+      { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (statement a) main };
+    functions = List.map kava_function functions;
+    print_i64;
+    trap_routines = List.map (fun (t, _) -> (t, trap_routine messages t)) messages;
+    messages;
   }
 
 let rec unsigned bytes n =
@@ -108,25 +165,27 @@ let rec signed64 bytes n =
     Buffer.add_char bytes (Char.chr (low lor 0x80));
     signed64 bytes rest)
 
-type defined = Start | Routine of routine
-type signature = Fd_write_type | Proc_exit_type | Nothing | One_i64
+type defined = Start | Routine of routine | Kava_function of int
+type signature = Fd_write_type | Proc_exit_type | Nothing | One_i64 | One_i64_to_i64
 
 let imports = [ Fd_write; Proc_exit ]
-let defined = [ Start; Routine Print_i64; Routine Trap_overflow ]
-let signatures = [ Fd_write_type; Proc_exit_type; Nothing; One_i64 ]
+let globals = [ Depth ]
+let signatures = [ Fd_write_type; Proc_exit_type; Nothing; One_i64; One_i64_to_i64 ]
 
 let shape = function
   | Fd_write_type -> ([ I32; I32; I32; I32 ], [ I32 ])
   | Proc_exit_type -> ([ I32 ], [])
   | Nothing -> ([], [])
   | One_i64 -> ([ I64 ], [])
+  | One_i64_to_i64 -> ([ I64 ], [ I64 ])
 
 let import_name = function Fd_write -> "fd_write" | Proc_exit -> "proc_exit"
 let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_exit_type
 
 let defined_signature = function
-  | Start | Routine Trap_overflow -> Nothing
+  | Start | Routine (Trap _) -> Nothing
   | Routine Print_i64 -> One_i64
+  | Kava_function _ -> One_i64_to_i64
 
 let position wanted items =
   let rec go i = function
@@ -136,14 +195,13 @@ let position wanted items =
   go 0 items
 
 let type_index s = position s signatures
-let defined_index d = List.length imports + position d defined
 
-let func_index = function
-  | Host i -> position i imports
-  | Own r -> defined_index (Routine r)
-
-let rec instr bytes =
+let rec instr index bytes =
   let byte n = Buffer.add_char bytes (Char.chr n) in
+  let block kind body =
+    byte kind;
+    List.iter (instr index bytes) body
+  in
   function
   | I32_const n ->
       byte 0x41;
@@ -160,14 +218,23 @@ let rec instr bytes =
   | Local_tee i ->
       byte 0x22;
       unsigned bytes i
+  | Global_get g ->
+      byte 0x23;
+      unsigned bytes (position g globals)
+  | Global_set g ->
+      byte 0x24;
+      unsigned bytes (position g globals)
   | I64_add -> byte 0x7c
+  | I64_sub -> byte 0x7d
   | I64_xor -> byte 0x85
   | I64_and -> byte 0x83
   | I64_lt_s -> byte 0x53
   | I64_ne -> byte 0x52
-  | I64_rem_u -> byte 0x82
-  | I64_div_u -> byte 0x80
+  | I64_rem_s -> byte 0x81
+  | I64_div_s -> byte 0x7f
+  | I32_add -> byte 0x6a
   | I32_sub -> byte 0x6b
+  | I32_gt_s -> byte 0x4a
   | I32_wrap_i64 -> byte 0xa7
   | I32_store offset ->
       byte 0x36;
@@ -179,17 +246,21 @@ let rec instr bytes =
       unsigned bytes 0
   | Call f ->
       byte 0x10;
-      unsigned bytes (func_index f)
+      unsigned bytes (index f)
   | Drop -> byte 0x1a
+  | Select -> byte 0x1b
   | If body ->
       byte 0x04;
-      byte 0x40;
-      List.iter (instr bytes) body;
+      block 0x40 body;
+      byte 0x0b
+  | If_i64 (chosen, otherwise) ->
+      byte 0x04;
+      block 0x7e chosen;
+      block 0x05 otherwise;
       byte 0x0b
   | Loop body ->
       byte 0x03;
-      byte 0x40;
-      List.iter (instr bytes) body;
+      block 0x40 body;
       byte 0x0b
   | Br_if depth ->
       byte 0x0d;
@@ -217,21 +288,33 @@ let functype bytes (params, results) =
   vector bytes params (fun b t -> Buffer.add_char b (valtype t));
   vector bytes results (fun b t -> Buffer.add_char b (valtype t))
 
-let function_body bytes { locals; code } =
+let function_body index bytes { locals; code } =
   let content = Buffer.create 64 in
   vector content locals (fun b t ->
       unsigned b 1;
       Buffer.add_char b (valtype t));
-  List.iter (instr content) code;
+  List.iter (instr index content) code;
   Buffer.add_char content '\x0b';
   unsigned bytes (Buffer.length content);
   Buffer.add_buffer bytes content
 
-let encode { main; print_i64; trap_overflow } =
+let encode { main; functions; print_i64; trap_routines; messages } =
+  let defined =
+    [ Start; Routine Print_i64 ]
+    @ List.map (fun (t, _) -> Routine (Trap t)) trap_routines
+    @ List.mapi (fun i _ -> Kava_function i) functions
+  in
+  let defined_index d = List.length imports + position d defined in
+  let index = function
+    | Host i -> position i imports
+    | Own r -> defined_index (Routine r)
+    | Kava i -> defined_index (Kava_function i)
+  in
   let body = function
     | Start -> main
     | Routine Print_i64 -> print_i64
-    | Routine Trap_overflow -> trap_overflow
+    | Routine (Trap t) -> List.assoc t trap_routines
+    | Kava_function i -> List.nth functions i
   in
   let out = Buffer.create 256 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
@@ -248,18 +331,24 @@ let encode { main; print_i64; trap_overflow } =
       unsigned b 1;
       Buffer.add_char b '\x00';
       unsigned b 1);
+  section out 6 (fun b ->
+      vector b globals (fun b Depth ->
+          Buffer.add_char b (valtype I32);
+          Buffer.add_char b '\x01';
+          instr index b (I32_const 0l);
+          Buffer.add_char b '\x0b'));
   section out 7 (fun b ->
-      vector b [ ("_start", '\x00', defined_index Start); ("memory", '\x02', 0) ] (fun b (field, kind, index) ->
+      vector b [ ("_start", '\x00', defined_index Start); ("memory", '\x02', 0) ] (fun b (field, kind, i) ->
           name b field;
           Buffer.add_char b kind;
-          unsigned b index));
-  section out 10 (fun b -> vector b (List.map body defined) function_body);
+          unsigned b i));
+  section out 10 (fun b -> vector b (List.map body defined) (function_body index));
   section out 11 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
-      instr b (I32_const message_at);
+      instr index b (I32_const message_at);
       Buffer.add_char b '\x0b';
-      name b message);
+      name b (String.concat "" (List.map snd messages)));
   Buffer.contents out
 
 let run checked = encode (lower checked)

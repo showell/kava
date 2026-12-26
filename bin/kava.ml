@@ -22,6 +22,13 @@ let check_refusal = function
       refused (Printf.sprintf "`%s` is already bound; a name is bound once" name.Parse.spelling) name.Parse.at
   | Check.Unknown_function name ->
       refused (Printf.sprintf "`%s` is not a function" name.Parse.spelling) name.Parse.at
+  | Check.Not_a_value name ->
+      refused (Printf.sprintf "`%s` is a function, not a value" name.Parse.spelling) name.Parse.at
+  | Check.No_value name ->
+      refused (Printf.sprintf "`%s` gives no value" name.Parse.spelling) name.Parse.at
+  | Check.Value_dropped name ->
+      refused (Printf.sprintf "`%s` gives a value this statement would drop" name.Parse.spelling) name.Parse.at
+  | Check.Nothing_runs -> "kava: refused: nothing runs; the program only defines functions\n"
 
 type target = Vm | Wasm | X86
 

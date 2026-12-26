@@ -1,70 +1,150 @@
-type reg = Rax | Rcx | Rdx | Rsi | Rdi
-type routine = Print_i64 | Trap_overflow
-type inner = Digit_loop
+type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
+type routine = Print_i64 | Trap of Check.trap
+type callee = Routine of routine | Defined of int
+type label = Digit_loop | Digit_positive | Positive | Otherwise of int | Joined of int
+type condition = Always | Overflow | Not_zero | Not_negative | Greater_or_equal | Greater
 type slot = Slot of int
 
 type instr =
   | Mov_imm of reg * Int64.t
+  | Mov of reg * reg
   | Load of reg * slot
   | Store of slot * reg
   | Add of reg * reg
   | Sub of reg * reg
+  | Add_imm of reg * int
+  | Sub_imm of reg * int
+  | Cmp of reg * reg
+  | Cmp_imm of reg * int
   | Test of reg * reg
   | Zero of reg
-  | Div of reg
+  | Inc of reg
   | Dec of reg
-  | Store_byte_dl of reg
+  | Neg of reg
+  | Cqo
+  | Idiv of reg
+  | Push of reg
+  | Pop of reg
+  | Store_dl_at_rsi
   | Lea_stack of reg * int
-  | Lea_message of reg
-  | Sub_rsp of int
-  | Add_rsp of int
-  | Jo of routine
-  | Jnz of inner
-  | Here of inner
-  | Call of routine
+  | Lea_message of reg * Check.trap
+  | Jump of condition * label
+  | Trap_if of condition * Check.trap
+  | Here of label
+  | Call of callee
   | Ret
   | Syscall
 
-type program = { main : instr list; print_i64 : instr list; trap_overflow : instr list }
-type place = Routine of routine | Inner of inner | Message
+type entry = Main | Entry of callee
+type program = { blocks : (entry * instr list) list; messages : (Check.trap * string) list }
+type place = Callee of callee | Inner of label | Message of Check.trap
 
-let message = Check.trap_text Check.I64_overflow
 let buffer_bytes = 32
 
-let operand reg = function
-  | Check.Constant n -> Mov_imm (reg, n)
-  | Check.Read local -> Load (reg, Slot (Check.Local.index local))
+let slot local = Slot (Check.Local.index local)
 
-let rec expr = function
-  | Check.Operand o -> [ operand Rax o ]
-  | Check.Add (left, right) -> expr left @ [ operand Rcx right; Add (Rax, Rcx); Jo Trap_overflow ]
+let pair left right = left @ [ Push Rax ] @ right @ [ Mov (Rcx, Rax); Pop Rax ]
 
-let statement = function
-  | Check.Bind { local; init } -> expr init @ [ Store (Slot (Check.Local.index local), Rax) ]
-  | Check.Print_line e -> expr e @ [ Call Print_i64 ]
+let rec operand next = function
+  | Check.Constant n -> ([ Mov_imm (Rax, n) ], next)
+  | Check.Read local -> ([ Load (Rax, slot local) ], next)
+  | Check.Call { func; argument } ->
+      let code, next = expr next argument in
+      (code @ [ Call (Defined (Check.Func.index func)) ], next)
+
+and sum next = function
+  | Check.Operand o -> operand next o
+  | Check.Add (left, right) -> arithmetic next left right (Add (Rax, Rcx))
+  | Check.Subtract (left, right) -> arithmetic next left right (Sub (Rax, Rcx))
+
+and arithmetic next left right operation =
+  let left, next = sum next left in
+  let right, next = operand next right in
+  (pair left right @ [ operation; Trap_if (Overflow, Check.I64_overflow) ], next)
+
+and expr next = function
+  | Check.Sum s -> sum next s
+  | Check.Choose { condition = Check.Less (left, right); chosen; otherwise } ->
+      let k = next in
+      let left, next = sum (next + 1) left in
+      let right, next = sum next right in
+      let chosen, next = expr next chosen in
+      let otherwise, next = expr next otherwise in
+      ( pair left right
+        @ [ Cmp (Rax, Rcx); Jump (Greater_or_equal, Otherwise k) ]
+        @ chosen
+        @ [ Jump (Always, Joined k); Here (Otherwise k) ]
+        @ otherwise
+        @ [ Here (Joined k) ],
+        next )
+
+let statement next = function
+  | Check.Bind { local; init } ->
+      let code, next = expr next init in
+      (code @ [ Store (slot local, Rax) ], next)
+  | Check.Print_line e ->
+      let code, next = expr next e in
+      (code @ [ Call (Routine Print_i64) ], next)
+
+let statements main =
+  let _, code =
+    List.fold_left
+      (fun (next, code) s ->
+        let more, next = statement next s in
+        (next, code @ more))
+      (0, []) main
+  in
+  code
 
 let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
 
-let lower checked =
+let print_i64 =
+  [ Sub_imm (Rsp, buffer_bytes); Lea_stack (Rsi, buffer_bytes); Dec Rsi;
+    Mov_imm (Rdx, 10L); Store_dl_at_rsi; Mov (Rdi, Rax); Mov_imm (Rcx, 10L);
+    Here Digit_loop; Cqo; Idiv Rcx; Test (Rdx, Rdx); Jump (Not_negative, Digit_positive); Neg Rdx;
+    Here Digit_positive; Add_imm (Rdx, 48); Dec Rsi; Store_dl_at_rsi;
+    Test (Rax, Rax); Jump (Not_zero, Digit_loop);
+    Test (Rdi, Rdi); Jump (Not_negative, Positive);
+    Dec Rsi; Mov_imm (Rdx, 45L); Store_dl_at_rsi;
+    Here Positive; Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
+    Mov_imm (Rax, 1L); Mov_imm (Rdi, 1L); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
+
+let trap_routine messages trap =
+  [ Mov_imm (Rax, 1L); Mov_imm (Rdi, 2L); Lea_message (Rsi, trap);
+    Mov_imm (Rdx, Int64.of_int (String.length (List.assoc trap messages))); Syscall ]
+  @ exit_with (Check.trap_status trap)
+
+let kava_function f =
+  let returns, _ = expr 0 f.Check.returns in
+  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.function_locals f);
+    Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep);
+    Store (slot Check.parameter, Rax) ]
+  @ returns
+  @ [ Dec Rbx; Mov (Rsp, Rbp); Pop Rbp; Ret ]
+
+let lower ({ Check.functions; main } as checked) =
+  let messages = List.map (fun t -> (t, Check.trap_text t)) Check.traps in
   {
-    main =
-      [ Sub_rsp (8 * Check.local_count checked) ]
-      @ List.concat_map statement checked
-      @ exit_with 0;
-    print_i64 =
-      [ Sub_rsp buffer_bytes; Lea_stack (Rsi, buffer_bytes); Dec Rsi;
-        Mov_imm (Rdx, 10L); Store_byte_dl Rsi; Mov_imm (Rcx, 10L); Mov_imm (Rdi, 48L);
-        Here Digit_loop; Zero Rdx; Div Rcx; Add (Rdx, Rdi); Dec Rsi; Store_byte_dl Rsi;
-        Test (Rax, Rax); Jnz Digit_loop;
-        Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
-        Mov_imm (Rax, 1L); Mov_imm (Rdi, 1L); Syscall; Add_rsp buffer_bytes; Ret ];
-    trap_overflow =
-      [ Mov_imm (Rax, 1L); Mov_imm (Rdi, 2L); Lea_message Rsi;
-        Mov_imm (Rdx, Int64.of_int (String.length message)); Syscall ]
-      @ exit_with (Check.trap_status Check.I64_overflow);
+    blocks =
+      [ ( Main,
+          [ Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.main_locals checked); Zero Rbx ]
+          @ statements main
+          @ exit_with 0 );
+        (Entry (Routine Print_i64), print_i64) ]
+      @ List.map (fun (t, _) -> (Entry (Routine (Trap t)), trap_routine messages t)) messages
+      @ List.mapi (fun i f -> (Entry (Defined i), kava_function f)) functions;
+    messages;
   }
 
-let number = function Rax -> 0 | Rcx -> 1 | Rdx -> 2 | Rsi -> 6 | Rdi -> 7
+let number = function Rax -> 0 | Rcx -> 1 | Rdx -> 2 | Rbx -> 3 | Rsp -> 4 | Rbp -> 5 | Rsi -> 6 | Rdi -> 7
+
+let condition_code = function
+  | Always -> None
+  | Overflow -> Some 0x80
+  | Not_zero -> Some 0x85
+  | Not_negative -> Some 0x89
+  | Greater_or_equal -> Some 0x8d
+  | Greater -> Some 0x8f
 
 let instruction locate start i =
   let b = Buffer.create 16 in
@@ -76,16 +156,34 @@ let instruction locate start i =
     byte op;
     byte (0xc0 lor (number src lsl 3) lor number dst)
   in
-  let stack_operand op reg disp =
+  let extended op extension reg =
     byte rex_w;
     byte op;
-    byte (0x84 lor (number reg lsl 3));
-    byte 0x24;
-    int32 disp
+    byte (0xc0 lor (extension lsl 3) lor number reg)
+  in
+  let immediate extension reg n =
+    extended 0x81 extension reg;
+    int32 n
+  in
+  let frame_operand op reg (Slot s) =
+    byte rex_w;
+    byte op;
+    byte (0x85 lor (number reg lsl 3));
+    int32 (-8 * (s + 1))
   in
   let relative_to place =
     int32 0;
     Some (locate place)
+  in
+  let jump condition place =
+    match condition_code condition with
+    | None ->
+        byte 0xe9;
+        relative_to place
+    | Some code ->
+        byte 0x0f;
+        byte code;
+        relative_to place
   in
   let target =
     match i with
@@ -94,11 +192,32 @@ let instruction locate start i =
         byte (0xb8 lor number reg);
         Buffer.add_int64_le b n;
         None
+    | Mov (dst, src) ->
+        register_pair 0x89 dst src;
+        None
+    | Load (reg, s) ->
+        frame_operand 0x8b reg s;
+        None
+    | Store (s, reg) ->
+        frame_operand 0x89 reg s;
+        None
     | Add (dst, src) ->
         register_pair 0x01 dst src;
         None
     | Sub (dst, src) ->
         register_pair 0x29 dst src;
+        None
+    | Add_imm (reg, n) ->
+        immediate 0 reg n;
+        None
+    | Sub_imm (reg, n) ->
+        immediate 5 reg n;
+        None
+    | Cmp (x, y) ->
+        register_pair 0x39 x y;
+        None
+    | Cmp_imm (reg, n) ->
+        immediate 7 reg n;
         None
     | Test (x, y) ->
         register_pair 0x85 x y;
@@ -107,57 +226,49 @@ let instruction locate start i =
         byte 0x31;
         byte (0xc0 lor (number reg lsl 3) lor number reg);
         None
-    | Div reg ->
-        byte rex_w;
-        byte 0xf7;
-        byte (0xf0 lor number reg);
+    | Inc reg ->
+        extended 0xff 0 reg;
         None
     | Dec reg ->
+        extended 0xff 1 reg;
+        None
+    | Neg reg ->
+        extended 0xf7 3 reg;
+        None
+    | Cqo ->
         byte rex_w;
-        byte 0xff;
-        byte (0xc8 lor number reg);
+        byte 0x99;
         None
-    | Store_byte_dl reg ->
+    | Idiv reg ->
+        extended 0xf7 7 reg;
+        None
+    | Push reg ->
+        byte (0x50 lor number reg);
+        None
+    | Pop reg ->
+        byte (0x58 lor number reg);
+        None
+    | Store_dl_at_rsi ->
         byte 0x88;
-        byte (0x10 lor number reg);
-        None
-    | Load (reg, Slot slot) ->
-        stack_operand 0x8b reg (8 * slot);
-        None
-    | Store (Slot slot, reg) ->
-        stack_operand 0x89 reg (8 * slot);
+        byte (0x10 lor number Rsi);
         None
     | Lea_stack (reg, disp) ->
-        stack_operand 0x8d reg disp;
+        byte rex_w;
+        byte 0x8d;
+        byte (0x84 lor (number reg lsl 3));
+        byte 0x24;
+        int32 disp;
         None
-    | Lea_message reg ->
+    | Lea_message (reg, trap) ->
         byte rex_w;
         byte 0x8d;
         byte (0x05 lor (number reg lsl 3));
-        relative_to Message
-    | Sub_rsp n ->
-        byte rex_w;
-        byte 0x81;
-        byte 0xec;
-        int32 n;
-        None
-    | Add_rsp n ->
-        byte rex_w;
-        byte 0x81;
-        byte 0xc4;
-        int32 n;
-        None
-    | Jo r ->
-        byte 0x0f;
-        byte 0x80;
-        relative_to (Routine r)
-    | Jnz label ->
-        byte 0x0f;
-        byte 0x85;
-        relative_to (Inner label)
-    | Call r ->
+        relative_to (Message trap)
+    | Jump (condition, label) -> jump condition (Inner label)
+    | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
+    | Call callee ->
         byte 0xe8;
-        relative_to (Routine r)
+        relative_to (Callee callee)
     | Here _ -> None
     | Ret ->
         byte 0xc3;
@@ -185,9 +296,10 @@ let inner_labels start instrs =
         let found =
           match i with
           | Here label -> (label, at) :: found
-          | Mov_imm _ | Load _ | Store _ | Add _ | Sub _ | Test _ | Zero _ | Div _ | Dec _
-          | Store_byte_dl _ | Lea_stack _ | Lea_message _ | Sub_rsp _ | Add_rsp _ | Jo _ | Jnz _
-          | Call _ | Ret | Syscall ->
+          | Mov_imm _ | Mov _ | Load _ | Store _ | Add _ | Sub _ | Add_imm _ | Sub_imm _ | Cmp _
+          | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Push _ | Pop _
+          | Store_dl_at_rsi | Lea_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
+          | Syscall ->
               found
         in
         go (at + size i) found rest
@@ -197,25 +309,29 @@ let inner_labels start instrs =
 let base = 0x400000
 let headers = 64 + 56
 
-let encode { main; print_i64; trap_overflow } =
-  let print_at = length main in
-  let trap_at = print_at + length print_i64 in
-  let message_at = trap_at + length trap_overflow in
-  let code = Buffer.create 256 in
-  let emit start instrs =
-    let labels = inner_labels start instrs in
-    let locate = function
-      | Routine Print_i64 -> print_at
-      | Routine Trap_overflow -> trap_at
-      | Message -> message_at
-      | Inner label -> List.assoc label labels
-    in
-    List.iter (fun i -> Buffer.add_string code (instruction locate (Buffer.length code) i)) instrs
+let encode { blocks; messages } =
+  let starts, code_end =
+    List.fold_left
+      (fun (starts, at) (entry, instrs) -> ((entry, at) :: starts, at + length instrs))
+      ([], 0) blocks
   in
-  emit 0 main;
-  emit print_at print_i64;
-  emit trap_at trap_overflow;
-  Buffer.add_string code message;
+  let placed, _ =
+    List.fold_left
+      (fun (found, at) (t, text) -> ((t, at) :: found, at + String.length text))
+      ([], code_end) messages
+  in
+  let code = Buffer.create 256 in
+  List.iter
+    (fun (entry, instrs) ->
+      let labels = inner_labels (List.assoc entry starts) instrs in
+      let locate = function
+        | Callee callee -> List.assoc (Entry callee) starts
+        | Inner label -> List.assoc label labels
+        | Message t -> List.assoc t placed
+      in
+      List.iter (fun i -> Buffer.add_string code (instruction locate (Buffer.length code) i)) instrs)
+    blocks;
+  List.iter (fun (_, text) -> Buffer.add_string code text) messages;
   let total = headers + Buffer.length code in
   let elf = Buffer.create total in
   let u16 n = Buffer.add_uint16_le elf n in

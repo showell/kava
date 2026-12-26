@@ -1,0 +1,2 @@
+// kava has no booleans yet: `<` is only a ternary's condition.
+print_line(1 < 2);

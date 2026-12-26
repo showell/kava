@@ -4,19 +4,37 @@ module Local : sig
   val index : t -> int
 end
 
-type operand = Constant of Int64.t | Read of Local.t
-type expr = Operand of operand | Add of expr * operand
-type statement = Bind of { local : Local.t; init : expr } | Print_line of expr
-type checked = statement list
-type trap = I64_overflow
+module Func : sig
+  type t
 
+  val index : t -> int
+end
+
+type operand = Constant of Int64.t | Read of Local.t | Call of { func : Func.t; argument : expr }
+and sum = Operand of operand | Add of sum * operand | Subtract of sum * operand
+and expr = Sum of sum | Choose of { condition : comparison; chosen : expr; otherwise : expr }
+and comparison = Less of sum * sum
+
+type statement = Bind of { local : Local.t; init : expr } | Print_line of expr
+type func = { returns : expr }
+type checked = { functions : func list; main : statement list }
+type trap = I64_overflow | Call_too_deep
+
+val traps : trap list
 val trap_text : trap -> string
 val trap_status : trap -> int
+val depth_limit : int
+val parameter : Local.t
 
 type refusal =
   | Unknown_name of Parse.name
   | Bound_twice of Parse.name
   | Unknown_function of Parse.name
+  | Not_a_value of Parse.name
+  | No_value of Parse.name
+  | Value_dropped of Parse.name
+  | Nothing_runs
 
-val local_count : checked -> int
+val main_locals : checked -> int
+val function_locals : func -> int
 val run : Parse.program -> (checked, refusal) result
