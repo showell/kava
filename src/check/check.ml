@@ -1,10 +1,89 @@
-type integer = I32 | I64
+type integer = U8 | U32 | I32 | U64 | I64
 
-let integer_of = function Parse.I32 -> I32 | Parse.I64 -> I64
-let annotation_of = function I32 -> Parse.I32 | I64 -> Parse.I64
+let integers = [ U8; U32; I32; U64; I64 ]
+
+let integer_of = function
+  | Parse.U8 -> U8
+  | Parse.U32 -> U32
+  | Parse.I32 -> I32
+  | Parse.U64 -> U64
+  | Parse.I64 -> I64
+
+let annotation_of = function
+  | U8 -> Parse.U8
+  | U32 -> Parse.U32
+  | I32 -> Parse.I32
+  | U64 -> Parse.U64
+  | I64 -> Parse.I64
+
 let integer_text integer = Parse.annotation_text (annotation_of integer)
-let largest = function I32 -> Int64.of_int32 Int32.max_int | I64 -> Int64.max_int
-let least = function I32 -> Int64.of_int32 Int32.min_int | I64 -> Int64.min_int
+
+type signedness = Signed | Unsigned
+
+let signedness = function I32 | I64 -> Signed | U8 | U32 | U64 -> Unsigned
+
+let largest_bits = function
+  | U8 -> 255L
+  | U32 -> 4294967295L
+  | I32 -> Int64.of_int32 Int32.max_int
+  | U64 -> -1L
+  | I64 -> Int64.max_int
+
+module Unsigned (Largest : sig
+  val largest : Int64.t
+end) : sig
+  type t
+
+  val make : Int64.t -> t
+  val bits : t -> Int64.t
+end = struct
+  type t = Int64.t
+
+  let make bits = if Int64.unsigned_compare bits Largest.largest > 0 then invalid_arg "Check: out of range" else bits
+  let bits value = value
+end
+
+module U8 = Unsigned (struct
+  let largest = largest_bits U8
+end)
+
+module U32 = Unsigned (struct
+  let largest = largest_bits U32
+end)
+
+module U64 = Unsigned (struct
+  let largest = largest_bits U64
+end)
+
+type value =
+  | U8_value of U8.t
+  | U32_value of U32.t
+  | I32_value of Int32.t
+  | U64_value of U64.t
+  | I64_value of Int64.t
+
+let value_of integer bits =
+  match integer with
+  | U8 -> U8_value (U8.make bits)
+  | U32 -> U32_value (U32.make bits)
+  | I32 -> I32_value (Int64.to_int32 bits)
+  | U64 -> U64_value (U64.make bits)
+  | I64 -> I64_value bits
+
+let largest integer = value_of integer (largest_bits integer)
+
+let least integer =
+  match integer with
+  | U8 | U32 | U64 -> value_of integer 0L
+  | I32 -> I32_value Int32.min_int
+  | I64 -> I64_value Int64.min_int
+
+let value_text = function
+  | U8_value v -> Int64.to_string (U8.bits v)
+  | U32_value v -> Int64.to_string (U32.bits v)
+  | I32_value v -> Int32.to_string v
+  | U64_value v -> Printf.sprintf "%Lu" (U64.bits v)
+  | I64_value v -> Int64.to_string v
 
 module Local : sig
   type t
@@ -36,7 +115,6 @@ end = struct
   let gives { index = _; parameter = _; gives } = gives
 end
 
-type value = I32_value of Int32.t | I64_value of Int64.t
 type operator = Add | Subtract | Multiply | Divide | Remainder
 
 type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
@@ -55,14 +133,14 @@ type func = { id : Func.t; returns : expr }
 type checked = { functions : func list; main : statement list }
 type trap = Overflow of integer | Division_by_zero | Call_too_deep
 
-let traps = [ Overflow I32; Overflow I64; Division_by_zero; Call_too_deep ]
+let traps = List.map (fun integer -> Overflow integer) integers @ [ Division_by_zero; Call_too_deep ]
 
 let trap_text = function
   | Overflow integer -> "kava: " ^ integer_text integer ^ " overflow\n"
   | Division_by_zero -> "kava: division by zero\n"
   | Call_too_deep -> "kava: call stack too deep\n"
 
-let trap_status = function Overflow (I32 | I64) | Division_by_zero | Call_too_deep -> 1
+let trap_status = function Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep -> 1
 
 let operator_of = function
   | Parse.Add -> Add
@@ -71,7 +149,12 @@ let operator_of = function
   | Parse.Divide -> Divide
   | Parse.Remainder -> Remainder
 let depth_limit = 1000
-let value_integer = function I32_value _ -> I32 | I64_value _ -> I64
+let value_integer = function
+  | U8_value _ -> U8
+  | U32_value _ -> U32
+  | I32_value _ -> I32
+  | U64_value _ -> U64
+  | I64_value _ -> I64
 
 let rec operand_integer = function
   | Constant value -> value_integer value
@@ -81,6 +164,10 @@ let rec operand_integer = function
 and arithmetic_integer = function
   | Operand o -> operand_integer o
   | Binary (_, left, _) -> arithmetic_integer left
+
+and expr_integer = function
+  | Arithmetic s -> arithmetic_integer s
+  | Choose { condition = _; chosen; otherwise = _ } -> expr_integer chosen
 
 type refusal =
   | Unknown_name of Parse.name
@@ -147,18 +234,16 @@ let rec branch_literal = function
       match branch_literal chosen with Some at -> Some at | None -> branch_literal otherwise)
 
 let constant integer value at =
-  if Int64.compare value (largest integer) > 0 then Error (Literal_too_large { at; integer })
-  else
-    match integer with
-    | I32 -> Ok (Constant (I32_value (Int64.to_int32 value)))
-    | I64 -> Ok (Constant (I64_value value))
+  let bits = Parse.Magnitude.bits value in
+  if Int64.unsigned_compare bits (largest_bits integer) > 0 then Error (Literal_too_large { at; integer })
+  else Ok (Constant (value_of integer bits))
 
-let small value = Int64.compare value 2L <= 0
+let small value = Int64.unsigned_compare (Parse.Magnitude.bits value) 2L <= 0
 
 let divisor operator right =
   match (operator, right) with
   | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Integer { value; at }) ->
-      if Int64.equal value 0L then Error (Zero_divisor at) else Ok ()
+      if Int64.equal (Parse.Magnitude.bits value) 0L then Error (Zero_divisor at) else Ok ()
   | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Variable _ | Parse.Call _)
   | (Parse.Divide | Parse.Remainder), Parse.Binary _
   | (Parse.Add | Parse.Subtract | Parse.Multiply), (Parse.Operand _ | Parse.Binary _) ->
@@ -269,7 +354,8 @@ let rec steps scope acc = function
 let callable (_, binding) =
   match binding with Bound_function _ | Bound_print_line -> true | Bound_local _ -> false
 
-let i64_only refusal annotation = match annotation with Parse.I64 -> Ok () | Parse.I32 -> Error refusal
+let i64_only refusal annotation =
+  match annotation with Parse.I64 -> Ok () | Parse.U8 | Parse.U32 | Parse.I32 | Parse.U64 -> Error refusal
 
 let run program =
   let rec go scope local func functions main = function

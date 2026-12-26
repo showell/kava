@@ -1,6 +1,6 @@
 type valtype = I32 | I64
 type import = Fd_write | Proc_exit
-type routine = Print_i64 | Trap of Check.trap
+type routine = Print_i64 | Print_u64 | Trap of Check.trap
 type func = Host of import | Own of routine | Kava of int
 type global = Depth
 
@@ -20,10 +20,13 @@ type instr =
   | I64_xor
   | I64_and
   | I64_lt_s
+  | I64_lt_u
   | I64_gt_s
   | I64_ne
   | I64_rem_s
   | I64_div_s
+  | I64_div_u
+  | I64_rem_u
   | I32_add
   | I32_sub
   | I32_gt_s
@@ -48,6 +51,7 @@ type wasm_module = {
   main : body;
   functions : (int * body) list;
   print_i64 : body;
+  print_u64 : body;
   trap_routines : (Check.trap * body) list;
   messages : (Check.trap * string) list;
 }
@@ -68,55 +72,71 @@ let message_offset messages trap =
 let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
 let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
 
+let bits = function
+  | Check.U8_value v -> Check.U8.bits v
+  | Check.U32_value v -> Check.U32.bits v
+  | Check.I32_value v -> Int64.of_int32 v
+  | Check.U64_value v -> Check.U64.bits v
+  | Check.I64_value v -> v
+
 let binary a integer operator =
   let b = a + 1 in
   let result = a + 2 in
   let trap t = [ Call (Own (Trap t)) ] in
   let overflow = trap (Check.Overflow integer) in
-  let signed_wrap sign = sign ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s; If overflow ] in
-  let i64_only code = match integer with Check.I64 -> code | Check.I32 -> [] in
   let minus_one = [ Local_get b; I64_const (-1L); I64_eq ] in
   let nonzero = [ Local_get b; I64_eqz; If (trap Check.Division_by_zero) ] in
   let computed op = [ Local_get a; Local_get b; op; Local_set result ] in
+  let signed_wrap sign = sign ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s; If overflow ] in
+  let divides_back divide =
+    [ Local_get b; I64_eqz;
+      If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; divide; Local_get a; I64_ne ]); If overflow ]
+  in
+  let narrow =
+    [ Local_get result; I64_const (bits (Check.least integer)); I64_lt_s;
+      Local_get result; I64_const (bits (Check.largest integer)); I64_gt_s; I32_or; If overflow ]
+  in
   let body =
-    match operator with
-    | Check.Add -> computed I64_add @ i64_only (signed_wrap add_overflow)
-    | Check.Subtract -> computed I64_sub @ i64_only (signed_wrap subtract_overflow)
-    | Check.Multiply ->
+    match (integer, operator) with
+    | Check.I64, Check.Add -> computed I64_add @ signed_wrap add_overflow
+    | Check.I64, Check.Subtract -> computed I64_sub @ signed_wrap subtract_overflow
+    | Check.I64, Check.Multiply ->
         computed I64_mul
-        @ i64_only
-          (minus_one
-          @ [ If_i32
-                ( [ Local_get a; I64_const Int64.min_int; I64_eq ],
-                  [ Local_get b; I64_eqz;
-                    If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; I64_div_s; Local_get a; I64_ne ]) ] );
-              If overflow ])
-    | Check.Divide ->
+        @ minus_one
+        @ [ If_i32
+              ( [ Local_get a; I64_const Int64.min_int; I64_eq ],
+                [ Local_get b; I64_eqz;
+                  If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; I64_div_s; Local_get a; I64_ne ]) ] );
+            If overflow ]
+    | Check.I64, Check.Divide ->
         nonzero
-        @ i64_only (minus_one @ [ Local_get a; I64_const Int64.min_int; I64_eq; I32_and; If overflow ])
+        @ minus_one
+        @ [ Local_get a; I64_const Int64.min_int; I64_eq; I32_and; If overflow ]
         @ minus_one
         @ [ If_i64 ([ I64_const 0L; Local_get a; I64_sub ], [ Local_get a; Local_get b; I64_div_s ]); Local_set result ]
-    | Check.Remainder ->
+    | (Check.I64 | Check.I32), Check.Remainder ->
+        nonzero @ minus_one @ [ If_i64 ([ I64_const 0L ], [ Local_get a; Local_get b; I64_rem_s ]); Local_set result ]
+    | Check.I32, Check.Divide ->
         nonzero
         @ minus_one
-        @ [ If_i64 ([ I64_const 0L ], [ Local_get a; Local_get b; I64_rem_s ]); Local_set result ]
+        @ [ If_i64 ([ I64_const 0L; Local_get a; I64_sub ], [ Local_get a; Local_get b; I64_div_s ]); Local_set result ]
+        @ narrow
+    | Check.I32, Check.Add -> computed I64_add @ narrow
+    | Check.I32, Check.Subtract -> computed I64_sub @ narrow
+    | Check.I32, Check.Multiply -> computed I64_mul @ narrow
+    | Check.U64, Check.Add -> computed I64_add @ [ Local_get result; Local_get a; I64_lt_u; If overflow ]
+    | Check.U64, Check.Subtract -> computed I64_sub @ [ Local_get a; Local_get b; I64_lt_u; If overflow ]
+    | Check.U64, Check.Multiply -> computed I64_mul @ divides_back I64_div_u
+    | (Check.U8 | Check.U32), Check.Add -> computed I64_add @ narrow
+    | (Check.U8 | Check.U32), Check.Subtract -> computed I64_sub @ narrow
+    | (Check.U8 | Check.U32), Check.Multiply -> computed I64_mul @ narrow
+    | (Check.U8 | Check.U32 | Check.U64), Check.Divide -> nonzero @ computed I64_div_u
+    | (Check.U8 | Check.U32 | Check.U64), Check.Remainder -> nonzero @ computed I64_rem_u
   in
-  let in_range =
-    match (integer, operator) with
-    | Check.I64, (Check.Add | Check.Subtract | Check.Multiply | Check.Divide | Check.Remainder)
-    | Check.I32, Check.Remainder ->
-        []
-    | Check.I32, (Check.Add | Check.Subtract | Check.Multiply | Check.Divide) ->
-        [ Local_get result; I64_const (Check.least integer); I64_lt_s;
-          Local_get result; I64_const (Check.largest integer); I64_gt_s; I32_or; If overflow ]
-  in
-  [ Local_set b; Local_set a ] @ body @ in_range @ [ Local_get result ]
-
-let constant = function Check.I32_value n -> Int64.of_int32 n | Check.I64_value n -> n
-
+  [ Local_set b; Local_set a ] @ body @ [ Local_get result ]
 
 let rec operand a = function
-  | Check.Constant value -> [ I64_const (constant value) ]
+  | Check.Constant value -> [ I64_const (bits value) ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Call { func; argument } -> expr a argument @ [ Call (Kava (Check.Func.index func)) ]
 
@@ -130,12 +150,20 @@ and expr a = function
   | Check.Choose { condition; chosen; otherwise } ->
       comparison a condition @ [ If_i64 (expr a chosen, expr a otherwise) ]
 
-and comparison a (Check.Less (left, right)) = arithmetic a left @ arithmetic a right @ [ I64_lt_s ]
+and comparison a (Check.Less (left, right)) =
+  let less =
+    match Check.signedness (Check.arithmetic_integer left) with Check.Unsigned -> I64_lt_u | Check.Signed -> I64_lt_s
+  in
+  arithmetic a left @ arithmetic a right @ [ less ]
 
 let store a local value = expr a value @ [ Local_set (Check.Local.index local) ]
 
 let step a = function
-  | Check.Print_line e -> expr a e @ [ Call (Own Print_i64) ]
+  | Check.Print_line e ->
+      let routine =
+        match Check.signedness (Check.expr_integer e) with Check.Unsigned -> Print_u64 | Check.Signed -> Print_i64
+      in
+      expr a e @ [ Call (Own routine) ]
   | Check.Assign { local; value } -> store a local value
 
 let statement a = function
@@ -171,6 +199,23 @@ let print_i64 =
       @ write 1l;
   }
 
+let print_u64 =
+  let value = 0 in
+  let at = 1 in
+  {
+    locals = [ I32 ];
+    code =
+      [ I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8;
+        Loop
+          [ Local_get at; I32_const 1l; I32_sub; Local_tee at;
+            Local_get value; I64_const 10L; I64_rem_u; I64_const 48L; I64_add; I32_wrap_i64; I32_store8;
+            Local_get value; I64_const 10L; I64_div_u; Local_tee value;
+            I64_const 0L; I64_ne; Br_if 0 ];
+        I32_const iovec; Local_get at; I32_store 0;
+        I32_const iovec; I32_const digits_end; Local_get at; I32_sub; I32_store 4 ]
+      @ write 1l;
+  }
+
 let trap_routine messages trap =
   {
     locals = [];
@@ -201,6 +246,7 @@ let lower ({ Check.functions; main } as checked) =
       { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (statement a) main };
     functions = List.map (fun f -> (Check.Func.index f.Check.id, kava_function f)) functions;
     print_i64;
+    print_u64;
     trap_routines = List.map (fun (t, _) -> (t, trap_routine messages t)) messages;
     messages;
   }
@@ -242,7 +288,7 @@ let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_ex
 
 let defined_signature = function
   | Start | Routine (Trap _) -> Nothing
-  | Routine Print_i64 -> One_i64
+  | Routine (Print_i64 | Print_u64) -> One_i64
   | Kava_function _ -> One_i64_to_i64
 
 let position wanted items =
@@ -290,10 +336,13 @@ let rec instr index bytes =
   | I64_xor -> byte 0x85
   | I64_and -> byte 0x83
   | I64_lt_s -> byte 0x53
+  | I64_lt_u -> byte 0x54
   | I64_gt_s -> byte 0x55
   | I64_ne -> byte 0x52
   | I64_rem_s -> byte 0x81
   | I64_div_s -> byte 0x7f
+  | I64_div_u -> byte 0x80
+  | I64_rem_u -> byte 0x82
   | I32_add -> byte 0x6a
   | I32_sub -> byte 0x6b
   | I32_gt_s -> byte 0x4a
@@ -370,9 +419,9 @@ let function_body index bytes { locals; code } =
   unsigned bytes (Buffer.length content);
   Buffer.add_buffer bytes content
 
-let encode { main; functions; print_i64; trap_routines; messages } =
+let encode { main; functions; print_i64; print_u64; trap_routines; messages } =
   let defined =
-    [ Start; Routine Print_i64 ]
+    [ Start; Routine Print_i64; Routine Print_u64 ]
     @ List.map (fun (t, _) -> Routine (Trap t)) trap_routines
     @ List.map (fun (i, _) -> Kava_function i) functions
   in
@@ -385,6 +434,7 @@ let encode { main; functions; print_i64; trap_routines; messages } =
   let body = function
     | Start -> main
     | Routine Print_i64 -> print_i64
+    | Routine Print_u64 -> print_u64
     | Routine (Trap t) -> List.assoc t trap_routines
     | Kava_function i -> List.assoc i functions
   in

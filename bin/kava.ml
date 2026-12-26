@@ -7,7 +7,7 @@ let lex_refusal = function
   | Lex.Unexpected_character (c, position) ->
       refused (Printf.sprintf "the character `%s` is not in kava" (Char.escaped c)) position
   | Lex.Integer_too_large position ->
-      refused ("this integer is past an i64's largest, " ^ Int64.to_string Int64.max_int) position
+      refused ("this integer is past the largest kava reads, " ^ Check.value_text (Check.largest Check.U64)) position
   | Lex.Leading_zero position -> refused "an integer starts with 0 only when it is 0" position
 
 let parse_refusal = function
@@ -37,13 +37,13 @@ let check_refusal = function
       refused (Printf.sprintf "`%s` is not a let; only a let can be assigned" name.Parse.spelling) name.Parse.at
   | Check.Type_mismatch { at = name; wanted; found } ->
       refused
-        (Printf.sprintf "`%s` is an %s where an %s is wanted" name.Parse.spelling (Check.integer_text found)
+        (Printf.sprintf "`%s` has type %s where %s is wanted" name.Parse.spelling (Check.integer_text found)
            (Check.integer_text wanted))
         name.Parse.at
   | Check.Literal_too_large { at; integer } ->
       refused
-        (Printf.sprintf "this literal is past an %s's largest, %s" (Check.integer_text integer)
-           (Int64.to_string (Check.largest integer)))
+        (Printf.sprintf "this literal is past the largest %s, %s" (Check.integer_text integer)
+           (Check.value_text (Check.largest integer)))
         at
   | Check.Untyped_literal at -> refused "this literal has no declared type; give it one with an annotated let" at
   | Check.Parameter_not_i64 name ->

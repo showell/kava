@@ -1,8 +1,10 @@
-type integer = I32 | I64
+type integer = U8 | U32 | I32 | U64 | I64
 
 val integer_text : integer -> string
-val largest : integer -> Int64.t
-val least : integer -> Int64.t
+
+type signedness = Signed | Unsigned
+
+val signedness : integer -> signedness
 
 module Local : sig
   type t
@@ -17,7 +19,34 @@ module Func : sig
   val parameter : t -> Local.t
 end
 
-type value = I32_value of Int32.t | I64_value of Int64.t
+module U8 : sig
+  type t
+
+  val bits : t -> Int64.t
+end
+
+module U32 : sig
+  type t
+
+  val bits : t -> Int64.t
+end
+
+module U64 : sig
+  type t
+
+  val bits : t -> Int64.t
+end
+
+type value =
+  | U8_value of U8.t
+  | U32_value of U32.t
+  | I32_value of Int32.t
+  | U64_value of U64.t
+  | I64_value of Int64.t
+
+val largest : integer -> value
+val least : integer -> value
+val value_text : value -> string
 type operator = Add | Subtract | Multiply | Divide | Remainder
 
 type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
@@ -41,6 +70,7 @@ val trap_text : trap -> string
 val trap_status : trap -> int
 val depth_limit : int
 val arithmetic_integer : arithmetic -> integer
+val expr_integer : expr -> integer
 
 type refusal =
   | Unknown_name of Parse.name

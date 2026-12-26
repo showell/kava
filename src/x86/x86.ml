@@ -1,5 +1,5 @@
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
-type routine = Print_i64 | Trap of Check.trap
+type routine = Print_i64 | Print_u64 | Trap of Check.trap
 type callee = Routine of routine | Defined of int
 type label =
   | Digit_loop
@@ -11,7 +11,17 @@ type label =
   | Loop_exit of int
   | Divides of int
   | Divided of int
-type condition = Always | Overflow | Equal | Not_zero | Not_negative | Greater_or_equal | Greater | Less
+type condition =
+  | Always
+  | Overflow
+  | Equal
+  | Not_zero
+  | Not_negative
+  | Greater_or_equal
+  | Greater
+  | Less
+  | Below
+  | Above_or_equal
 type slot = Slot of int
 
 type instr =
@@ -33,6 +43,8 @@ type instr =
   | Neg of reg
   | Cqo
   | Idiv of reg
+  | Mul of reg
+  | Div of reg
   | Push of reg
   | Pop of reg
   | Store_dl_at_rsi
@@ -53,11 +65,17 @@ let buffer_bytes = 32
 
 let slot local = Slot (Check.Local.index local)
 
+let bits = function
+  | Check.U8_value v -> Check.U8.bits v
+  | Check.U32_value v -> Check.U32.bits v
+  | Check.I32_value v -> Int64.of_int32 v
+  | Check.U64_value v -> Check.U64.bits v
+  | Check.I64_value v -> v
+
 let pair left right = left @ [ Push Rax ] @ right @ [ Mov (Rcx, Rax); Pop Rax ]
 
 let rec operand next = function
-  | Check.Constant (Check.I32_value n) -> ([ Mov_imm (Rax, Int64.of_int32 n) ], next)
-  | Check.Constant (Check.I64_value n) -> ([ Mov_imm (Rax, n) ], next)
+  | Check.Constant value -> ([ Mov_imm (Rax, bits value) ], next)
   | Check.Read local -> ([ Load (Rax, slot local) ], next)
   | Check.Call { func; argument } ->
       let code, next = expr next argument in
@@ -74,28 +92,34 @@ and arithmetic next = function
 
 and binary k integer operator =
   let overflow = Check.Overflow integer in
-  let flagged = match integer with Check.I64 -> [ Trap_if (Overflow, overflow) ] | Check.I32 -> [] in
-  let ranged =
-    match integer with
-    | Check.I64 -> []
-    | Check.I32 ->
-        [ Cmp_imm (Rax, Int64.to_int (Check.largest integer)); Trap_if (Greater, overflow);
-          Cmp_imm (Rax, Int64.to_int (Check.least integer)); Trap_if (Less, overflow) ]
+  let narrow =
+    [ Mov_imm (Rdx, bits (Check.largest integer)); Cmp (Rax, Rdx); Trap_if (Greater, overflow);
+      Mov_imm (Rdx, bits (Check.least integer)); Cmp (Rax, Rdx); Trap_if (Less, overflow) ]
   in
-  let divide by_minus_one machine =
-    [ Test (Rcx, Rcx); Trap_if (Equal, Check.Division_by_zero);
-      Cmp_imm (Rcx, -1); Jump (Not_zero, Divides k) ]
+  let nonzero = [ Test (Rcx, Rcx); Trap_if (Equal, Check.Division_by_zero) ] in
+  let signed_divide by_minus_one machine =
+    nonzero
+    @ [ Cmp_imm (Rcx, -1); Jump (Not_zero, Divides k) ]
     @ by_minus_one
     @ [ Jump (Always, Divided k); Here (Divides k); Cqo; Idiv Rcx ]
     @ machine
     @ [ Here (Divided k) ]
   in
-  match operator with
-  | Check.Add -> (Add (Rax, Rcx) :: flagged) @ ranged
-  | Check.Subtract -> (Sub (Rax, Rcx) :: flagged) @ ranged
-  | Check.Multiply -> (Imul (Rax, Rcx) :: flagged) @ ranged
-  | Check.Divide -> divide (Neg Rax :: flagged) [] @ ranged
-  | Check.Remainder -> divide [ Zero Rax ] [ Mov (Rax, Rdx) ]
+  match (integer, operator) with
+  | Check.I64, Check.Add -> [ Add (Rax, Rcx); Trap_if (Overflow, overflow) ]
+  | Check.I64, Check.Subtract -> [ Sub (Rax, Rcx); Trap_if (Overflow, overflow) ]
+  | Check.I64, Check.Multiply -> [ Imul (Rax, Rcx); Trap_if (Overflow, overflow) ]
+  | Check.I64, Check.Divide -> signed_divide [ Neg Rax; Trap_if (Overflow, overflow) ] []
+  | (Check.I64 | Check.I32), Check.Remainder -> signed_divide [ Zero Rax ] [ Mov (Rax, Rdx) ]
+  | Check.I32, Check.Divide -> signed_divide [ Neg Rax ] [] @ narrow
+  | (Check.I32 | Check.U8 | Check.U32), Check.Add -> Add (Rax, Rcx) :: narrow
+  | (Check.I32 | Check.U8 | Check.U32), Check.Subtract -> Sub (Rax, Rcx) :: narrow
+  | (Check.I32 | Check.U8 | Check.U32), Check.Multiply -> Imul (Rax, Rcx) :: narrow
+  | Check.U64, Check.Add -> [ Add (Rax, Rcx); Trap_if (Below, overflow) ]
+  | Check.U64, Check.Subtract -> [ Sub (Rax, Rcx); Trap_if (Below, overflow) ]
+  | Check.U64, Check.Multiply -> [ Mul Rcx; Trap_if (Overflow, overflow) ]
+  | (Check.U8 | Check.U32 | Check.U64), Check.Divide -> nonzero @ [ Zero Rdx; Div Rcx ]
+  | (Check.U8 | Check.U32 | Check.U64), Check.Remainder -> nonzero @ [ Zero Rdx; Div Rcx; Mov (Rax, Rdx) ]
 
 and expr next = function
   | Check.Arithmetic s -> arithmetic next s
@@ -112,9 +136,14 @@ and expr next = function
         next )
 
 and unless_less next (Check.Less (left, right)) label =
+  let at_least =
+    match Check.signedness (Check.arithmetic_integer left) with
+    | Check.Unsigned -> Above_or_equal
+    | Check.Signed -> Greater_or_equal
+  in
   let left, next = arithmetic next left in
   let right, next = arithmetic next right in
-  (pair left right @ [ Cmp (Rax, Rcx); Jump (Greater_or_equal, label) ], next)
+  (pair left right @ [ Cmp (Rax, Rcx); Jump (at_least, label) ], next)
 
 let in_order lower next items =
   List.fold_left
@@ -130,7 +159,10 @@ let store next local value =
 let step next = function
   | Check.Print_line e ->
       let code, next = expr next e in
-      (code @ [ Call (Routine Print_i64) ], next)
+      let routine =
+        match Check.signedness (Check.expr_integer e) with Check.Unsigned -> Print_u64 | Check.Signed -> Print_i64
+      in
+      (code @ [ Call (Routine routine) ], next)
   | Check.Assign { local; value } -> store next local value
 
 let statement next = function
@@ -161,6 +193,14 @@ let print_i64 =
     Here Positive; Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
     Mov_imm (Rax, 1L); Mov_imm (Rdi, 1L); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
 
+let print_u64 =
+  [ Sub_imm (Rsp, buffer_bytes); Lea_stack (Rsi, buffer_bytes); Dec Rsi;
+    Mov_imm (Rdx, 10L); Store_dl_at_rsi; Mov_imm (Rcx, 10L);
+    Here Digit_loop; Zero Rdx; Div Rcx; Add_imm (Rdx, 48); Dec Rsi; Store_dl_at_rsi;
+    Test (Rax, Rax); Jump (Not_zero, Digit_loop);
+    Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
+    Mov_imm (Rax, 1L); Mov_imm (Rdi, 1L); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
+
 let trap_routine messages trap =
   [ Mov_imm (Rax, 1L); Mov_imm (Rdi, 2L); Lea_message (Rsi, trap);
     Mov_imm (Rdx, Int64.of_int (String.length (List.assoc trap messages))); Syscall ]
@@ -182,7 +222,8 @@ let lower ({ Check.functions; main } as checked) =
           [ Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.main_locals checked); Zero Rbx ]
           @ statements main
           @ exit_with 0 );
-        (Entry (Routine Print_i64), print_i64) ]
+        (Entry (Routine Print_i64), print_i64);
+        (Entry (Routine Print_u64), print_u64) ]
       @ List.map (fun (t, _) -> (Entry (Routine (Trap t)), trap_routine messages t)) messages
       @ List.map (fun f -> (Entry (Defined (Check.Func.index f.Check.id)), kava_function f)) functions;
     messages;
@@ -198,6 +239,8 @@ let condition_code = function
   | Greater_or_equal -> Some 0x8d
   | Equal -> Some 0x84
   | Greater -> Some 0x8f
+  | Below -> Some 0x82
+  | Above_or_equal -> Some 0x83
   | Less -> Some 0x8c
 
 let instruction locate start i =
@@ -302,6 +345,12 @@ let instruction locate start i =
     | Idiv reg ->
         extended 0xf7 7 reg;
         None
+    | Mul reg ->
+        extended 0xf7 4 reg;
+        None
+    | Div reg ->
+        extended 0xf7 6 reg;
+        None
     | Push reg ->
         byte (0x50 lor number reg);
         None
@@ -357,7 +406,7 @@ let inner_labels start instrs =
           match i with
           | Here label -> (label, at) :: found
           | Mov_imm _ | Mov _ | Load _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
-          | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Push _ | Pop _
+          | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
           | Store_dl_at_rsi | Lea_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
           | Syscall ->
               found

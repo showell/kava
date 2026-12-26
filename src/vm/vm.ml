@@ -1,18 +1,16 @@
-type width = W32 | W64
-
 type op =
   | Push of Int64.t
   | Load of int
   | Store of int
-  | Add of width
-  | Subtract of width
-  | Multiply of width
-  | Divide of width
-  | Remainder of width
-  | Print_line
+  | Add of Check.integer
+  | Subtract of Check.integer
+  | Multiply of Check.integer
+  | Divide of Check.integer
+  | Remainder of Check.integer
+  | Print_line of Check.integer
   | Call of int
-  | Choose_less of { chosen : op list; otherwise : op list }
-  | While_less of { test : op list; body : op list }
+  | Choose_less of { integer : Check.integer; chosen : op list; otherwise : op list }
+  | While_less of { integer : Check.integer; test : op list; body : op list }
 
 type body = { slots : int; ops : op list }
 type code = { functions : body list; main : body }
@@ -21,48 +19,68 @@ type outcome = Finished of string | Trapped of string * Check.trap
 
 let slot local = Check.Local.index local
 let argument_slot = 0
-let width = function Check.I32 -> W32 | Check.I64 -> W64
-let integer = function W32 -> Check.I32 | W64 -> Check.I64
-let width_byte = function W32 -> '\000' | W64 -> '\001'
-let pushed = function Check.I32_value n -> Int64.of_int32 n | Check.I64_value n -> n
 
-let op_of operator w =
+let type_byte = function
+  | Check.U8 -> '\000'
+  | Check.U32 -> '\001'
+  | Check.I32 -> '\002'
+  | Check.U64 -> '\003'
+  | Check.I64 -> '\004'
+
+let byte_type = function
+  | '\000' -> Some Check.U8
+  | '\001' -> Some Check.U32
+  | '\002' -> Some Check.I32
+  | '\003' -> Some Check.U64
+  | '\004' -> Some Check.I64
+  | _ -> None
+
+let bits = function
+  | Check.U8_value v -> Check.U8.bits v
+  | Check.U32_value v -> Check.U32.bits v
+  | Check.I32_value v -> Int64.of_int32 v
+  | Check.U64_value v -> Check.U64.bits v
+  | Check.I64_value v -> v
+
+let op_of operator integer =
   match operator with
-  | Check.Add -> Add w
-  | Check.Subtract -> Subtract w
-  | Check.Multiply -> Multiply w
-  | Check.Divide -> Divide w
-  | Check.Remainder -> Remainder w
+  | Check.Add -> Add integer
+  | Check.Subtract -> Subtract integer
+  | Check.Multiply -> Multiply integer
+  | Check.Divide -> Divide integer
+  | Check.Remainder -> Remainder integer
 
 let rec operand = function
-  | Check.Constant value -> [ Push (pushed value) ]
+  | Check.Constant value -> [ Push (bits value) ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Call { func; argument } -> expr argument @ [ Call (Check.Func.index func) ]
 
 and arithmetic = function
   | Check.Operand o -> operand o
   | Check.Binary (operator, left, right) ->
-      let w = width (Check.arithmetic_integer left) in
-      arithmetic left @ arithmetic right @ [ op_of operator w ]
+      arithmetic left @ arithmetic right @ [ op_of operator (Check.arithmetic_integer left) ]
 
 and expr = function
   | Check.Arithmetic s -> arithmetic s
   | Check.Choose { condition; chosen; otherwise } ->
-      comparison condition @ [ Choose_less { chosen = expr chosen; otherwise = expr otherwise } ]
+      let integer, test = comparison condition in
+      test @ [ Choose_less { integer; chosen = expr chosen; otherwise = expr otherwise } ]
 
-and comparison (Check.Less (left, right)) = arithmetic left @ arithmetic right
+and comparison (Check.Less (left, right)) =
+  (Check.arithmetic_integer left, arithmetic left @ arithmetic right)
 
 let store local value = expr value @ [ Store (slot local) ]
 
 let step = function
-  | Check.Print_line e -> expr e @ [ Print_line ]
+  | Check.Print_line e -> expr e @ [ Print_line (Check.expr_integer e) ]
   | Check.Assign { local; value } -> store local value
 
 let statement = function
   | Check.Bind { local; init } -> store local init
   | Check.Step s -> step s
   | Check.While { condition; body } ->
-      [ While_less { test = comparison condition; body = List.concat_map step body } ]
+      let integer, test = comparison condition in
+      [ While_less { integer; test; body = List.concat_map step body } ]
 
 let lower ({ Check.functions; main } as checked) =
   {
@@ -87,29 +105,33 @@ let rec encode_ops bytes ops =
           u32 bytes slot
       | Add w ->
           Buffer.add_char bytes '\004';
-          Buffer.add_char bytes (width_byte w)
-      | Print_line -> Buffer.add_char bytes '\005'
+          Buffer.add_char bytes (type_byte w)
+      | Print_line integer ->
+          Buffer.add_char bytes '\005';
+          Buffer.add_char bytes (type_byte integer)
       | Subtract w ->
           Buffer.add_char bytes '\006';
-          Buffer.add_char bytes (width_byte w)
+          Buffer.add_char bytes (type_byte w)
       | Multiply w ->
           Buffer.add_char bytes '\010';
-          Buffer.add_char bytes (width_byte w)
+          Buffer.add_char bytes (type_byte w)
       | Divide w ->
           Buffer.add_char bytes '\011';
-          Buffer.add_char bytes (width_byte w)
+          Buffer.add_char bytes (type_byte w)
       | Remainder w ->
           Buffer.add_char bytes '\012';
-          Buffer.add_char bytes (width_byte w)
+          Buffer.add_char bytes (type_byte w)
       | Call f ->
           Buffer.add_char bytes '\007';
           u32 bytes f
-      | Choose_less { chosen; otherwise } ->
+      | Choose_less { integer; chosen; otherwise } ->
           Buffer.add_char bytes '\008';
+          Buffer.add_char bytes (type_byte integer);
           counted bytes chosen;
           counted bytes otherwise
-      | While_less { test; body } ->
+      | While_less { integer; test; body } ->
           Buffer.add_char bytes '\009';
+          Buffer.add_char bytes (type_byte integer);
           counted bytes test;
           counted bytes body)
     ops
@@ -143,15 +165,15 @@ let rec depth_after ~slots ~functions depth ops =
         | Push _ -> Some (depth + 1)
         | Load s -> if s < slots then Some (depth + 1) else None
         | Store s -> if s < slots && depth >= 1 then Some (depth - 1) else None
-        | Add (W32 | W64)
-        | Subtract (W32 | W64)
-        | Multiply (W32 | W64)
-        | Divide (W32 | W64)
-        | Remainder (W32 | W64) ->
+        | Add (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
+        | Subtract (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
+        | Multiply (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
+        | Divide (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
+        | Remainder (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
             if depth >= 2 then Some (depth - 1) else None
-        | Print_line -> if depth >= 1 then Some (depth - 1) else None
+        | Print_line (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) -> if depth >= 1 then Some (depth - 1) else None
         | Call f -> if f < functions && depth >= 1 then Some depth else None
-        | Choose_less { chosen; otherwise } -> (
+        | Choose_less { integer = _; chosen; otherwise } -> (
             if depth < 2 then None
             else
               match
@@ -160,7 +182,7 @@ let rec depth_after ~slots ~functions depth ops =
               with
               | Some a, Some b -> if a = b then Some a else None
               | Some _, None | None, Some _ | None, None -> None)
-        | While_less { test; body } ->
+        | While_less { integer = _; test; body } ->
             if
               depth_after ~slots ~functions depth test = Some (depth + 2)
               && depth_after ~slots ~functions depth body = Some depth
@@ -181,14 +203,11 @@ let read bytes =
     if i = stop then Ok (List.rev acc)
     else if i > stop then Error { at_byte = i }
     else
-      let simple op = ops (i + 1) stop (op :: acc) in
+      let typed_at j = if j >= stop then None else byte_type bytes.[j] in
       let sized make =
-        if i + 2 > stop then Error { at_byte = i }
-        else
-          match bytes.[i + 1] with
-          | '\000' -> ops (i + 2) stop (make W32 :: acc)
-          | '\001' -> ops (i + 2) stop (make W64 :: acc)
-          | _ -> Error { at_byte = i + 1 }
+        match typed_at (i + 1) with
+        | Some integer -> ops (i + 2) stop (make integer :: acc)
+        | None -> Error { at_byte = i + 1 }
       in
       let indexed make =
         let* n = u32_at (i + 1) in
@@ -201,20 +220,26 @@ let read bytes =
       | '\002' -> indexed (fun n -> Load n)
       | '\003' -> indexed (fun n -> Store n)
       | '\004' -> sized (fun w -> Add w)
-      | '\005' -> simple Print_line
+      | '\005' -> sized (fun integer -> Print_line integer)
       | '\006' -> sized (fun w -> Subtract w)
       | '\010' -> sized (fun w -> Multiply w)
       | '\011' -> sized (fun w -> Divide w)
       | '\012' -> sized (fun w -> Remainder w)
       | '\007' -> indexed (fun n -> Call n)
-      | '\008' ->
-          let* chosen, after = block (i + 1) stop in
-          let* otherwise, after = block after stop in
-          ops after stop (Choose_less { chosen; otherwise } :: acc)
-      | '\009' ->
-          let* test, after = block (i + 1) stop in
-          let* body, after = block after stop in
-          ops after stop (While_less { test; body } :: acc)
+      | '\008' -> (
+          match typed_at (i + 1) with
+          | None -> Error { at_byte = i + 1 }
+          | Some integer ->
+              let* chosen, after = block (i + 2) stop in
+              let* otherwise, after = block after stop in
+              ops after stop (Choose_less { integer; chosen; otherwise } :: acc))
+      | '\009' -> (
+          match typed_at (i + 1) with
+          | None -> Error { at_byte = i + 1 }
+          | Some integer ->
+              let* test, after = block (i + 2) stop in
+              let* body, after = block after stop in
+              ops after stop (While_less { integer; test; body } :: acc))
       | _ -> Error { at_byte = i }
   and block i stop =
     let* size = u32_at i in
@@ -241,35 +266,70 @@ let read bytes =
   let* main, after = body ~least_slots:0 ~ending:0 after in
   if after <> length then Error { at_byte = after } else Ok { functions; main }
 
-let add_overflows a b sum = Int64.compare (Int64.logand (Int64.logxor a sum) (Int64.logxor b sum)) 0L < 0
-let subtract_overflows a b difference =
-  Int64.compare (Int64.logand (Int64.logxor a b) (Int64.logxor a difference)) 0L < 0
-
 exception Trap of Check.trap
 
-let checked w wrapped result =
-  let failed =
-    match w with
-    | W64 -> wrapped result
-    | W32 ->
-        Int64.compare result (Check.least (integer w)) < 0 || Int64.compare result (Check.largest (integer w)) > 0
-  in
-  if failed then raise (Trap (Check.Overflow (integer w))) else result
+let overflow integer = raise (Trap (Check.Overflow integer))
 
-let multiply_overflows a b product =
-  if Int64.equal b (-1L) then Int64.equal a Int64.min_int
-  else if Int64.equal b 0L then false
-  else not (Int64.equal (Int64.div product b) a)
+let narrow integer result =
+  if Int64.compare result (bits (Check.least integer)) < 0 || Int64.compare result (bits (Check.largest integer)) > 0
+  then overflow integer
+  else result
 
-let quotient w a b =
-  if Int64.equal b 0L then raise (Trap Check.Division_by_zero)
-  else if Int64.equal b (-1L) then checked w (fun _ -> Int64.equal a Int64.min_int) (Int64.neg a)
-  else Int64.div a b
+let less integer a b =
+  match Check.signedness integer with
+  | Check.Unsigned -> Int64.unsigned_compare a b < 0
+  | Check.Signed -> Int64.compare a b < 0
 
-let remainder a b =
-  if Int64.equal b 0L then raise (Trap Check.Division_by_zero)
-  else if Int64.equal b (-1L) then 0L
-  else Int64.rem a b
+let add integer a b =
+  let sum = Int64.add a b in
+  match integer with
+  | Check.I64 -> if Int64.compare (Int64.logand (Int64.logxor a sum) (Int64.logxor b sum)) 0L < 0 then overflow integer else sum
+  | Check.U64 -> if Int64.unsigned_compare sum a < 0 then overflow integer else sum
+  | Check.U8 | Check.U32 | Check.I32 -> narrow integer sum
+
+let subtract integer a b =
+  let difference = Int64.sub a b in
+  match integer with
+  | Check.I64 ->
+      if Int64.compare (Int64.logand (Int64.logxor a b) (Int64.logxor a difference)) 0L < 0 then overflow integer
+      else difference
+  | Check.U64 -> if Int64.unsigned_compare a b < 0 then overflow integer else difference
+  | Check.U8 | Check.U32 | Check.I32 -> narrow integer difference
+
+let multiply integer a b =
+  let product = Int64.mul a b in
+  match integer with
+  | Check.I64 ->
+      let wrapped =
+        if Int64.equal b (-1L) then Int64.equal a Int64.min_int
+        else if Int64.equal b 0L then false
+        else not (Int64.equal (Int64.div product b) a)
+      in
+      if wrapped then overflow integer else product
+  | Check.U64 ->
+      if (not (Int64.equal b 0L)) && not (Int64.equal (Int64.unsigned_div product b) a) then overflow integer
+      else product
+  | Check.U8 | Check.U32 | Check.I32 -> narrow integer product
+
+let nonzero b = if Int64.equal b 0L then raise (Trap Check.Division_by_zero)
+
+let quotient integer a b =
+  nonzero b;
+  match integer with
+  | Check.I64 -> if Int64.equal b (-1L) then (if Int64.equal a Int64.min_int then overflow integer else Int64.neg a) else Int64.div a b
+  | Check.I32 -> if Int64.equal b (-1L) then narrow integer (Int64.neg a) else Int64.div a b
+  | Check.U8 | Check.U32 | Check.U64 -> Int64.unsigned_div a b
+
+let remainder integer a b =
+  nonzero b;
+  match integer with
+  | Check.I64 | Check.I32 -> if Int64.equal b (-1L) then 0L else Int64.rem a b
+  | Check.U8 | Check.U32 | Check.U64 -> Int64.unsigned_rem a b
+
+let text integer value =
+  match Check.signedness integer with
+  | Check.Unsigned -> Printf.sprintf "%Lu" value
+  | Check.Signed -> Int64.to_string value
 
 let execute { functions; main } =
   let functions = Array.of_list functions in
@@ -287,30 +347,15 @@ let execute { functions; main } =
             frame.(slot) <- value;
             stack
         | [] -> stuck ())
-    | Add w -> (
-        match stack with
-        | b :: a :: stack -> checked w (add_overflows a b) (Int64.add a b) :: stack
-        | [ _ ] | [] -> stuck ())
-    | Subtract w -> (
-        match stack with
-        | b :: a :: stack -> checked w (subtract_overflows a b) (Int64.sub a b) :: stack
-        | [ _ ] | [] -> stuck ())
-    | Multiply w -> (
-        match stack with
-        | b :: a :: stack -> checked w (multiply_overflows a b) (Int64.mul a b) :: stack
-        | [ _ ] | [] -> stuck ())
-    | Divide w -> (
-        match stack with
-        | b :: a :: stack -> quotient w a b :: stack
-        | [ _ ] | [] -> stuck ())
-    | Remainder (W32 | W64) -> (
-        match stack with
-        | b :: a :: stack -> remainder a b :: stack
-        | [ _ ] | [] -> stuck ())
-    | Print_line -> (
+    | Add integer -> binary stack (add integer)
+    | Subtract integer -> binary stack (subtract integer)
+    | Multiply integer -> binary stack (multiply integer)
+    | Divide integer -> binary stack (quotient integer)
+    | Remainder integer -> binary stack (remainder integer)
+    | Print_line integer -> (
         match stack with
         | value :: stack ->
-            Buffer.add_string printed (Int64.to_string value);
+            Buffer.add_string printed (text integer value);
             Buffer.add_char printed '\n';
             stack
         | [] -> stuck ())
@@ -326,15 +371,17 @@ let execute { functions; main } =
               | [ value ] -> value :: stack
               | [] | _ :: _ :: _ -> stuck ())
         | [] -> stuck ())
-    | Choose_less { chosen; otherwise } -> (
+    | Choose_less { integer; chosen; otherwise } -> (
         match stack with
-        | b :: a :: stack -> run depth frame stack (if Int64.compare a b < 0 then chosen else otherwise)
+        | b :: a :: stack -> run depth frame stack (if less integer a b then chosen else otherwise)
         | [ _ ] | [] -> stuck ())
-    | While_less { test; body } as loop -> (
+    | While_less { integer; test; body } as loop -> (
         match run depth frame stack test with
         | b :: a :: stack ->
-            if Int64.compare a b < 0 then step depth frame (run depth frame stack body) loop else stack
+            if less integer a b then step depth frame (run depth frame stack body) loop else stack
         | [ _ ] | [] -> stuck ())
+  and binary stack operation =
+    match stack with b :: a :: stack -> operation a b :: stack | [ _ ] | [] -> stuck ()
   in
   match run 0 (Array.make main.slots 0L) [] main.ops with
   | _ -> Finished (Buffer.contents printed)

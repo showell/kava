@@ -1,0 +1,4 @@
+let zero: u64 = 0;
+print_line(zero);
+let below: u64 = zero - 1;
+print_line(below);

@@ -39,3 +39,38 @@ print_line(i32_least);
 let i32_zero: i32 = 0;
 let i32_minus_one: i32 = i32_zero - 1;
 print_line(i32_least % i32_minus_one);
+
+let m: u64 = 7;
+let n: u64 = 3;
+print_line(m + n);
+print_line(m - n);
+print_line(m * n);
+print_line(m / n);
+print_line(m % n);
+print_line(m + n * 2);
+let u64_top: u64 = 18446744073709551615;
+print_line(u64_top);
+print_line(u64_top / m);
+print_line(u64_top % m);
+
+let p: u32 = 7;
+let q: u32 = 3;
+print_line(p + q);
+print_line(p - q);
+print_line(p * q);
+print_line(p / q);
+print_line(p % q);
+print_line(p + q * 2);
+let u32_top: u32 = 4294967295;
+print_line(u32_top);
+
+let x: u8 = 200;
+let y: u8 = 55;
+let four: u8 = 4;
+print_line(x + y);
+print_line(x - y);
+print_line(x / y);
+print_line(x % y);
+print_line(y * four);
+let u8_top: u8 = 255;
+print_line(u8_top);
