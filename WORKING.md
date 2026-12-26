@@ -34,7 +34,7 @@ grows as Steve decides; nothing is written here ahead of a decision.
   knows what the program means, never captured from a run; the gate runs
   it on wasm, x86 and the VM and holds each to it byte for byte.
 - **Cruft costs more than building; nothing is pending** (12-26: "Resist
-  the temptation to have \"pending\" at all. You vastly underestimate how
+  the temptation to have "pending" at all. You vastly underestimate how
   much more costly cruft is versus building. Cruft weighs us down over and
   over again. We should not have build stuff that is pending. We should not
   quasi-retire stuff. We should not have ratchets like 37 out of 53
