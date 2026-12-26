@@ -176,11 +176,14 @@ and holding integer relation =
   | Check.Unsigned, Check.Greater_equal -> Above_or_equal
 
 let in_order lower next items =
-  List.fold_left
-    (fun (code, next) item ->
-      let more, next = lower next item in
-      (code @ more, next))
-    ([], next) items
+  let pieces, next =
+    List.fold_left
+      (fun (pieces, next) item ->
+        let more, next = lower next item in
+        (more :: pieces, next))
+      ([], next) items
+  in
+  (List.concat (List.rev pieces), next)
 
 let store next local value =
   let code, next = expr next value in
@@ -316,7 +319,7 @@ let condition_code = function
   | Above_or_equal -> Some 0x83
   | Less -> Some 0x8c
 
-let instruction locate start i =
+let instruction i =
   let b = Buffer.create 16 in
   let byte n = Buffer.add_char b (Char.chr n) in
   let int32 n = Buffer.add_int32_le b (Int32.of_int n) in
@@ -343,7 +346,7 @@ let instruction locate start i =
   in
   let relative_to place =
     int32 0;
-    Some (locate place)
+    Some place
   in
   let jump condition place =
     match condition_code condition with
@@ -473,59 +476,62 @@ let instruction locate start i =
         byte 0x05;
         None
   in
-  let bytes = Buffer.to_bytes b in
-  let after = start + Bytes.length bytes in
-  (match target with
-  | Some at -> Bytes.set_int32_le bytes (Bytes.length bytes - 4) (Int32.of_int (at - after))
-  | None -> ());
-  Bytes.to_string bytes
+  (Buffer.contents b, target)
 
-let unplaced _ = 0
-let size i = String.length (instruction unplaced 0 i)
-let length instrs = List.fold_left (fun total i -> total + size i) 0 instrs
-
-let inner_labels start instrs =
-  let rec go at found = function
-    | [] -> found
-    | i :: rest ->
-        let found =
-          match i with
-          | Here label -> (label, at) :: found
-          | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
-          | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
-          | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
-          | Syscall ->
-              found
-        in
-        go (at + size i) found rest
-  in
-  go start [] instrs
+let here = function
+  | Here label -> Some label
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
+  | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
+  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
+  | Syscall ->
+      None
 
 let base = 0x400000
 let headers = 64 + 56
 
 let encode { blocks; messages } =
-  let starts, code_end =
+  let encoded = List.map (fun (entry, instrs) -> (entry, List.map (fun i -> (here i, instruction i)) instrs)) blocks in
+  let length pieces = List.fold_left (fun total (_, (bytes, _)) -> total + String.length bytes) 0 pieces in
+  let starts = Hashtbl.create 64 in
+  let code_end =
     List.fold_left
-      (fun (starts, at) (entry, instrs) -> ((entry, at) :: starts, at + length instrs))
-      ([], 0) blocks
+      (fun at (entry, pieces) ->
+        Hashtbl.replace starts entry at;
+        at + length pieces)
+      0 encoded
   in
-  let placed, _ =
-    List.fold_left
-      (fun (found, at) text -> ((text, at) :: found, at + String.length text))
-      ([], code_end) messages
-  in
-  let code = Buffer.create 256 in
+  let placed = Hashtbl.create 64 in
+  ignore
+    (List.fold_left
+       (fun at text ->
+         Hashtbl.replace placed text at;
+         at + String.length text)
+       code_end messages);
+  let code = Buffer.create 4096 in
   List.iter
-    (fun (entry, instrs) ->
-      let labels = inner_labels (List.assoc entry starts) instrs in
+    (fun (_, pieces) ->
+      let labels = Hashtbl.create 16 in
+      ignore
+        (List.fold_left
+           (fun at (label, (bytes, _)) ->
+             Option.iter (fun l -> Hashtbl.replace labels l at) label;
+             at + String.length bytes)
+           (Buffer.length code) pieces);
       let locate = function
-        | Callee callee -> List.assoc (Entry callee) starts
-        | Inner label -> List.assoc label labels
-        | Message t -> List.assoc t placed
+        | Callee callee -> Hashtbl.find starts (Entry callee)
+        | Inner label -> Hashtbl.find labels label
+        | Message t -> Hashtbl.find placed t
       in
-      List.iter (fun i -> Buffer.add_string code (instruction locate (Buffer.length code) i)) instrs)
-    blocks;
+      List.iter
+        (fun (_, (bytes, target)) ->
+          match target with
+          | None -> Buffer.add_string code bytes
+          | Some place ->
+              let after = Buffer.length code + String.length bytes in
+              Buffer.add_string code (String.sub bytes 0 (String.length bytes - 4));
+              Buffer.add_int32_le code (Int32.of_int (locate place - after)))
+        pieces)
+    encoded;
   List.iter (fun text -> Buffer.add_string code text) messages;
   let total = headers + Buffer.length code in
   let elf = Buffer.create total in
