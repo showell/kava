@@ -85,12 +85,14 @@ and expr a = function
 
 and comparison a (Check.Less (left, right)) = sum a left @ sum a right @ [ I64_lt_s ]
 
+let store a local value = expr a value @ [ Local_set (Check.Local.index local) ]
+
 let step a = function
   | Check.Print_line e -> expr a e @ [ Call (Own Print_i64) ]
-  | Check.Assign { local; value } -> expr a value @ [ Local_set (Check.Local.index local) ]
+  | Check.Assign { local; value } -> store a local value
 
 let statement a = function
-  | Check.Bind { local; init } -> expr a init @ [ Local_set (Check.Local.index local) ]
+  | Check.Bind { local; init } -> store a local init
   | Check.Step s -> step a s
   | Check.While { condition; body } ->
       [ Loop (comparison a condition @ [ If (List.concat_map (step a) body @ [ Br 1 ]) ]) ]

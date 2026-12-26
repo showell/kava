@@ -33,12 +33,14 @@ and expr = function
 
 and comparison (Check.Less (left, right)) = sum left @ sum right
 
+let store local value = expr value @ [ Store (slot local) ]
+
 let step = function
   | Check.Print_line e -> expr e @ [ Print_line ]
-  | Check.Assign { local; value } -> expr value @ [ Store (slot local) ]
+  | Check.Assign { local; value } -> store local value
 
 let statement = function
-  | Check.Bind { local; init } -> expr init @ [ Store (slot local) ]
+  | Check.Bind { local; init } -> store local init
   | Check.Step s -> step s
   | Check.While { condition; body } ->
       [ While_less { test = comparison condition; body = List.concat_map step body } ]

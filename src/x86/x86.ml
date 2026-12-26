@@ -95,18 +95,18 @@ let in_order lower next items =
       (code @ more, next))
     ([], next) items
 
+let store next local value =
+  let code, next = expr next value in
+  (code @ [ Store (slot local, Rax) ], next)
+
 let step next = function
   | Check.Print_line e ->
       let code, next = expr next e in
       (code @ [ Call (Routine Print_i64) ], next)
-  | Check.Assign { local; value } ->
-      let code, next = expr next value in
-      (code @ [ Store (slot local, Rax) ], next)
+  | Check.Assign { local; value } -> store next local value
 
 let statement next = function
-  | Check.Bind { local; init } ->
-      let code, next = expr next init in
-      (code @ [ Store (slot local, Rax) ], next)
+  | Check.Bind { local; init } -> store next local init
   | Check.Step s -> step next s
   | Check.While { condition; body } ->
       let k = next in
