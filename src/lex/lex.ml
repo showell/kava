@@ -25,10 +25,13 @@ module Magnitude : sig
   type t
 
   val of_digits : string -> t option
+  val largest : t
   val bits : t -> Int64.t
   val to_string : t -> string
 end = struct
   type t = Int64.t
+
+  let largest = -1L
 
   let of_digits digits =
     let ten = 10L in
@@ -36,7 +39,7 @@ end = struct
       if i = String.length digits then Some acc
       else
         let digit = Int64.of_int (Char.code digits.[i] - Char.code '0') in
-        if Int64.unsigned_compare acc (Int64.unsigned_div (Int64.sub (-1L) digit) ten) > 0 then None
+        if Int64.unsigned_compare acc (Int64.unsigned_div (Int64.sub largest digit) ten) > 0 then None
         else go (i + 1) (Int64.add (Int64.mul acc ten) digit)
     in
     go 0 0L
