@@ -10,7 +10,6 @@ that "Types determine everything." We **have** to get the types correct."
 
 ## Steve's standing calls
 
-
 - **A fresh start, built in columns from day one** (12-26). kava-compiler
   carried too much debt to keep building on ("The amount of debt in
   kava-compiler is just too overwhelming and confusing"), so kava starts
