@@ -9,7 +9,7 @@ type label =
   | Joined of int
   | Loop_top of int
   | Loop_exit of int
-type condition = Always | Overflow | Not_zero | Not_negative | Greater_or_equal | Greater
+type condition = Always | Overflow | Not_zero | Not_negative | Greater_or_equal | Greater | Less
 type slot = Slot of int
 
 type instr =
@@ -53,7 +53,8 @@ let slot local = Slot (Check.Local.index local)
 let pair left right = left @ [ Push Rax ] @ right @ [ Mov (Rcx, Rax); Pop Rax ]
 
 let rec operand next = function
-  | Check.Constant n -> ([ Mov_imm (Rax, n) ], next)
+  | Check.Constant (Check.I32_value n) -> ([ Mov_imm (Rax, Int64.of_int32 n) ], next)
+  | Check.Constant (Check.I64_value n) -> ([ Mov_imm (Rax, n) ], next)
   | Check.Read local -> ([ Load (Rax, slot local) ], next)
   | Check.Call { func; argument } ->
       let code, next = expr next argument in
@@ -64,10 +65,18 @@ and sum next = function
   | Check.Add (left, right) -> arithmetic next left right (Add (Rax, Rcx))
   | Check.Subtract (left, right) -> arithmetic next left right (Sub (Rax, Rcx))
 
+and in_range integer =
+  match integer with
+  | Check.I64 -> [ Trap_if (Overflow, Check.Overflow integer) ]
+  | Check.I32 ->
+      [ Cmp_imm (Rax, Int64.to_int (Check.largest integer)); Trap_if (Greater, Check.Overflow integer);
+        Cmp_imm (Rax, Int64.to_int (Check.least integer)); Trap_if (Less, Check.Overflow integer) ]
+
 and arithmetic next left right operation =
+  let integer = Check.sum_integer left in
   let left, next = sum next left in
   let right, next = operand next right in
-  (pair left right @ [ operation; Trap_if (Overflow, Check.I64_overflow) ], next)
+  (pair left right @ [ operation ] @ in_range integer, next)
 
 and expr next = function
   | Check.Sum s -> sum next s
@@ -142,7 +151,7 @@ let kava_function f =
   let returns, _ = expr 0 f.Check.returns in
   [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.function_locals f);
     Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep);
-    Store (slot Check.parameter, Rax) ]
+    Store (slot (Check.Func.parameter f.Check.id), Rax) ]
   @ returns
   @ [ Dec Rbx; Mov (Rsp, Rbp); Pop Rbp; Ret ]
 
@@ -156,7 +165,7 @@ let lower ({ Check.functions; main } as checked) =
           @ exit_with 0 );
         (Entry (Routine Print_i64), print_i64) ]
       @ List.map (fun (t, _) -> (Entry (Routine (Trap t)), trap_routine messages t)) messages
-      @ List.mapi (fun i f -> (Entry (Defined i), kava_function f)) functions;
+      @ List.map (fun f -> (Entry (Defined (Check.Func.index f.Check.id)), kava_function f)) functions;
     messages;
   }
 
@@ -169,6 +178,7 @@ let condition_code = function
   | Not_negative -> Some 0x89
   | Greater_or_equal -> Some 0x8d
   | Greater -> Some 0x8f
+  | Less -> Some 0x8c
 
 let instruction locate start i =
   let b = Buffer.create 16 in

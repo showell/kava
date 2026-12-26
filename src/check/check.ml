@@ -1,21 +1,44 @@
-module Numbered () : sig
+type integer = I32 | I64
+
+let integer_of = function Parse.I32 -> I32 | Parse.I64 -> I64
+let annotation_of = function I32 -> Parse.I32 | I64 -> Parse.I64
+let integer_text integer = Parse.annotation_text (annotation_of integer)
+let largest = function I32 -> Int64.of_int32 Int32.max_int | I64 -> Int64.max_int
+let least = function I32 -> Int64.of_int32 Int32.min_int | I64 -> Int64.min_int
+
+module Local : sig
   type t
 
-  val first : t
-  val next : t -> t
+  val make : int -> integer -> t
   val index : t -> int
+  val integer : t -> integer
 end = struct
-  type t = int
+  type t = { index : int; integer : integer }
 
-  let first = 0
-  let next n = n + 1
-  let index n = n
+  let make index integer = { index; integer }
+  let index { index; integer = _ } = index
+  let integer { index = _; integer } = integer
 end
 
-module Local = Numbered ()
-module Func = Numbered ()
+module Func : sig
+  type t
 
-type operand = Constant of Int64.t | Read of Local.t | Call of { func : Func.t; argument : expr }
+  val make : int -> Local.t -> integer -> t
+  val index : t -> int
+  val parameter : t -> Local.t
+  val gives : t -> integer
+end = struct
+  type t = { index : int; parameter : Local.t; gives : integer }
+
+  let make index parameter gives = { index; parameter; gives }
+  let index { index; parameter = _; gives = _ } = index
+  let parameter { index = _; parameter; gives = _ } = parameter
+  let gives { index = _; parameter = _; gives } = gives
+end
+
+type value = I32_value of Int32.t | I64_value of Int64.t
+
+type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
 and sum = Operand of operand | Add of sum * operand | Subtract of sum * operand
 and expr = Sum of sum | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Less of sum * sum
@@ -27,19 +50,28 @@ type statement =
   | Step of step
   | While of { condition : comparison; body : step list }
 
-type func = { returns : expr }
+type func = { id : Func.t; returns : expr }
 type checked = { functions : func list; main : statement list }
-type trap = I64_overflow | Call_too_deep
+type trap = Overflow of integer | Call_too_deep
 
-let traps = [ I64_overflow; Call_too_deep ]
+let traps = [ Overflow I32; Overflow I64; Call_too_deep ]
 
 let trap_text = function
-  | I64_overflow -> "kava: i64 overflow\n"
+  | Overflow integer -> "kava: " ^ integer_text integer ^ " overflow\n"
   | Call_too_deep -> "kava: call stack too deep\n"
 
-let trap_status = function I64_overflow | Call_too_deep -> 1
+let trap_status = function Overflow (I32 | I64) | Call_too_deep -> 1
 let depth_limit = 1000
-let parameter = Local.first
+let value_integer = function I32_value _ -> I32 | I64_value _ -> I64
+
+let rec operand_integer = function
+  | Constant value -> value_integer value
+  | Read local -> Local.integer local
+  | Call { func; argument = _ } -> Func.gives func
+
+and sum_integer = function
+  | Operand o -> operand_integer o
+  | Add (left, _) | Subtract (left, _) -> sum_integer left
 
 type refusal =
   | Unknown_name of Parse.name
@@ -50,74 +82,165 @@ type refusal =
   | Value_dropped of Parse.name
   | Nothing_runs
   | Not_assignable of Parse.name
+  | Type_mismatch of { at : Parse.name; wanted : integer; found : integer }
+  | Literal_too_large of { at : Parse.position; integer : integer }
+  | Untyped_literal of Parse.position
+  | Parameter_not_i64 of Parse.name
+  | Return_not_i64 of Parse.name
 
-let main_locals { main; _ } =
+let main_locals { main; functions = _ } =
   List.fold_left
     (fun count statement -> match statement with Bind _ -> count + 1 | Step _ | While _ -> count)
     0 main
 
-let function_locals { returns = _ } = Local.index parameter + 1
+let function_locals { id; returns = _ } = Local.index (Func.parameter id) + 1
 
 type binding = Bound_local of Local.t | Bound_function of Func.t | Bound_print_line
 
 let ( let* ) = Result.bind
 let lookup scope name = List.assoc_opt name.Parse.spelling scope
 
-let rec operand scope = function
-  | Parse.Integer n -> Ok (Constant n)
+let rec operand_type scope = function
+  | Parse.Integer _ -> None
   | Parse.Variable name -> (
       match lookup scope name with
-      | Some (Bound_local local) -> Ok (Read local)
+      | Some (Bound_local local) -> Some (Local.integer local)
+      | Some (Bound_function _ | Bound_print_line) | None -> None)
+  | Parse.Call { callee; argument = _ } -> (
+      match lookup scope callee with
+      | Some (Bound_function func) -> Some (Func.gives func)
+      | Some (Bound_local _ | Bound_print_line) | None -> None)
+
+and sum_type scope = function
+  | Parse.Operand o -> operand_type scope o
+  | Parse.Add (left, right) | Parse.Subtract (left, right) -> (
+      match sum_type scope left with Some t -> Some t | None -> operand_type scope right)
+
+and expr_type scope = function
+  | Parse.Sum s -> sum_type scope s
+  | Parse.Choose { condition = _; chosen; otherwise } -> (
+      match expr_type scope chosen with Some t -> Some t | None -> expr_type scope otherwise)
+
+let rec operand_literal = function
+  | Parse.Integer { value = _; at } -> Some at
+  | Parse.Variable _ -> None
+  | Parse.Call { callee = _; argument = _ } -> None
+
+and sum_literal = function
+  | Parse.Operand o -> operand_literal o
+  | Parse.Add (left, right) | Parse.Subtract (left, right) -> (
+      match sum_literal left with Some at -> Some at | None -> operand_literal right)
+
+let rec branch_literal = function
+  | Parse.Sum s -> sum_literal s
+  | Parse.Choose { condition = _; chosen; otherwise } -> (
+      match branch_literal chosen with Some at -> Some at | None -> branch_literal otherwise)
+
+let constant integer value at =
+  if Int64.compare value (largest integer) > 0 then Error (Literal_too_large { at; integer })
+  else
+    match integer with
+    | I32 -> Ok (Constant (I32_value (Int64.to_int32 value)))
+    | I64 -> Ok (Constant (I64_value value))
+
+let small value = Int64.compare value 2L <= 0
+
+let untyped attempt literal =
+  let* _ = attempt in
+  match literal with Some at -> Error (Untyped_literal at) | None -> attempt
+
+let rec operand scope want = function
+  | Parse.Integer { value; at } -> if small value then constant want value at else Error (Untyped_literal at)
+  | Parse.Variable name -> (
+      match lookup scope name with
+      | Some (Bound_local local) ->
+          let found = Local.integer local in
+          if found = want then Ok (Read local) else Error (Type_mismatch { at = name; wanted = want; found })
       | Some (Bound_function _ | Bound_print_line) -> Error (Not_a_value name)
       | None -> Error (Unknown_name name))
   | Parse.Call { callee; argument } -> (
       match lookup scope callee with
       | Some (Bound_function func) ->
-          let* argument = expr scope argument in
-          Ok (Call { func; argument })
+          let found = Func.gives func in
+          if found <> want then Error (Type_mismatch { at = callee; wanted = want; found })
+          else
+            let* argument = declared scope (Local.integer (Func.parameter func)) argument in
+            Ok (Call { func; argument })
       | Some Bound_print_line -> Error (No_value callee)
       | Some (Bound_local _) | None -> Error (Unknown_function callee))
 
-and sum scope = function
+and sum scope want = function
   | Parse.Operand o ->
-      let* o = operand scope o in
+      let* o = operand scope want o in
       Ok (Operand o)
   | Parse.Add (left, right) ->
-      let* left = sum scope left in
-      let* right = operand scope right in
+      let* left = sum scope want left in
+      let* right = operand scope want right in
       Ok (Add (left, right))
   | Parse.Subtract (left, right) ->
-      let* left = sum scope left in
-      let* right = operand scope right in
+      let* left = sum scope want left in
+      let* right = operand scope want right in
       Ok (Subtract (left, right))
 
-and expr scope = function
+and expr scope want = function
   | Parse.Sum s ->
-      let* s = sum scope s in
+      let* s = sum scope want s in
       Ok (Sum s)
   | Parse.Choose { condition; chosen; otherwise } ->
       let* condition = comparison scope condition in
-      let* chosen = expr scope chosen in
-      let* otherwise = expr scope otherwise in
+      let* chosen = expr scope want chosen in
+      let* otherwise = expr scope want otherwise in
       Ok (Choose { condition; chosen; otherwise })
 
 and comparison scope (Parse.Less (left, right)) =
-  let* left = sum scope left in
-  let* right = sum scope right in
-  Ok (Less (left, right))
+  let typed want =
+    let* left = sum scope want left in
+    let* right = sum scope want right in
+    Ok (Less (left, right))
+  in
+  match sum_type scope left with
+  | Some want -> typed want
+  | None -> (
+      match sum_type scope right with
+      | Some want -> typed want
+      | None -> (
+          match sum_literal left with
+          | Some at -> untyped (typed I64) (Some at)
+          | None -> untyped (typed I64) (sum_literal right)))
+
+and declared scope want e =
+  match e with
+  | Parse.Sum (Parse.Operand (Parse.Integer { value; at })) ->
+      let* found = constant want value at in
+      Ok (Sum (Operand found))
+  | Parse.Sum (Parse.Operand (Parse.Variable _ | Parse.Call _) as s) | Parse.Sum ((Parse.Add _ | Parse.Subtract _) as s)
+    -> (
+      match sum_type scope s with
+      | Some _ -> expr scope want e
+      | None -> untyped (expr scope want e) (sum_literal s))
+  | Parse.Choose { condition; chosen; otherwise } ->
+      let* condition = comparison scope condition in
+      let* chosen = declared scope want chosen in
+      let* otherwise = declared scope want otherwise in
+      Ok (Choose { condition; chosen; otherwise })
+
+let printed scope e =
+  match expr_type scope e with
+  | Some want -> declared scope want e
+  | None -> untyped (expr scope I64 e) (branch_literal e)
 
 let step scope = function
   | Parse.Invoke { callee; argument } -> (
       match lookup scope callee with
       | Some Bound_print_line ->
-          let* argument = expr scope argument in
+          let* argument = printed scope argument in
           Ok (Print_line argument)
       | Some (Bound_function _) -> Error (Value_dropped callee)
       | Some (Bound_local _) | None -> Error (Unknown_function callee))
   | Parse.Assign { target; value } -> (
       match lookup scope target with
       | Some (Bound_local local) ->
-          let* value = expr scope value in
+          let* value = declared scope (Local.integer local) value in
           Ok (Assign { local; value })
       | Some (Bound_function _ | Bound_print_line) -> Error (Not_assignable target)
       | None -> Error (Unknown_name target))
@@ -131,29 +254,36 @@ let rec steps scope acc = function
 let callable (_, binding) =
   match binding with Bound_function _ | Bound_print_line -> true | Bound_local _ -> false
 
+let i64_only refusal annotation = match annotation with Parse.I64 -> Ok () | Parse.I32 -> Error refusal
+
 let run program =
   let rec go scope local func functions main = function
     | [] ->
         if main = [] then Error Nothing_runs
         else Ok { functions = List.rev functions; main = List.rev main }
-    | Parse.Let { bound; init } :: rest ->
+    | Parse.Let { bound; typed; init } :: rest ->
         if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
         else
-          let* init = expr scope init in
+          let id = Local.make local (integer_of typed) in
+          let* init = declared scope (Local.integer id) init in
           go
-            ((bound.Parse.spelling, Bound_local local) :: scope)
-            (Local.next local) func functions
-            (Bind { local; init } :: main)
+            ((bound.Parse.spelling, Bound_local id) :: scope)
+            (local + 1) func functions
+            (Bind { local = id; init } :: main)
             rest
-    | Parse.Function { named; parameter = bound; returns } :: rest ->
+    | Parse.Function { named; parameter = bound; takes; gives; returns } :: rest ->
         if Option.is_some (lookup scope named) then Error (Bound_twice named)
         else
-          let scope = (named.Parse.spelling, Bound_function func) :: scope in
+          let* () = i64_only (Parameter_not_i64 bound) takes in
+          let* () = i64_only (Return_not_i64 named) gives in
+          let parameter = Local.make 0 (integer_of takes) in
+          let id = Func.make func parameter (integer_of gives) in
+          let scope = (named.Parse.spelling, Bound_function id) :: scope in
           let visible = List.filter callable scope in
           if Option.is_some (lookup visible bound) then Error (Bound_twice bound)
           else
-            let* returns = expr ((bound.Parse.spelling, Bound_local parameter) :: visible) returns in
-            go scope local (Func.next func) ({ returns } :: functions) main rest
+            let* returns = declared ((bound.Parse.spelling, Bound_local parameter) :: visible) (Func.gives id) returns in
+            go scope local (func + 1) ({ id; returns } :: functions) main rest
     | Parse.Step found :: rest ->
         let* found = step scope found in
         go scope local func functions (Step found :: main) rest
@@ -162,4 +292,4 @@ let run program =
         let* body = steps scope [] body in
         go scope local func functions (While { condition; body } :: main) rest
   in
-  go [ ("print_line", Bound_print_line) ] Local.first Func.first [] [] program
+  go [ ("print_line", Bound_print_line) ] 0 0 [] [] program

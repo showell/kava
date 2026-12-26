@@ -1,0 +1,5 @@
+// Steve, 12-26: "refuse i32 parameters and returns for now"
+function f(n: i32): i64 {
+  return 0;
+}
+print_line(f(1));

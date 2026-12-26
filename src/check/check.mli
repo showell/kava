@@ -1,3 +1,9 @@
+type integer = I32 | I64
+
+val integer_text : integer -> string
+val largest : integer -> Int64.t
+val least : integer -> Int64.t
+
 module Local : sig
   type t
 
@@ -8,9 +14,12 @@ module Func : sig
   type t
 
   val index : t -> int
+  val parameter : t -> Local.t
 end
 
-type operand = Constant of Int64.t | Read of Local.t | Call of { func : Func.t; argument : expr }
+type value = I32_value of Int32.t | I64_value of Int64.t
+
+type operand = Constant of value | Read of Local.t | Call of { func : Func.t; argument : expr }
 and sum = Operand of operand | Add of sum * operand | Subtract of sum * operand
 and expr = Sum of sum | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Less of sum * sum
@@ -22,15 +31,15 @@ type statement =
   | Step of step
   | While of { condition : comparison; body : step list }
 
-type func = { returns : expr }
+type func = { id : Func.t; returns : expr }
 type checked = { functions : func list; main : statement list }
-type trap = I64_overflow | Call_too_deep
+type trap = Overflow of integer | Call_too_deep
 
 val traps : trap list
 val trap_text : trap -> string
 val trap_status : trap -> int
 val depth_limit : int
-val parameter : Local.t
+val sum_integer : sum -> integer
 
 type refusal =
   | Unknown_name of Parse.name
@@ -41,6 +50,11 @@ type refusal =
   | Value_dropped of Parse.name
   | Nothing_runs
   | Not_assignable of Parse.name
+  | Type_mismatch of { at : Parse.name; wanted : integer; found : integer }
+  | Literal_too_large of { at : Parse.position; integer : integer }
+  | Untyped_literal of Parse.position
+  | Parameter_not_i64 of Parse.name
+  | Return_not_i64 of Parse.name
 
 val main_locals : checked -> int
 val function_locals : func -> int

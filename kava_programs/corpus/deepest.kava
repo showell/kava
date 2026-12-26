@@ -3,6 +3,6 @@
 // (wasmtime's default stack held about 11000 frames of this shape; 10000
 // left too little margin.)
 function depth(n: i64): i64 {
-  return n < 1000 ? 0 + depth(n + 1) : n;
+  return n < 2 ? 1 : 1 + depth(n - 1);
 }
-print_line(depth(1));
+print_line(depth(1000));

@@ -3,7 +3,8 @@ let a: i64 = 0;
 let b: i64 = 1;
 let next: i64 = 0;
 let n: i64 = 0;
-while (n < 16) {
+let count: i64 = 16;
+while (n < count) {
   print_line(a);
   next = a + b;
   a = b;

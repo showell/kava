@@ -17,12 +17,14 @@ type instr =
   | I64_xor
   | I64_and
   | I64_lt_s
+  | I64_gt_s
   | I64_ne
   | I64_rem_s
   | I64_div_s
   | I32_add
   | I32_sub
   | I32_gt_s
+  | I32_or
   | I32_wrap_i64
   | I32_store of int
   | I32_store8
@@ -39,7 +41,7 @@ type body = { locals : valtype list; code : instr list }
 
 type wasm_module = {
   main : body;
-  functions : body list;
+  functions : (int * body) list;
   print_i64 : body;
   trap_routines : (Check.trap * body) list;
   messages : (Check.trap * string) list;
@@ -58,25 +60,36 @@ let message_offset messages trap =
   in
   go message_at messages
 
-let checked a operation overflow =
+let checked a integer operation overflow =
   let b = a + 1 in
   let result = a + 2 in
+  let outside =
+    match integer with
+    | Check.I64 -> overflow ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s ]
+    | Check.I32 ->
+        [ Local_get result; I64_const (Check.least integer); I64_lt_s;
+          Local_get result; I64_const (Check.largest integer); I64_gt_s; I32_or ]
+  in
   [ Local_set b; Local_set a; Local_get a; Local_get b; operation; Local_set result ]
-  @ overflow ~a ~b ~result
-  @ [ I64_and; I64_const 0L; I64_lt_s; If [ Call (Own (Trap Check.I64_overflow)) ]; Local_get result ]
+  @ outside
+  @ [ If [ Call (Own (Trap (Check.Overflow integer))) ]; Local_get result ]
+
+let constant = function Check.I32_value n -> Int64.of_int32 n | Check.I64_value n -> n
 
 let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
 let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
 
 let rec operand a = function
-  | Check.Constant n -> [ I64_const n ]
+  | Check.Constant value -> [ I64_const (constant value) ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Call { func; argument } -> expr a argument @ [ Call (Kava (Check.Func.index func)) ]
 
 and sum a = function
   | Check.Operand o -> operand a o
-  | Check.Add (left, right) -> sum a left @ operand a right @ checked a I64_add add_overflow
-  | Check.Subtract (left, right) -> sum a left @ operand a right @ checked a I64_sub subtract_overflow
+  | Check.Add (left, right) ->
+      sum a left @ operand a right @ checked a (Check.sum_integer left) I64_add add_overflow
+  | Check.Subtract (left, right) ->
+      sum a left @ operand a right @ checked a (Check.sum_integer left) I64_sub subtract_overflow
 
 and expr a = function
   | Check.Sum s -> sum a s
@@ -152,7 +165,7 @@ let lower ({ Check.functions; main } as checked) =
   {
     main =
       { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (statement a) main };
-    functions = List.map kava_function functions;
+    functions = List.map (fun f -> (Check.Func.index f.Check.id, kava_function f)) functions;
     print_i64;
     trap_routines = List.map (fun (t, _) -> (t, trap_routine messages t)) messages;
     messages;
@@ -240,12 +253,14 @@ let rec instr index bytes =
   | I64_xor -> byte 0x85
   | I64_and -> byte 0x83
   | I64_lt_s -> byte 0x53
+  | I64_gt_s -> byte 0x55
   | I64_ne -> byte 0x52
   | I64_rem_s -> byte 0x81
   | I64_div_s -> byte 0x7f
   | I32_add -> byte 0x6a
   | I32_sub -> byte 0x6b
   | I32_gt_s -> byte 0x4a
+  | I32_or -> byte 0x72
   | I32_wrap_i64 -> byte 0xa7
   | I32_store offset ->
       byte 0x36;
@@ -316,7 +331,7 @@ let encode { main; functions; print_i64; trap_routines; messages } =
   let defined =
     [ Start; Routine Print_i64 ]
     @ List.map (fun (t, _) -> Routine (Trap t)) trap_routines
-    @ List.mapi (fun i _ -> Kava_function i) functions
+    @ List.map (fun (i, _) -> Kava_function i) functions
   in
   let defined_index d = List.length imports + position d defined in
   let index = function
@@ -328,7 +343,7 @@ let encode { main; functions; print_i64; trap_routines; messages } =
     | Start -> main
     | Routine Print_i64 -> print_i64
     | Routine (Trap t) -> List.assoc t trap_routines
-    | Kava_function i -> List.nth functions i
+    | Kava_function i -> List.assoc i functions
   in
   let out = Buffer.create 256 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";

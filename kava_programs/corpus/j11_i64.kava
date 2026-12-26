@@ -1,1 +1,4 @@
-let i: i64 = 1; let j: i64 = 10 + i; print_line(j);
+let i: i64 = 1;
+let ten: i64 = 10;
+let j: i64 = ten + i;
+print_line(j);

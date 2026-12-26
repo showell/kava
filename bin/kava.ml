@@ -35,6 +35,21 @@ let check_refusal = function
   | Check.Nothing_runs -> "kava: refused: nothing runs; the program only defines functions\n"
   | Check.Not_assignable name ->
       refused (Printf.sprintf "`%s` is not a let; only a let can be assigned" name.Parse.spelling) name.Parse.at
+  | Check.Type_mismatch { at = name; wanted; found } ->
+      refused
+        (Printf.sprintf "`%s` is an %s where an %s is wanted" name.Parse.spelling (Check.integer_text found)
+           (Check.integer_text wanted))
+        name.Parse.at
+  | Check.Literal_too_large { at; integer } ->
+      refused
+        (Printf.sprintf "this literal is past an %s's largest, %s" (Check.integer_text integer)
+           (Int64.to_string (Check.largest integer)))
+        at
+  | Check.Untyped_literal at -> refused "this literal has no declared type; give it one with an annotated let" at
+  | Check.Parameter_not_i64 name ->
+      refused (Printf.sprintf "`%s` is not an i64; for now every parameter is one" name.Parse.spelling) name.Parse.at
+  | Check.Return_not_i64 name ->
+      refused (Printf.sprintf "`%s` does not return an i64; for now every function does" name.Parse.spelling) name.Parse.at
 
 type target = Vm | Wasm | X86
 

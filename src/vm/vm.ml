@@ -1,30 +1,37 @@
+type width = W32 | W64
+
 type op =
   | Push of Int64.t
   | Load of int
   | Store of int
-  | Add
-  | Subtract
+  | Add of width
+  | Subtract of width
   | Print_line
   | Call of int
   | Choose_less of { chosen : op list; otherwise : op list }
   | While_less of { test : op list; body : op list }
 
 type body = { slots : int; ops : op list }
-type code = { functions : body list; main : body }
+type func = { argument : int; frame : body }
+type code = { functions : func list; main : body }
 type undecodable = { at_byte : int }
 type outcome = Finished of string | Trapped of string * Check.trap
 
 let slot local = Check.Local.index local
+let width = function Check.I32 -> W32 | Check.I64 -> W64
+let integer = function W32 -> Check.I32 | W64 -> Check.I64
+let width_byte = function W32 -> '\000' | W64 -> '\001'
+let pushed = function Check.I32_value n -> Int64.of_int32 n | Check.I64_value n -> n
 
 let rec operand = function
-  | Check.Constant n -> [ Push n ]
+  | Check.Constant value -> [ Push (pushed value) ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Call { func; argument } -> expr argument @ [ Call (Check.Func.index func) ]
 
 and sum = function
   | Check.Operand o -> operand o
-  | Check.Add (left, right) -> sum left @ operand right @ [ Add ]
-  | Check.Subtract (left, right) -> sum left @ operand right @ [ Subtract ]
+  | Check.Add (left, right) -> sum left @ operand right @ [ Add (width (Check.sum_integer left)) ]
+  | Check.Subtract (left, right) -> sum left @ operand right @ [ Subtract (width (Check.sum_integer left)) ]
 
 and expr = function
   | Check.Sum s -> sum s
@@ -48,7 +55,13 @@ let statement = function
 let lower ({ Check.functions; main } as checked) =
   {
     functions =
-      List.map (fun f -> { slots = Check.function_locals f; ops = expr f.Check.returns }) functions;
+      List.map
+        (fun f ->
+          {
+            argument = slot (Check.Func.parameter f.Check.id);
+            frame = { slots = Check.function_locals f; ops = expr f.Check.returns };
+          })
+        functions;
     main = { slots = Check.main_locals checked; ops = List.concat_map statement main };
   }
 
@@ -66,9 +79,13 @@ let rec encode_ops bytes ops =
       | Store slot ->
           Buffer.add_char bytes '\003';
           u32 bytes slot
-      | Add -> Buffer.add_char bytes '\004'
+      | Add w ->
+          Buffer.add_char bytes '\004';
+          Buffer.add_char bytes (width_byte w)
       | Print_line -> Buffer.add_char bytes '\005'
-      | Subtract -> Buffer.add_char bytes '\006'
+      | Subtract w ->
+          Buffer.add_char bytes '\006';
+          Buffer.add_char bytes (width_byte w)
       | Call f ->
           Buffer.add_char bytes '\007';
           u32 bytes f
@@ -95,7 +112,11 @@ let encode_body bytes { slots; ops } =
 let encode { functions; main } =
   let bytes = Buffer.create 256 in
   u32 bytes (List.length functions);
-  List.iter (encode_body bytes) functions;
+  List.iter
+    (fun { argument; frame } ->
+      u32 bytes argument;
+      encode_body bytes frame)
+    functions;
   encode_body bytes main;
   Buffer.contents bytes
 
@@ -111,7 +132,7 @@ let rec depth_after ~slots ~functions depth ops =
         | Push _ -> Some (depth + 1)
         | Load s -> if s < slots then Some (depth + 1) else None
         | Store s -> if s < slots && depth >= 1 then Some (depth - 1) else None
-        | Add | Subtract -> if depth >= 2 then Some (depth - 1) else None
+        | Add (W32 | W64) | Subtract (W32 | W64) -> if depth >= 2 then Some (depth - 1) else None
         | Print_line -> if depth >= 1 then Some (depth - 1) else None
         | Call f -> if f < functions && depth >= 1 then Some depth else None
         | Choose_less { chosen; otherwise } -> (
@@ -145,6 +166,14 @@ let read bytes =
     else if i > stop then Error { at_byte = i }
     else
       let simple op = ops (i + 1) stop (op :: acc) in
+      let sized make =
+        if i + 2 > stop then Error { at_byte = i }
+        else
+          match bytes.[i + 1] with
+          | '\000' -> ops (i + 2) stop (make W32 :: acc)
+          | '\001' -> ops (i + 2) stop (make W64 :: acc)
+          | _ -> Error { at_byte = i + 1 }
+      in
       let indexed make =
         let* n = u32_at (i + 1) in
         ops (i + 5) stop (make n :: acc)
@@ -155,9 +184,9 @@ let read bytes =
           else ops (i + 9) stop (Push (String.get_int64_le bytes (i + 1)) :: acc)
       | '\002' -> indexed (fun n -> Load n)
       | '\003' -> indexed (fun n -> Store n)
-      | '\004' -> simple Add
+      | '\004' -> sized (fun w -> Add w)
       | '\005' -> simple Print_line
-      | '\006' -> simple Subtract
+      | '\006' -> sized (fun w -> Subtract w)
       | '\007' -> indexed (fun n -> Call n)
       | '\008' ->
           let* chosen, after = block (i + 1) stop in
@@ -186,8 +215,9 @@ let read bytes =
   let rec functions i left acc =
     if left = 0 then Ok (List.rev acc, i)
     else
-      let* found, after = body ~least_slots:(Check.Local.index Check.parameter + 1) ~ending:1 i in
-      functions after (left - 1) (found :: acc)
+      let* argument = u32_at i in
+      let* frame, after = body ~least_slots:(argument + 1) ~ending:1 (i + 4) in
+      functions after (left - 1) ({ argument; frame } :: acc)
   in
   let* functions, after = functions 4 count [] in
   let* main, after = body ~least_slots:0 ~ending:0 after in
@@ -198,6 +228,15 @@ let subtract_overflows a b difference =
   Int64.compare (Int64.logand (Int64.logxor a b) (Int64.logxor a difference)) 0L < 0
 
 exception Trap of Check.trap
+
+let checked w wrapped result =
+  let failed =
+    match w with
+    | W64 -> wrapped result
+    | W32 ->
+        Int64.compare result (Check.least (integer w)) < 0 || Int64.compare result (Check.largest (integer w)) > 0
+  in
+  if failed then raise (Trap (Check.Overflow (integer w))) else result
 
 let execute { functions; main } =
   let functions = Array.of_list functions in
@@ -215,18 +254,13 @@ let execute { functions; main } =
             frame.(slot) <- value;
             stack
         | [] -> stuck ())
-    | Add -> (
+    | Add w -> (
         match stack with
-        | b :: a :: stack ->
-            let sum = Int64.add a b in
-            if add_overflows a b sum then raise (Trap Check.I64_overflow) else sum :: stack
+        | b :: a :: stack -> checked w (add_overflows a b) (Int64.add a b) :: stack
         | [ _ ] | [] -> stuck ())
-    | Subtract -> (
+    | Subtract w -> (
         match stack with
-        | b :: a :: stack ->
-            let difference = Int64.sub a b in
-            if subtract_overflows a b difference then raise (Trap Check.I64_overflow)
-            else difference :: stack
+        | b :: a :: stack -> checked w (subtract_overflows a b) (Int64.sub a b) :: stack
         | [ _ ] | [] -> stuck ())
     | Print_line -> (
         match stack with
@@ -240,9 +274,9 @@ let execute { functions; main } =
         | argument :: stack -> (
             if depth >= Check.depth_limit then raise (Trap Check.Call_too_deep)
             else
-              let { slots; ops } = functions.(f) in
+              let { argument = into; frame = { slots; ops } } = functions.(f) in
               let callee = Array.make slots 0L in
-              callee.(Check.Local.index Check.parameter) <- argument;
+              callee.(into) <- argument;
               match run (depth + 1) callee [] ops with
               | [ value ] -> value :: stack
               | [] | _ :: _ :: _ -> stuck ())
