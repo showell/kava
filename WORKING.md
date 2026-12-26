@@ -145,6 +145,15 @@ with 8 as a caution"):
   beside it (`j11_i64.kava`, its hand-written `j11_i64.out`, its
   `j11_i64.tokens`), so they move and go together, and a gate finds a
   program without its oracle or an oracle without its program.
+- **Corpus programs are sized to stay stable; tests come first** (12-26:
+  "We always want to think about the granularity of our corpus programs.
+  If programs get too big, they create lots of churn. Tons of tiny
+  programs means gates start getting slow with too many kava
+  compilations. A well-structured integer program should stay mostly
+  stable." And: "We want a bit of a test-first mentality in our
+  language."). A design note names the target program that will run
+  soon; a corpus program that tests one feature family is mostly plain
+  statements, so it isn't conflated with other features.
 - **Every column gets two cold reviews** (12-26: "yes, cold reviews of
   types and diffs for every column"): one of its types before any code, one
   of its diff before the commit. The reviewer is a read-only agent; the

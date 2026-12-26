@@ -50,14 +50,14 @@ let continuation = function
       | Lex.Punctuation Lex.Equals -> Assigns rest
       | Lex.Punctuation
           (Lex.Question | Lex.Colon | Lex.Semicolon | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace)
-      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Name _ | Lex.Integer _ ->
+      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.I64 | Lex.Name _ | Lex.Integer _ ->
           Ends)
 
 let name end_at tokens =
   let* token, rest = next end_at tokens in
   match token.Lex.kind with
   | Lex.Name spelling -> Ok ({ spelling; at = token.Lex.at }, rest)
-  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Integer _ | Lex.Punctuation _ ->
+  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.I64 | Lex.Integer _ | Lex.Punctuation _ ->
       Error (Unexpected token)
 
 let rec operand end_at tokens =
@@ -71,7 +71,7 @@ let rec operand end_at tokens =
           let* found, rest = call end_at named rest in
           Ok (Call found, rest)
       | Adds _ | Subtracts _ | Compares _ | Assigns _ | Ends -> Ok (Variable named, rest))
-  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Punctuation _ -> Error (Unexpected token)
+  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.I64 | Lex.Punctuation _ -> Error (Unexpected token)
 
 and call end_at callee tokens =
   let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at tokens in
@@ -114,7 +114,7 @@ let semicolon = expect (Lex.Punctuation Lex.Semicolon)
 let i64 end_at tokens =
   let* token, rest = next end_at tokens in
   match token.Lex.kind with
-  | Lex.Name "i64" -> Ok rest
+  | Lex.I64 -> Ok rest
   | Lex.Name _ | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Integer _
   | Lex.Punctuation
       ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Less | Lex.Question | Lex.Colon | Lex.Semicolon
@@ -130,7 +130,7 @@ let typed end_at untyped tokens =
       | Lex.Punctuation
           ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Less | Lex.Question | Lex.Semicolon | Lex.Open_paren
           | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace )
-      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Name _ | Lex.Integer _ ->
+      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.I64 | Lex.Name _ | Lex.Integer _ ->
           Error untyped)
 
 let step end_at tokens =
@@ -147,7 +147,7 @@ let step end_at tokens =
           let* found, rest = call end_at named rest in
           let* rest = semicolon end_at rest in
           Ok (Invoke found, rest))
-  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Integer _ | Lex.Punctuation _ ->
+  | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.I64 | Lex.Integer _ | Lex.Punctuation _ ->
       Error (Unexpected token)
 
 let rec steps end_at tokens acc =
@@ -160,7 +160,7 @@ let rec steps end_at tokens acc =
       | Lex.Punctuation
           ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Less | Lex.Question | Lex.Colon | Lex.Semicolon
           | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace )
-      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Name _ | Lex.Integer _ ->
+      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.I64 | Lex.Name _ | Lex.Integer _ ->
           let* found, rest = step end_at tokens in
           steps end_at rest (found :: acc))
 
@@ -199,7 +199,7 @@ let statement end_at tokens =
   | Lex.Name _ ->
       let* found, rest = step end_at tokens in
       Ok (Step found, rest)
-  | Lex.Return | Lex.Integer _ | Lex.Punctuation _ -> Error (Unexpected token)
+  | Lex.Return | Lex.I64 | Lex.Integer _ | Lex.Punctuation _ -> Error (Unexpected token)
 
 let run { Lex.tokens; end_at } =
   let rec go tokens acc =
