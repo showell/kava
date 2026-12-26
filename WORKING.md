@@ -44,6 +44,11 @@ with 8 as a caution"):
 9. **A pass that gets complicated means a missing type.** When a pass
    juggles two shapes at once, the next layer is due, and its commit names
    the fact.
+10. **Data varies by program; conventions vary by machine** (12-26: "yes,
+    add it as principle 10"). Before a value goes into a tree or into
+    bytes, ask whether two valid programs could give it different values.
+    If not, it's a rule of the machine (a calling convention, a register, a
+    slot) and lives in that target's own definition.
 
 ## Steve's standing calls
 
