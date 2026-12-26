@@ -154,6 +154,10 @@ with 8 as a caution"):
   language."). A design note names the target program that will run
   soon; a corpus program that tests one feature family is mostly plain
   statements, so it isn't conflated with other features.
+  A trap ends a program, so each trap is a tiny program of its own, named
+  for it (12-26: "let's be thoughtful about naming here. I think our tiny
+  programs should all be of the form `trap_foo_bar_baz.kava` or
+  similar.").
 - **Every column gets two cold reviews** (12-26: "yes, cold reviews of
   types and diffs for every column"): one of its types before any code, one
   of its diff before the commit. The reviewer is a read-only agent; the
