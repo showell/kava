@@ -1,0 +1,25 @@
+# Influences
+
+Where kava's built features come from, so an agent can guess how a new one
+should behave. A line lands with its feature, never ahead of it; the
+decisions themselves live in WORKING.md.
+
+- **Syntax: semicolons, braces, `function`, `while`, `if`/`else`, the
+  ternary, `==` and `!=`**: JavaScript and C, for familiarity. A kava
+  program reads as JavaScript wherever kava has the feature.
+- **Type annotations, `name: type` and `): type`**: TypeScript's spelling.
+  Unlike TypeScript, kava requires them and infers nothing.
+- **`const` and `let`**: JavaScript's spelling, Zig's strictness. A
+  `const` is never assigned again, and a `let` that nothing assigns
+  again is refused, as Zig refuses a `var` that is never mutated.
+- **Integer types `u8`, `u32`, `i32`, `u64`, `i64`**: Rust and Zig's
+  names, and Roc's fixed-width integers. Machine integers, never a
+  JavaScript number.
+- **Overflow and division by zero trap**: Rust's debug builds, Zig's safe
+  modes and Roc. Arithmetic never wraps silently.
+- **`expect`**: Roc's `expect`, a check that ends the program with what
+  it got and what it wanted.
+- **A function sees the top-level consts above it, and nothing else of
+  main's**: Shale's rule.
+- **Refusals name the place and the right form** (`declare it const`):
+  Shale's refusals.

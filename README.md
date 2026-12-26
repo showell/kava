@@ -28,3 +28,4 @@ targets: x86-64 executables, wasm, and kava's own VM.
   thing it holds.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
+- `INFLUENCES.md`: the languages each built feature comes from.
