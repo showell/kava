@@ -12,12 +12,12 @@ type op =
   | While_less of { test : op list; body : op list }
 
 type body = { slots : int; ops : op list }
-type func = { argument : int; frame : body }
-type code = { functions : func list; main : body }
+type code = { functions : body list; main : body }
 type undecodable = { at_byte : int }
 type outcome = Finished of string | Trapped of string * Check.trap
 
 let slot local = Check.Local.index local
+let argument_slot = 0
 let width = function Check.I32 -> W32 | Check.I64 -> W64
 let integer = function W32 -> Check.I32 | W64 -> Check.I64
 let width_byte = function W32 -> '\000' | W64 -> '\001'
@@ -55,13 +55,7 @@ let statement = function
 let lower ({ Check.functions; main } as checked) =
   {
     functions =
-      List.map
-        (fun f ->
-          {
-            argument = slot (Check.Func.parameter f.Check.id);
-            frame = { slots = Check.function_locals f; ops = expr f.Check.returns };
-          })
-        functions;
+      List.map (fun f -> { slots = Check.function_locals f; ops = expr f.Check.returns }) functions;
     main = { slots = Check.main_locals checked; ops = List.concat_map statement main };
   }
 
@@ -112,11 +106,7 @@ let encode_body bytes { slots; ops } =
 let encode { functions; main } =
   let bytes = Buffer.create 256 in
   u32 bytes (List.length functions);
-  List.iter
-    (fun { argument; frame } ->
-      u32 bytes argument;
-      encode_body bytes frame)
-    functions;
+  List.iter (encode_body bytes) functions;
   encode_body bytes main;
   Buffer.contents bytes
 
@@ -215,9 +205,8 @@ let read bytes =
   let rec functions i left acc =
     if left = 0 then Ok (List.rev acc, i)
     else
-      let* argument = u32_at i in
-      let* frame, after = body ~least_slots:(argument + 1) ~ending:1 (i + 4) in
-      functions after (left - 1) ({ argument; frame } :: acc)
+      let* frame, after = body ~least_slots:(argument_slot + 1) ~ending:1 i in
+      functions after (left - 1) (frame :: acc)
   in
   let* functions, after = functions 4 count [] in
   let* main, after = body ~least_slots:0 ~ending:0 after in
@@ -274,9 +263,9 @@ let execute { functions; main } =
         | argument :: stack -> (
             if depth >= Check.depth_limit then raise (Trap Check.Call_too_deep)
             else
-              let { argument = into; frame = { slots; ops } } = functions.(f) in
+              let { slots; ops } = functions.(f) in
               let callee = Array.make slots 0L in
-              callee.(into) <- argument;
+              callee.(argument_slot) <- argument;
               match run (depth + 1) callee [] ops with
               | [ value ] -> value :: stack
               | [] | _ :: _ :: _ -> stuck ())
