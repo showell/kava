@@ -13,10 +13,10 @@ module Local : sig
 end
 
 module Func : sig
-  type t
+  type 'gives t
 
-  val index : t -> int
-  val parameters : t -> Local.t list
+  val index : 'gives t -> int
+  val parameters : 'gives t -> Local.t list
 end
 
 module U8 : sig
@@ -51,7 +51,7 @@ type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 type position = { line : int; column : int }
 
-type operand = Constant of value | Read of Local.t | Call of { func : Func.t; arguments : expr list }
+type operand = Constant of value | Read of Local.t | Call of { func : integer Func.t; arguments : expr list }
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
@@ -63,6 +63,7 @@ type 'returns step =
   | Assign of { local : Local.t; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
   | If of { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list }
+  | Run of { func : unit Func.t; arguments : expr list }
   | Return of 'returns
 
 type piece = Text of string | Got | Expected
@@ -72,7 +73,9 @@ type 'returns statement =
   | Step of 'returns step
   | While of { condition : comparison; body : 'returns step list }
 
-type func = { id : Func.t; body : expr statement list }
+type func =
+  | Valued of { id : integer Func.t; body : expr statement list }
+  | Void of { id : unit Func.t; body : unit statement list }
 type checked = { functions : func list; main : nothing statement list }
 type trap = Overflow of integer | Division_by_zero | Call_too_deep
 
@@ -105,8 +108,12 @@ type refusal =
   | Missing_return of Parse.name
   | Unreachable of Parse.position
   | Return_outside_function of Parse.position
+  | Return_without_value of Parse.position
+  | Return_value_in_void of Parse.position
 
 val texts : checked -> string list
 val main_locals : checked -> int
+val function_index : func -> int
+val function_parameters : func -> Local.t list
 val function_locals : func -> int
 val run : Parse.program -> (checked, refusal) result

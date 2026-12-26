@@ -85,14 +85,16 @@ let pair left right = left @ [ Push Rax ] @ right @ [ Mov (Rcx, Rax); Pop Rax ]
 let rec operand next = function
   | Check.Constant value -> ([ Mov_imm (Rax, bits value) ], next)
   | Check.Read local -> ([ Load (Rax, slot local) ], next)
-  | Check.Call { func; arguments } ->
-      let pushed (code, next) argument =
-        let more, next = expr next argument in
-        (code @ more @ [ Push Rax ], next)
-      in
-      let code, next = List.fold_left pushed ([], next) arguments in
-      let popped = match arguments with [] -> [] | _ :: _ -> [ Add_imm (Rsp, 8 * List.length arguments) ] in
-      (code @ [ Call (Defined (Check.Func.index func)) ] @ popped, next)
+  | Check.Call { func; arguments } -> invoke next (Check.Func.index func) arguments
+
+and invoke next index arguments =
+  let pushed (code, next) argument =
+    let more, next = expr next argument in
+    (code @ more @ [ Push Rax ], next)
+  in
+  let code, next = List.fold_left pushed ([], next) arguments in
+  let popped = match arguments with [] -> [] | _ :: _ -> [ Add_imm (Rsp, 8 * List.length arguments) ] in
+  (code @ [ Call (Defined index) ] @ popped, next)
 
 and arithmetic next = function
   | Check.Operand o -> operand next o
@@ -194,6 +196,7 @@ let rec step returning next = function
       let chosen, next = in_order (step returning) next chosen in
       let otherwise, next = in_order (step returning) next otherwise in
       (branch k test chosen otherwise, next)
+  | Check.Run { func; arguments } -> invoke next (Check.Func.index func) arguments
   | Check.Return r -> returning next r
   | Check.Print_line e ->
       let code, next = expr next e in
@@ -227,6 +230,8 @@ let statement returning next = function
         next )
 
 let never _ (n : Check.nothing) = match n with _ -> .
+
+let left next () = ([ Jump (Always, Epilogue) ], next)
 
 let returned next value =
   let code, next = expr next value in
@@ -263,8 +268,12 @@ let channels = [ (Check.Signed, Line); (Check.Unsigned, Line); (Check.Signed, Ba
 let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
 let kava_function f =
-  let parameters = Check.Func.parameters f.Check.id in
-  let body, _ = in_order (statement returned) 0 f.Check.body in
+  let parameters = Check.function_parameters f in
+  let body =
+    match f with
+    | Check.Valued { id = _; body } -> fst (in_order (statement returned) 0 body)
+    | Check.Void { id = _; body } -> fst (in_order (statement left) 0 body)
+  in
   [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.function_locals f);
     Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep);
   ]
@@ -286,7 +295,7 @@ let lower ({ Check.functions; main } as checked) =
       ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
       @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Check.traps
-      @ List.map (fun f -> (Entry (Defined (Check.Func.index f.Check.id)), kava_function f)) functions;
+      @ List.map (fun f -> (Entry (Defined (Check.function_index f)), kava_function f)) functions;
     messages;
   }
 

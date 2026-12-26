@@ -53,6 +53,8 @@ let check_refusal = function
       refused (Printf.sprintf "`%s` can reach its end without a return" name.Parse.spelling) name.Parse.at
   | Check.Unreachable at -> refused "this code can't be reached; it follows a return" at
   | Check.Return_outside_function at -> refused "this return is outside a function" at
+  | Check.Return_without_value at -> refused "this return gives no value, but its function gives one" at
+  | Check.Return_value_in_void at -> refused "this return gives a value, but its function is void" at
   | Check.Argument_count { at = name; wanted; found } ->
       let counted n = Printf.sprintf "%d argument%s" n (if n = 1 then "" else "s") in
       refused (Printf.sprintf "`%s` takes %s; this call passes %s" name.Parse.spelling (counted wanted) (counted found)) name.Parse.at

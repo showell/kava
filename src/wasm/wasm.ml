@@ -56,7 +56,7 @@ type instr =
 
 type body = { locals : valtype list; code : instr list }
 
-type kava_function = { arguments : int; body : body }
+type kava_function = { arguments : int; giving : int; body : body }
 
 let when_true body = If (body, [])
 
@@ -194,6 +194,7 @@ let rec step returning messages a = function
   | Check.If { condition; chosen; otherwise } ->
       comparison a condition
       @ [ If (List.concat_map (step returning messages a) chosen, List.concat_map (step returning messages a) otherwise) ]
+  | Check.Run { func; arguments } -> List.concat_map (expr a) arguments @ [ Call (Kava (Check.Func.index func)) ]
   | Check.Return r -> returning a r
   | Check.Print_line e -> expr a e @ [ Call (Own (Digits (Check.signedness (Check.expr_integer e), Line))) ]
   | Check.Assign { local; value } -> store a local value
@@ -219,6 +220,7 @@ let statement returning messages a = function
 
 let leave = [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
 let returned a value = expr a value @ leave @ [ Return ]
+let left _ () = leave @ [ Return ]
 let never _ (n : Check.nothing) = match n with _ -> .
 
 let digits (signedness, channel) =
@@ -269,15 +271,18 @@ let trap_routine messages trap =
 
 let kava_function messages f =
   let a = Check.function_locals f in
-  let arguments = List.length (Check.Func.parameters f.Check.id) in
-  let code =
+  let arguments = List.length (Check.function_parameters f) in
+  let enter =
     [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
       Global_get Depth; I32_const (Int32.of_int Check.depth_limit); I32_gt_s;
       when_true [ Call (Own (Trap Check.Call_too_deep)) ] ]
-    @ List.concat_map (statement returned messages a) f.Check.body
-    @ [ Unreachable ]
   in
-  { arguments; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch; code } }
+  let giving, code =
+    match f with
+    | Check.Valued { id = _; body } -> (1, enter @ List.concat_map (statement returned messages a) body @ [ Unreachable ])
+    | Check.Void { id = _; body } -> (0, enter @ List.concat_map (statement left messages a) body @ leave)
+  in
+  { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch; code } }
 
 let lower ({ Check.functions; main } as checked) =
   let a = Check.main_locals checked in
@@ -285,7 +290,7 @@ let lower ({ Check.functions; main } as checked) =
   {
     main =
       { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (statement never messages a) main };
-    functions = List.map (fun f -> (Check.Func.index f.Check.id, kava_function messages f)) functions;
+    functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
     messages;
@@ -310,7 +315,7 @@ let rec signed64 bytes n =
     signed64 bytes rest)
 
 type defined = Start | Routine of routine | Kava_function of int
-type signature = Fd_write_type | Proc_exit_type | Nothing | One_i64 | I64s_to_i64 of int
+type signature = Fd_write_type | Proc_exit_type | I64s of { taking : int; giving : int }
 
 let imports = [ Fd_write; Proc_exit ]
 let globals = [ Depth ]
@@ -318,17 +323,17 @@ let globals = [ Depth ]
 let shape = function
   | Fd_write_type -> ([ I32; I32; I32; I32 ], [ I32 ])
   | Proc_exit_type -> ([ I32 ], [])
-  | Nothing -> ([], [])
-  | One_i64 -> ([ I64 ], [])
-  | I64s_to_i64 n -> (List.init n (fun _ -> I64), [ I64 ])
+  | I64s { taking; giving } -> (List.init taking (fun _ -> I64), List.init giving (fun _ -> I64))
 
 let import_name = function Fd_write -> "fd_write" | Proc_exit -> "proc_exit"
 let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_exit_type
 
 let defined_signature functions = function
-  | Start | Routine (Trap _) -> Nothing
-  | Routine (Digits _) -> One_i64
-  | Kava_function i -> I64s_to_i64 (List.assoc i functions).arguments
+  | Start | Routine (Trap _) -> I64s { taking = 0; giving = 0 }
+  | Routine (Digits _) -> I64s { taking = 1; giving = 0 }
+  | Kava_function i ->
+      let { arguments; giving; body = _ } = List.assoc i functions in
+      I64s { taking = arguments; giving }
 
 let position wanted items =
   let rec go i = function
@@ -486,8 +491,8 @@ let encode { main; functions; digit_routines; trap_routines; messages } =
     | Kava_function i -> (List.assoc i functions).body
   in
   let signatures =
-    [ Fd_write_type; Proc_exit_type; Nothing; One_i64 ]
-    @ List.map (fun n -> I64s_to_i64 n) (List.sort_uniq compare (List.map (fun (_, f) -> f.arguments) functions))
+    List.sort_uniq compare
+      ([ Fd_write_type; Proc_exit_type ] @ List.map (defined_signature functions) defined)
   in
   let type_index s = position s signatures in
   let out = Buffer.create 256 in
