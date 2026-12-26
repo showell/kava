@@ -139,7 +139,9 @@ with 8 as a caution"):
   three targets against its hand-written output. There are no tiers, no
   stamps and no required lines in a commit message, which says what
   changed and why.
-- **Work on master** (12-26: "Always work on master by default.").
+- **Work on main** (12-26: "Always work on master by default."; then,
+  on GitHub's default branch: "you can keep it main, I don't really
+  care. I forgot GH changed the default.").
 - **Check in at will, block only without a clear path** (12-26: "You can
   check in with me any time but you don't have to block on me when you
   have a clear path."). Within a column the session sets its own
