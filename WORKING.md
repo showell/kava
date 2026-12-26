@@ -6,7 +6,38 @@ grows as Steve decides; nothing is written here ahead of a decision.
 ## Types determine everything
 
 Steve, 12-26: "the one thing we absolutely need in WORKING.md is the mantra
-that "Types determine everything." We **have** to get the types correct."
+that "Types determine everything." We **have** to get the types correct." And: "the most important message is
+to always be thoughtful about shapes." The principles below come from
+what other OCaml compilers learned (agreed 12-26: "yes, record all nine,
+with 8 as a caution"):
+
+1. **A distinct type per phase.** A phase's output type holds exactly what
+   that phase knows. A tree is never filled in over time: no field is an
+   option waiting for a later phase, and no phase parameter marks a tree's
+   stage.
+2. **Facts live on the node.** A source position is for messages alone,
+   never a key into a table of facts.
+3. **Names resolve to unique identifiers.** After resolution nothing
+   compares names by spelling.
+4. **Errors are a closed variant, rendered at the edge.** A refusal is a
+   constructor carrying its data; its text is a printer's. A test checks
+   the constructor and the printer separately.
+5. **Each target has a typed model of its machine, then an encoder.** The
+   wasm module and its instructions, x86's instructions and the VM's
+   opcodes are each a precise type; turning them into bytes or running
+   them is a step of its own.
+6. **Machine integers are machine integers.** A value of kava's `i32` or
+   `i64` is an `Int32.t` or an `Int64.t` in the compiler, never OCaml's
+   63-bit `int`.
+7. **Make illegal states unrepresentable.** Where a type can't say an
+   invariant, a small module with an abstract type and one constructor
+   function holds it.
+8. **A caution: fancy types cost.** GADTs and mutable inference machinery
+   are powerful and hard to read and change; plain variants and a checker
+   that infers nothing come first, and anything fancier needs a reason.
+9. **A pass that gets complicated means a missing type.** When a pass
+   juggles two shapes at once, the next layer is due, and its commit names
+   the fact.
 
 ## Steve's standing calls
 
