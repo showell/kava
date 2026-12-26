@@ -71,6 +71,14 @@ grows as Steve decides; nothing is written here ahead of a decision.
   a closed variant; the fragile-match warning (4) is an error in every
   library's flags, so a new constructor in a later column makes the build
   name every match that must decide.
+- **Programs drive the columns** (12-26: "yes, programs drive the
+  columns"). Steve, 12-15: "If none of our benchmark programs or
+  playground programs or soccer/campfire/queens examples motivate the need
+  for a JS feature, we should be highly skeptical of it and just refuse it
+  for now." And 12-18: "Kava must solve every problem JS solves, just not
+  in every way JS solves it." Each column is named for the program that
+  motivates it and builds only what that program needs; fib's needs set
+  the order after the first column. GOALS.md holds the programs.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
