@@ -230,6 +230,15 @@ with 8 as a caution"; Steve added the tenth later that day):
 - **The directory organization is thoughtful** (12-26): each folder is
   decided when something first needs it.
 
+## The implementer
+
+Steve, 12-26: "I want to try to delegate the write part of arrays to a sub agent. We need to make sure they have everything they need, and then you will be responsible for the final review before I see it." It worked for q379 (fixed arrays), and Steve kept it for q380: "Yup, sounds good."
+
+- **It starts only after the types note has had its cold review and Steve's answers.** The note is its contract: what the note doesn't name isn't built.
+- **Its brief gives:** the note; what to read first (this file, README.md, INFLUENCES.md, the last column's commit as a worked pattern, the layers); the box's Shale-only shell, the gate and the commands; the oracle rule (every `.out`, `.refused` and `.trap` written by reading the program, with a one-line derivation each in the report; a playground target's new first refusal found by reading its source); its limits (writes only inside kava, never commits or pushes, removes its scratch, stops and reports rather than improvising when the note is wrong or silent).
+- **Its report gives:** every file changed, the oracle derivations, every departure from the note and why, and its doubts.
+- **Then the session** reads the whole diff, re-derives the oracles, sends the diff to the column's cold reviewer, folds in the findings, runs the gate, and commits and pushes. Steve sees the column after that.
+
 ## The review brief
 
 Agreed with Steve 12-26 ("We really want to get that right"), adapted from kava-compiler's brief.
