@@ -45,6 +45,11 @@ grows as Steve decides; nothing is written here ahead of a decision.
   undecided representation) lives in a folder named for the column whose
   landing retires it, and the gate fails while a built column's folder
   holds any.
+- **No comments in OCaml; comments in kava test programs** (12-26: "yes,
+  no comments in OCaml. Let's allow comments in kava test programs from
+  day one. I think that's the right balance."). Steve, 12-18: "A module's
+  contract is its types." There are no debt markers either: what isn't
+  built is refused by name. A lint holds it from the first commit.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
