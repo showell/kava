@@ -34,6 +34,17 @@ grows as Steve decides; nothing is written here ahead of a decision.
   person who knows what the program means, never captured from a run; the
   gate runs it on wasm, x86 and the VM and holds each to it byte for byte.
   A program outside the built columns has a hand-written expected refusal.
+- **Tests live under the column that retires them** (12-26: "yes, tests
+  live under the column that retires them"). A test that states permanent
+  meaning (the lexer's tokens, the parse tree, a hand-written output, a
+  refusal of what kava will never have) is permanent; Steve, on the
+  lexer's oracle: it "will probably remain intact for the duration of the
+  project, because it's so inexpensive. And it's useful for any bugs in
+  the lexer to cause fast failures." Every other test (a "not built yet"
+  refusal, a bootstrap test, a dump of an intermediate form, a pin of an
+  undecided representation) lives in a folder named for the column whose
+  landing retires it, and the gate fails while a built column's folder
+  holds any.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
