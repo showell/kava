@@ -3,7 +3,7 @@ type import = Fd_write | Proc_exit
 type channel = Line | Bare
 type routine = Digits of (Check.signedness * channel) | Trap of Check.trap
 type func = Host of import | Own of routine | Kava of int
-type global = Depth
+type global = Depth | Global of int
 
 type instr =
   | I32_const of Int32.t
@@ -62,6 +62,7 @@ let when_true body = If (body, [])
 
 type wasm_module = {
   main : body;
+  globals : int;
   functions : (int * kava_function) list;
   digit_routines : ((Check.signedness * channel) * body) list;
   trap_routines : (Check.trap * body) list;
@@ -152,6 +153,7 @@ let binary a integer operator =
 let rec operand a = function
   | Check.Constant value -> [ I64_const (bits value) ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
+  | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
   | Check.Call { func; arguments } -> List.concat_map (expr a) arguments @ [ Call (Kava (Check.Func.index func)) ]
 
 and arithmetic a = function
@@ -212,11 +214,15 @@ let rec step returning messages a = function
             (List.concat_map piece (Check.expect_message at relation)
             @ [ I32_const (Int32.of_int Check.failure_status); Call (Host Proc_exit) ]) ]
 
+let looped returning messages a = function
+  | Check.Bind_each { local; init } -> store a local init
+  | Check.Each s -> step returning messages a s
+
 let statement returning messages a = function
   | Check.Bind { local; init } -> store a local init
   | Check.Step s -> step returning messages a s
   | Check.While { condition; body } ->
-      [ Loop (comparison a condition @ [ when_true (List.concat_map (step returning messages a) body @ [ Br 1 ]) ]) ]
+      [ Loop (comparison a condition @ [ when_true (List.concat_map (looped returning messages a) body @ [ Br 1 ]) ]) ]
 
 let leave = [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
 let returned a value = expr a value @ leave @ [ Return ]
@@ -284,12 +290,17 @@ let kava_function messages f =
   in
   { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch; code } }
 
+let top messages a = function
+  | Check.Set_global { global; init } -> expr a init @ [ Global_set (Global (Check.Global.index global)) ]
+  | Check.Statement s -> statement never messages a s
+
 let lower ({ Check.functions; main } as checked) =
   let a = Check.main_locals checked in
   let messages = Check.texts checked in
   {
     main =
-      { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (statement never messages a) main };
+      { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (top messages a) main };
+    globals = Check.main_globals checked;
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
@@ -318,7 +329,7 @@ type defined = Start | Routine of routine | Kava_function of int
 type signature = Fd_write_type | Proc_exit_type | I64s of { taking : int; giving : int }
 
 let imports = [ Fd_write; Proc_exit ]
-let globals = [ Depth ]
+let global_index = function Depth -> 0 | Global k -> 1 + k
 
 let shape = function
   | Fd_write_type -> ([ I32; I32; I32; I32 ], [ I32 ])
@@ -367,10 +378,10 @@ let rec instr index bytes =
       unsigned bytes i
   | Global_get g ->
       byte 0x23;
-      unsigned bytes (position g globals)
+      unsigned bytes (global_index g)
   | Global_set g ->
       byte 0x24;
-      unsigned bytes (position g globals)
+      unsigned bytes (global_index g)
   | I64_add -> byte 0x7c
   | I64_sub -> byte 0x7d
   | I64_mul -> byte 0x7e
@@ -471,7 +482,7 @@ let function_body index bytes { locals; code } =
   unsigned bytes (Buffer.length content);
   Buffer.add_buffer bytes content
 
-let encode { main; functions; digit_routines; trap_routines; messages } =
+let encode { main; globals; functions; digit_routines; trap_routines; messages } =
   let defined =
     [ Start ]
     @ List.map (fun (c, _) -> Routine (Digits c)) digit_routines
@@ -512,10 +523,11 @@ let encode { main; functions; digit_routines; trap_routines; messages } =
       Buffer.add_char b '\x00';
       unsigned b ((data_end + 65535) / 65536));
   section out 6 (fun b ->
-      vector b globals (fun b Depth ->
-          Buffer.add_char b (valtype I32);
+      vector b (Depth :: List.init globals (fun k -> Global k)) (fun b g ->
+          let kind, zero = match g with Depth -> (I32, I32_const 0l) | Global _ -> (I64, I64_const 0L) in
+          Buffer.add_char b (valtype kind);
           Buffer.add_char b '\x01';
-          instr index b (I32_const 0l);
+          instr index b zero;
           Buffer.add_char b '\x0b'));
   section out 7 (fun b ->
       vector b [ ("_start", '\x00', defined_index Start); ("memory", '\x02', 0) ] (fun b (field, kind, i) ->

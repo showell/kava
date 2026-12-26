@@ -12,7 +12,7 @@ the VM's opcodes). Steve, 12-26:
   first refusal tests (Steve 12-26: "I want the playground programs to
   double as our refusal tests at first."). Each has its hand-written
   expected outcome beside it: today a refusal at the first thing kava
-  doesn't recognize (so far a `const`, or a `[` the lexer doesn't know), and its output
+  doesn't recognize, and its output
   once the columns it needs land. The playground stays flat. ticking_clock and fractal_tree need
   kava's math library; how a program gets a library is designed when their
   column needs it (kava-compiler pasted it in front with a `.program`

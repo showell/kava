@@ -50,10 +50,10 @@ end = struct
 end
 
 type type_word = U8_word | U32_word | I32_word | U64_word | I64_word
-type kind = Let | Function | Return | While | If | Else | Expect | Void | Type of type_word | Name of string | Integer of Magnitude.t | Punctuation of punctuation
+type kind = Let | Const | Function | Return | While | If | Else | Expect | Void | Type of type_word | Name of string | Integer of Magnitude.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
-type unbuilt = Const | And | Or | Not
+type unbuilt = And | Or | Not
 
 type refusal =
   | Unbuilt_word of unbuilt * position
@@ -92,6 +92,7 @@ let type_word_text = function
 
 let text = function
   | Let -> "let"
+  | Const -> "const"
   | Function -> "function"
   | Return -> "return"
   | While -> "while"
@@ -104,7 +105,7 @@ let text = function
   | Integer n -> Magnitude.to_string n
   | Punctuation p -> punctuation_text p
 
-let unbuilt_text = function Const -> "const" | And -> "and" | Or -> "or" | Not -> "not"
+let unbuilt_text = function And -> "and" | Or -> "or" | Not -> "not"
 
 let line_column_text ~line ~column = Printf.sprintf "(line %d, column %d)" line column
 let refused what = "kava: refused: " ^ what ^ "\n"
@@ -128,6 +129,7 @@ let rec line_end source i =
 let word spelling at =
   match spelling with
   | "let" -> Ok Let
+  | "const" -> Ok Const
   | "function" -> Ok Function
   | "return" -> Ok Return
   | "while" -> Ok While
@@ -143,7 +145,6 @@ let word spelling at =
   | "u64" -> Ok (Type U64_word)
   | "i32" -> Ok (Type I32_word)
   | "i64" -> Ok (Type I64_word)
-  | "const" -> Error (Unbuilt_word (Const, at))
   | _ -> Ok (Name spelling)
 
 let run source =

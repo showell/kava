@@ -1,5 +1,5 @@
-let top: i32 = 2147483647;
-let least: i32 = 0 - top - 1;
+const top: i32 = 2147483647;
+const least: i32 = 0 - top - 1;
 print_line(least);
-let past: i32 = least - 1;
+const past: i32 = least - 1;
 print_line(past);

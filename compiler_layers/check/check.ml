@@ -115,11 +115,25 @@ end = struct
   let gives { index = _; parameters = _; gives } = gives
 end
 
+module Global : sig
+  type t
+
+  val make : int -> integer -> t
+  val index : t -> int
+  val integer : t -> integer
+end = struct
+  type t = { index : int; integer : integer }
+
+  let make index integer = { index; integer }
+  let index { index; integer = _ } = index
+  let integer { index = _; integer } = integer
+end
+
 type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 type position = { line : int; column : int }
 
-type operand = Constant of value | Read of Local.t | Call of { func : integer Func.t; arguments : expr list }
+type operand = Constant of value | Read of Local.t | Read_global of Global.t | Call of { func : integer Func.t; arguments : expr list }
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
@@ -136,15 +150,19 @@ type 'returns step =
 
 type piece = Text of string | Got | Expected
 
+type store = { local : Local.t; init : expr }
+type 'returns looped = Bind_each of store | Each of 'returns step
+
 type 'returns statement =
-  | Bind of { local : Local.t; init : expr }
+  | Bind of store
   | Step of 'returns step
-  | While of { condition : comparison; body : 'returns step list }
+  | While of { condition : comparison; body : 'returns looped list }
 
 type func =
   | Valued of { id : integer Func.t; body : expr statement list }
   | Void of { id : unit Func.t; body : unit statement list }
-type checked = { functions : func list; main : nothing statement list }
+type top = Set_global of { global : Global.t; init : expr } | Statement of nothing statement
+type checked = { functions : func list; main : top list }
 type trap = Overflow of integer | Division_by_zero | Call_too_deep
 
 let traps = List.map (fun integer -> Overflow integer) integers @ [ Division_by_zero; Call_too_deep ]
@@ -197,6 +215,7 @@ let value_integer = function
 let rec operand_integer = function
   | Constant value -> value_integer value
   | Read local -> Local.integer local
+  | Read_global global -> Global.integer global
   | Call { func; arguments = _ } -> Func.gives func
 
 and arithmetic_integer = function
@@ -216,6 +235,7 @@ type refusal =
   | Value_dropped of Parse.name
   | Nothing_runs
   | Not_assignable of Parse.name
+  | Never_assigned of Parse.name
   | Type_mismatch of { at : Parse.name; wanted : integer; found : integer }
   | Literal_too_large of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
@@ -237,6 +257,8 @@ let refusal_text = function
   | Value_dropped name -> Parse.refused_at (Printf.sprintf "`%s` gives a value this statement would drop" name.Parse.spelling) name.Parse.at
   | Nothing_runs -> Parse.refused "nothing runs; the program only defines functions"
   | Not_assignable name -> Parse.refused_at (Printf.sprintf "`%s` is not a let; only a let can be assigned" name.Parse.spelling) name.Parse.at
+  | Never_assigned name ->
+      Parse.refused_at (Printf.sprintf "`%s` is a let that nothing assigns again; declare it const" name.Parse.spelling) name.Parse.at
   | Type_mismatch { at = name; wanted; found } ->
       Parse.refused_at
         (Printf.sprintf "`%s` has type %s where %s is wanted" name.Parse.spelling (integer_text found) (integer_text wanted))
@@ -245,7 +267,7 @@ let refusal_text = function
       Parse.refused_at
         (Printf.sprintf "this literal is past the largest %s, %s" (integer_text integer) (value_text (largest integer)))
         at
-  | Untyped_literal at -> Parse.refused_at "this literal has no declared type; give it one with an annotated let" at
+  | Untyped_literal at -> Parse.refused_at "this literal has no declared type; give it one with an annotated const or let" at
   | Zero_divisor at -> Parse.refused_at "this divides by a literal 0, which always traps" at
   | Nested_function name ->
       Parse.refused_at (Printf.sprintf "`%s` is defined inside a function; kava functions are defined at the top level" name.Parse.spelling) name.Parse.at
@@ -266,28 +288,39 @@ let rec step_texts = function
   | If { condition = _; chosen; otherwise } -> List.concat_map step_texts chosen @ List.concat_map step_texts otherwise
   | Print_line _ | Assign _ | Run _ | Return _ -> []
 
+let looped_texts = function Each s -> step_texts s | Bind_each _ -> []
+
 let statement_texts = function
   | Step s -> step_texts s
-  | While { condition = _; body } -> List.concat_map step_texts body
+  | While { condition = _; body } -> List.concat_map looped_texts body
   | Bind _ -> []
+
+let top_texts = function Statement s -> statement_texts s | Set_global _ -> []
 
 let texts { main; functions } =
   let distinct = List.fold_left (fun found text -> if List.mem text found then found else found @ [ text ]) [] in
   distinct
   @@ List.map trap_text traps
-  @ List.concat_map statement_texts main
+  @ List.concat_map top_texts main
   @ List.concat_map
       (function
         | Valued { id = _; body } -> List.concat_map statement_texts body
         | Void { id = _; body } -> List.concat_map statement_texts body)
       functions
 
-let binds statements =
-  List.fold_left
-    (fun count statement -> match statement with Bind _ -> count + 1 | Step _ | While _ -> count)
-    0 statements
+let looped_binds body =
+  List.fold_left (fun count item -> match item with Bind_each _ -> count + 1 | Each _ -> count) 0 body
 
-let main_locals { main; functions = _ } = binds main
+let statement_binds = function Bind _ -> 1 | Step _ -> 0 | While { condition = _; body } -> looped_binds body
+let binds statements = List.fold_left (fun count statement -> count + statement_binds statement) 0 statements
+
+let main_locals { main; functions = _ } =
+  List.fold_left
+    (fun count top -> match top with Statement s -> count + statement_binds s | Set_global _ -> count)
+    0 main
+
+let main_globals { main; functions = _ } =
+  List.fold_left (fun count top -> match top with Set_global _ -> count + 1 | Statement _ -> count) 0 main
 
 let function_index = function Valued { id; body = _ } -> Func.index id | Void { id; body = _ } -> Func.index id
 
@@ -299,7 +332,13 @@ let function_locals = function
   | Valued { id; body } -> List.length (Func.parameters id) + binds body
   | Void { id; body } -> List.length (Func.parameters id) + binds body
 
-type binding = Bound_local of Local.t | Bound_function of integer Func.t | Bound_void of unit Func.t | Bound_print_line
+type binding =
+  | Bound_let of Local.t
+  | Bound_const of Local.t
+  | Bound_global of Global.t
+  | Bound_function of integer Func.t
+  | Bound_void of unit Func.t
+  | Bound_print_line
 
 type 'returns returning = {
   value : (string * binding) list -> Parse.position -> Parse.expr -> ('returns, refusal) result;
@@ -313,13 +352,14 @@ let rec operand_type scope = function
   | Parse.Integer _ -> None
   | Parse.Variable name -> (
       match lookup scope name with
-      | Some (Bound_local local) -> Some (Local.integer local)
+      | Some (Bound_let local | Bound_const local) -> Some (Local.integer local)
+      | Some (Bound_global global) -> Some (Global.integer global)
       | Some (Bound_function _ | Bound_void _ | Bound_print_line) | None -> None)
   | Parse.Call { callee; arguments = _ } -> (
       match lookup scope callee with
       | Some (Bound_function func) -> Some (Func.gives func)
       | Some (Bound_void _) -> None
-      | Some (Bound_local _ | Bound_print_line) | None -> None)
+      | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_print_line) | None -> None)
 
 and arithmetic_type scope = function
   | Parse.Operand o -> operand_type scope o
@@ -370,9 +410,12 @@ let rec operand scope want = function
   | Parse.Integer { value; at } -> if small value then constant want value at else Error (Untyped_literal at)
   | Parse.Variable name -> (
       match lookup scope name with
-      | Some (Bound_local local) ->
+      | Some (Bound_let local | Bound_const local) ->
           let found = Local.integer local in
           if found = want then Ok (Read local) else Error (Type_mismatch { at = name; wanted = want; found })
+      | Some (Bound_global global) ->
+          let found = Global.integer global in
+          if found = want then Ok (Read_global global) else Error (Type_mismatch { at = name; wanted = want; found })
       | Some (Bound_function _ | Bound_void _ | Bound_print_line) -> Error (Not_a_value name)
       | None -> Error (Unknown_name name))
   | Parse.Call { callee; arguments } -> (
@@ -384,7 +427,7 @@ let rec operand scope want = function
             let* arguments = passed scope callee (Func.parameters func) arguments in
             Ok (Call { func; arguments })
       | Some (Bound_print_line | Bound_void _) -> Error (No_value callee)
-      | Some (Bound_local _) | None -> Error (Unknown_function callee))
+      | Some (Bound_let _ | Bound_const _ | Bound_global _) | None -> Error (Unknown_function callee))
 
 and arithmetic scope want = function
   | Parse.Operand o ->
@@ -472,7 +515,7 @@ let step_at = function
   | Parse.Return_nothing { at } -> at
 
 let statement_at = function
-  | Parse.Let { at; bound = _; typed = _; init = _ } -> at
+  | Parse.Bind (_, { at; bound = _; typed = _; init = _ }) -> at
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> named.Parse.at
   | Parse.Step s -> step_at s
   | Parse.While { at; condition = _; body = _ } -> at
@@ -501,7 +544,7 @@ let rec step scope returning = function
       | Some (Bound_void func) ->
           let* arguments = passed scope callee (Func.parameters func) arguments in
           Ok (Run { func; arguments })
-      | Some (Bound_local _) | None -> Error (Unknown_function callee))
+      | Some (Bound_let _ | Bound_const _ | Bound_global _) | None -> Error (Unknown_function callee))
   | Parse.Expect { at; relation; actual; expected } -> (
       match arithmetic_type scope actual with
       | None ->
@@ -522,10 +565,11 @@ let rec step scope returning = function
           Ok (Expect { at = position_of at; relation = relation_of relation; actual; expected }))
   | Parse.Assign { target; value } -> (
       match lookup scope target with
-      | Some (Bound_local local) ->
+      | Some (Bound_let local) ->
           let* value = declared scope (Local.integer local) value in
           Ok (Assign { local; value })
-      | Some (Bound_function _ | Bound_void _ | Bound_print_line) -> Error (Not_assignable target)
+      | Some (Bound_const _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print_line) ->
+          Error (Not_assignable target)
       | None -> Error (Unknown_name target))
 
 and steps scope returning acc = function
@@ -537,48 +581,109 @@ and steps scope returning acc = function
         let* found = step scope returning found in
         steps scope returning (found :: acc) rest)
 
+let rec step_assigns found = function
+  | Assign { local; value = _ } -> local :: found
+  | If { condition = _; chosen; otherwise } -> List.fold_left step_assigns (List.fold_left step_assigns found chosen) otherwise
+  | Print_line _ | Expect _ | Run _ | Return _ -> found
+
+let looped_assigns found = function Bind_each _ -> found | Each s -> step_assigns found s
+
+let statement_assigns found = function
+  | Bind _ -> found
+  | Step s -> step_assigns found s
+  | While { condition = _; body } -> List.fold_left looped_assigns found body
+
+let assigned lets assigns =
+  let reassigned (_, local) = List.exists (fun l -> Local.index l = Local.index local) assigns in
+  match List.find_opt (fun bound -> not (reassigned bound)) lets with
+  | Some (name, _) -> Error (Never_assigned name)
+  | None -> Ok ()
+
+let bound_once scope make integer { Parse.at = _; bound; typed; init } =
+  if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
+  else
+    let id = make (integer_of typed) in
+    let* init = declared scope (integer id) init in
+    Ok (id, init)
+
+let bind scope local b =
+  let* id, init = bound_once scope (Local.make local) Local.integer b in
+  Ok (id, { local = id; init })
+
+let looped_at = function
+  | Parse.Const_each { Parse.at; bound = _; typed = _; init = _ } -> at
+  | Parse.Each s -> step_at s
+
+let looped_body scope returning local body =
+  let rec go scope local acc = function
+    | [] -> Ok (List.rev acc, local)
+    | found :: rest -> (
+        let ended = match acc with Each last :: _ -> step_returns last | Bind_each _ :: _ | [] -> false in
+        if ended then Error (Unreachable (looped_at found))
+        else
+          match found with
+          | Parse.Const_each b ->
+              let* id, store = bind scope local b in
+              go ((b.Parse.bound.Parse.spelling, Bound_const id) :: scope) (local + 1) (Bind_each store :: acc) rest
+          | Parse.Each s ->
+              let* s = step scope returning s in
+              go scope local (Each s :: acc) rest)
+  in
+  go scope local [] body
+
 let statement scope returning local = function
-  | Parse.Let { at = _; bound; typed; init } ->
-      if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
-      else
-        let id = Local.make local (integer_of typed) in
-        let* init = declared scope (Local.integer id) init in
-        Ok ((bound.Parse.spelling, Bound_local id) :: scope, local + 1, Bind { local = id; init })
+  | Parse.Bind (word, b) ->
+      let* id, store = bind scope local b in
+      let binding, lets =
+        match word with Parse.Let_word -> (Bound_let id, Some (b.Parse.bound, id)) | Parse.Const_word -> (Bound_const id, None)
+      in
+      Ok ((b.Parse.bound.Parse.spelling, binding) :: scope, local + 1, Bind store, lets)
   | Parse.Step found ->
       let* found = step scope returning found in
-      Ok (scope, local, Step found)
+      Ok (scope, local, Step found, None)
   | Parse.While { at = _; condition; body } ->
       let* condition = comparison scope condition in
-      let* body = steps scope returning [] body in
-      Ok (scope, local, While { condition; body })
+      let* body, local = looped_body scope returning local body in
+      Ok (scope, local, While { condition; body }, None)
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> Error (Nested_function named)
 
-let rec block scope returning local acc = function
-  | [] -> Ok (List.rev acc)
-  | found :: rest -> (
-      let ended = match acc with last :: _ -> statement_returns last | [] -> false in
-      if ended then Error (Unreachable (statement_at found))
-      else
-        let* scope, local, found = statement scope returning local found in
-        block scope returning local (found :: acc) rest)
+let block scope returning local body =
+  let rec go scope local acc lets = function
+    | [] -> Ok (List.rev acc, List.rev lets)
+    | found :: rest -> (
+        let ended = match acc with last :: _ -> statement_returns last | [] -> false in
+        if ended then Error (Unreachable (statement_at found))
+        else
+          let* scope, local, found, bound = statement scope returning local found in
+          go scope local (found :: acc) (Option.to_list bound @ lets) rest)
+  in
+  let* body, lets = go scope local [] [] body in
+  let* () = assigned lets (List.fold_left statement_assigns [] body) in
+  Ok body
 
 let outside =
   { value = (fun _ at _ -> Error (Return_outside_function at)); nothing = (fun at -> Error (Return_outside_function at)) }
 
 let callable (_, binding) =
-  match binding with Bound_function _ | Bound_void _ | Bound_print_line -> true | Bound_local _ -> false
+  match binding with
+  | Bound_function _ | Bound_void _ | Bound_print_line | Bound_global _ -> true
+  | Bound_let _ | Bound_const _ -> false
 
 let rec bound_parameters scope = function
   | [] -> Ok scope
   | ({ Parse.bound; takes = _ }, local) :: rest ->
       if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
-      else bound_parameters ((bound.Parse.spelling, Bound_local local) :: scope) rest
+      else bound_parameters ((bound.Parse.spelling, Bound_const local) :: scope) rest
 
 let run program =
-  let rec go scope local func functions main = function
+  let rec go scope local global func functions main lets = function
     | [] ->
         if main = [] then Error Nothing_runs
-        else Ok { functions = List.rev functions; main = List.rev main }
+        else
+          let main = List.rev main in
+          let statements = List.filter_map (function Statement s -> Some s | Set_global _ -> None) main in
+          let* () = assigned (List.rev lets) (List.fold_left statement_assigns [] statements) in
+          Ok { functions = List.rev functions; main }
     | Parse.Function { named; parameters; gives; body } :: rest -> (
         if Option.is_some (lookup scope named) then Error (Bound_twice named)
         else
@@ -596,9 +701,9 @@ let run program =
                   nothing = (fun at -> Error (Return_without_value at));
                 }
               in
-              let* body = block inner returning (List.length locals) [] body in
+              let* body = block inner returning (List.length locals) body in
               let ends = match List.rev body with last :: _ -> statement_returns last | [] -> false in
-              if ends then go scope local (func + 1) (Valued { id; body } :: functions) main rest
+              if ends then go scope local global (func + 1) (Valued { id; body } :: functions) main lets rest
               else Error (Missing_return named)
           | Parse.Gives_nothing ->
               let id = Func.make func takes () in
@@ -606,10 +711,14 @@ let run program =
               let locals = Func.parameters id in
               let* inner = frame scope locals in
               let returning = { value = (fun _ at _ -> Error (Return_value_in_void at)); nothing = (fun _ -> Ok ()) } in
-              let* body = block inner returning (List.length locals) [] body in
-              go scope local (func + 1) (Void { id; body } :: functions) main rest)
-    | (Parse.Let _ | Parse.Step _ | Parse.While _) as found :: rest ->
-        let* scope, local, found = statement scope outside local found in
-        go scope local func functions (found :: main) rest
+              let* body = block inner returning (List.length locals) body in
+              go scope local global (func + 1) (Void { id; body } :: functions) main lets rest)
+    | Parse.Bind (Parse.Const_word, b) :: rest ->
+        let* id, init = bound_once scope (Global.make global) Global.integer b in
+        go ((b.Parse.bound.Parse.spelling, Bound_global id) :: scope) local (global + 1) func functions
+          (Set_global { global = id; init } :: main) lets rest
+    | (Parse.Bind (Parse.Let_word, _) | Parse.Step _ | Parse.While _) as found :: rest ->
+        let* scope, local, found, bound = statement scope outside local found in
+        go scope local global func functions (Statement found :: main) (Option.to_list bound @ lets) rest
   in
-  go [ ("print_line", Bound_print_line) ] 0 0 [] [] program
+  go [ ("print_line", Bound_print_line) ] 0 0 0 [] [] [] program

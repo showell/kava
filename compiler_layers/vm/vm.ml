@@ -2,6 +2,8 @@ type op =
   | Push of Int64.t
   | Load of int
   | Store of int
+  | Load_global of int
+  | Store_global of int
   | Add of Check.integer
   | Subtract of Check.integer
   | Multiply of Check.integer
@@ -17,7 +19,7 @@ type op =
 
 type leaves = Leaves_value | Leaves_nothing
 type body = { arguments : int; leaves : leaves; slots : int; ops : op list }
-type code = { functions : body list; main : body }
+type code = { functions : body list; main : body; globals : int }
 type undecodable = { at_byte : int }
 type outcome = Finished of string | Trapped of string * Check.trap | Failed of string * string
 
@@ -73,6 +75,7 @@ let op_of operator integer =
 let rec operand = function
   | Check.Constant value -> [ Push (bits value) ]
   | Check.Read local -> [ Load (slot local) ]
+  | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
   | Check.Call { func; arguments } -> List.concat_map expr arguments @ [ Call (Check.Func.index func) ]
 
 and arithmetic = function
@@ -109,16 +112,24 @@ let rec step returning = function
   | Check.Run { func; arguments } -> List.concat_map expr arguments @ [ Call (Check.Func.index func) ]
   | Check.Return r -> returning r
 
+let looped returning = function
+  | Check.Bind_each { local; init } -> store local init
+  | Check.Each s -> step returning s
+
 let statement returning = function
   | Check.Bind { local; init } -> store local init
   | Check.Step s -> step returning s
   | Check.While { condition; body } ->
       let integer, relation, test = comparison condition in
-      [ While { integer; relation; test; body = List.concat_map (step returning) body } ]
+      [ While { integer; relation; test; body = List.concat_map (looped returning) body } ]
 
 let returned value = expr value @ [ Return ]
 let left () = [ Leave ]
 let never (n : Check.nothing) = match n with _ -> .
+
+let top = function
+  | Check.Set_global { global; init } -> expr init @ [ Store_global (Check.Global.index global) ]
+  | Check.Statement s -> statement never s
 
 let lower ({ Check.functions; main } as checked) =
   let frame f leaves ops =
@@ -133,7 +144,8 @@ let lower ({ Check.functions; main } as checked) =
           | Check.Void { id = _; body } -> frame f Leaves_nothing (List.concat_map (statement left) body))
         functions;
     main =
-      { arguments = 0; leaves = Leaves_nothing; slots = Check.main_locals checked; ops = List.concat_map (statement never) main };
+      { arguments = 0; leaves = Leaves_nothing; slots = Check.main_locals checked; ops = List.concat_map top main };
+    globals = Check.main_globals checked;
   }
 
 let u32 bytes n = Buffer.add_int32_le bytes (Int32.of_int n)
@@ -150,6 +162,12 @@ let rec encode_ops bytes ops =
       | Store slot ->
           Buffer.add_char bytes '\003';
           u32 bytes slot
+      | Load_global g ->
+          Buffer.add_char bytes '\016';
+          u32 bytes g
+      | Store_global g ->
+          Buffer.add_char bytes '\017';
+          u32 bytes g
       | Add w ->
           Buffer.add_char bytes '\004';
           Buffer.add_char bytes (type_byte w)
@@ -205,8 +223,9 @@ let encode_body bytes { arguments; leaves; slots; ops } =
   u32 bytes slots;
   counted bytes ops
 
-let encode { functions; main } =
+let encode { functions; main; globals } =
   let bytes = Buffer.create 256 in
+  u32 bytes globals;
   u32 bytes (List.length functions);
   List.iter (encode_body bytes) functions;
   encode_body bytes main;
@@ -218,7 +237,7 @@ let ( let* ) = Result.bind
 type reach = Falls of int | Ends
 type role = In_main | In_valued | In_void
 
-let rec depth_after ~slots ~arities ~results ~role depth ops =
+let rec depth_after ~slots ~globals ~arities ~results ~role depth ops =
   match ops with
   | [] -> Some (Falls depth)
   | op :: rest -> (
@@ -227,6 +246,8 @@ let rec depth_after ~slots ~arities ~results ~role depth ops =
         | Push _ -> Some (Falls (depth + 1))
         | Load s -> if s < slots then Some (Falls (depth + 1)) else None
         | Store s -> if s < slots && depth >= 1 then Some (Falls (depth - 1)) else None
+        | Load_global g -> if g < globals then Some (Falls (depth + 1)) else None
+        | Store_global g -> if g < globals && depth >= 1 then Some (Falls (depth - 1)) else None
         | Add (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
         | Subtract (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
         | Multiply (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
@@ -245,8 +266,8 @@ let rec depth_after ~slots ~arities ~results ~role depth ops =
             if depth < 2 then None
             else
               match
-                ( depth_after ~slots ~arities ~results ~role (depth - 2) chosen,
-                  depth_after ~slots ~arities ~results ~role (depth - 2) otherwise )
+                ( depth_after ~slots ~globals ~arities ~results ~role (depth - 2) chosen,
+                  depth_after ~slots ~globals ~arities ~results ~role (depth - 2) otherwise )
               with
               | Some (Falls a), Some (Falls b) -> if a = b then Some (Falls a) else None
               | Some Ends, Some (Falls b) -> Some (Falls b)
@@ -254,13 +275,13 @@ let rec depth_after ~slots ~arities ~results ~role depth ops =
               | Some Ends, Some Ends -> Some Ends
               | Some _, None | None, Some _ | None, None -> None)
         | While { integer = _; relation = _; test; body } -> (
-            match (depth_after ~slots ~arities ~results ~role depth test, depth_after ~slots ~arities ~results ~role depth body) with
+            match (depth_after ~slots ~globals ~arities ~results ~role depth test, depth_after ~slots ~globals ~arities ~results ~role depth body) with
             | Some (Falls t), Some (Falls b) -> if t = depth + 2 && b = depth then Some (Falls depth) else None
             | Some (Falls t), Some Ends -> if t = depth + 2 then Some (Falls depth) else None
             | Some Ends, Some _ | Some _, None | None, Some _ | None, None -> None)
       in
       match (next, rest) with
-      | Some (Falls depth), _ -> depth_after ~slots ~arities ~results ~role depth rest
+      | Some (Falls depth), _ -> depth_after ~slots ~globals ~arities ~results ~role depth rest
       | Some Ends, [] -> Some Ends
       | Some Ends, _ :: _ | None, _ -> None)
 
@@ -293,6 +314,8 @@ let read bytes =
           else ops (i + 9) stop (Push (String.get_int64_le bytes (i + 1)) :: acc)
       | '\002' -> indexed (fun n -> Load n)
       | '\003' -> indexed (fun n -> Store n)
+      | '\016' -> indexed (fun n -> Load_global n)
+      | '\017' -> indexed (fun n -> Store_global n)
       | '\004' -> sized (fun w -> Add w)
       | '\005' -> sized (fun integer -> Print_line integer)
       | '\006' -> sized (fun w -> Subtract w)
@@ -335,7 +358,8 @@ let read bytes =
       let* found = ops (i + 4) (i + 4 + size) [] in
       Ok (found, i + 4 + size)
   in
-  let* count = u32_at 0 in
+  let* globals = u32_at 0 in
+  let* count = u32_at 4 in
   let body i =
     let* arguments = u32_at i in
     let* flag = u32_at (i + 4) in
@@ -350,7 +374,7 @@ let read bytes =
       let* found, after = body i in
       functions after (left - 1) (found :: acc)
   in
-  let* functions, after = functions 4 count [] in
+  let* functions, after = functions 8 count [] in
   let* (main_at, main), after = body after in
   if after <> length then Error { at_byte = after }
   else if main.arguments <> 0 || main.leaves <> Leaves_nothing then Error { at_byte = main_at }
@@ -364,7 +388,7 @@ let read bytes =
            functions)
     in
     let fits ~role ~endings (at, { arguments = _; leaves = _; slots; ops }) =
-      match depth_after ~slots ~arities ~results ~role 0 ops with
+      match depth_after ~slots ~globals ~arities ~results ~role 0 ops with
       | Some reach when List.mem reach endings -> Ok ()
       | Some _ | None -> Error { at_byte = at }
     in
@@ -380,7 +404,7 @@ let read bytes =
     in
     let* () = all functions in
     let* () = fits ~role:In_main ~endings:[ Falls 0 ] (main_at, main) in
-    Ok { functions = List.map snd functions; main }
+    Ok { functions = List.map snd functions; main; globals }
 
 exception Trap of Check.trap
 exception Returned of Int64.t
@@ -460,8 +484,9 @@ let text integer value =
   | Check.Unsigned -> Printf.sprintf "%Lu" value
   | Check.Signed -> Int64.to_string value
 
-let execute { functions; main } =
+let execute { functions; main; globals } =
   let functions = Array.of_list functions in
+  let globals = Array.make globals 0L in
   let printed = Buffer.create 64 in
   let stuck () = failwith "kava_vm: an op found too few values on the stack" in
   let rec run depth frame stack = function
@@ -470,6 +495,13 @@ let execute { functions; main } =
   and step depth frame stack = function
     | Push n -> n :: stack
     | Load slot -> frame.(slot) :: stack
+    | Load_global g -> globals.(g) :: stack
+    | Store_global g -> (
+        match stack with
+        | value :: stack ->
+            globals.(g) <- value;
+            stack
+        | [] -> stuck ())
     | Store slot -> (
         match stack with
         | value :: stack ->

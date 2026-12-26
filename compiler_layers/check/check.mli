@@ -12,6 +12,12 @@ module Local : sig
   val index : t -> int
 end
 
+module Global : sig
+  type t
+
+  val index : t -> int
+end
+
 module Func : sig
   type 'gives t
 
@@ -51,7 +57,7 @@ type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 type position = { line : int; column : int }
 
-type operand = Constant of value | Read of Local.t | Call of { func : integer Func.t; arguments : expr list }
+type operand = Constant of value | Read of Local.t | Read_global of Global.t | Call of { func : integer Func.t; arguments : expr list }
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
@@ -68,15 +74,19 @@ type 'returns step =
 
 type piece = Text of string | Got | Expected
 
+type store = { local : Local.t; init : expr }
+type 'returns looped = Bind_each of store | Each of 'returns step
+
 type 'returns statement =
-  | Bind of { local : Local.t; init : expr }
+  | Bind of store
   | Step of 'returns step
-  | While of { condition : comparison; body : 'returns step list }
+  | While of { condition : comparison; body : 'returns looped list }
 
 type func =
   | Valued of { id : integer Func.t; body : expr statement list }
   | Void of { id : unit Func.t; body : unit statement list }
-type checked = { functions : func list; main : nothing statement list }
+type top = Set_global of { global : Global.t; init : expr } | Statement of nothing statement
+type checked = { functions : func list; main : top list }
 type trap = Overflow of integer | Division_by_zero | Call_too_deep
 
 val traps : trap list
@@ -97,6 +107,7 @@ type refusal =
   | Value_dropped of Parse.name
   | Nothing_runs
   | Not_assignable of Parse.name
+  | Never_assigned of Parse.name
   | Type_mismatch of { at : Parse.name; wanted : integer; found : integer }
   | Literal_too_large of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
@@ -113,6 +124,7 @@ val refusal_text : refusal -> string
 
 val texts : checked -> string list
 val main_locals : checked -> int
+val main_globals : checked -> int
 val function_index : func -> int
 val function_parameters : func -> Local.t list
 val function_locals : func -> int

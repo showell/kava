@@ -3,6 +3,6 @@
 function positive(n: i64): i64 {
   return n < 1 ? 0 : 1;
 }
-let zero: i64 = 0;
+const zero: i64 = 0;
 print_line(positive(zero));
 print_line(positive(2));

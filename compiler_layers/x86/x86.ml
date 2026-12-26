@@ -29,6 +29,7 @@ type condition =
   | Above
   | Below_or_equal
 type slot = Slot of int
+type global_slot = Global of int
 
 type instr =
   | Mov_imm of reg * Int64.t
@@ -36,6 +37,8 @@ type instr =
   | Load of reg * slot
   | Load_argument of reg * int
   | Store of slot * reg
+  | Load_global of reg * global_slot
+  | Store_global of global_slot * reg
   | Add of reg * reg
   | Sub of reg * reg
   | Imul of reg * reg
@@ -66,8 +69,8 @@ type instr =
   | Syscall
 
 type entry = Main | Entry of callee
-type program = { blocks : (entry * instr list) list; messages : string list }
-type place = Callee of callee | Inner of label | Message of string
+type program = { blocks : (entry * instr list) list; messages : string list; globals : int }
+type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot
 
 let buffer_bytes = 32
 
@@ -85,6 +88,7 @@ let pair left right = left @ [ Push Rax ] @ right @ [ Mov (Rcx, Rax); Pop Rax ]
 let rec operand next = function
   | Check.Constant value -> ([ Mov_imm (Rax, bits value) ], next)
   | Check.Read local -> ([ Load (Rax, slot local) ], next)
+  | Check.Read_global global -> ([ Load_global (Rax, Global (Check.Global.index global)) ], next)
   | Check.Call { func; arguments } -> invoke next (Check.Func.index func) arguments
 
 and invoke next index arguments =
@@ -219,13 +223,17 @@ let rec step returning next = function
         @ [ Here (Passed k) ],
         next )
 
+let looped returning next = function
+  | Check.Bind_each { local; init } -> store next local init
+  | Check.Each s -> step returning next s
+
 let statement returning next = function
   | Check.Bind { local; init } -> store next local init
   | Check.Step s -> step returning next s
   | Check.While { condition; body } ->
       let k = next in
       let test, next = unless (next + 1) condition (Loop_exit k) in
-      let body, next = in_order (step returning) next body in
+      let body, next = in_order (looped returning) next body in
       ( [ Here (Loop_top k) ]
         @ test
         @ body
@@ -233,6 +241,12 @@ let statement returning next = function
         next )
 
 let never _ (n : Check.nothing) = match n with _ -> .
+
+let top next = function
+  | Check.Set_global { global; init } ->
+      let code, next = expr next init in
+      (code @ [ Store_global (Global (Check.Global.index global), Rax) ], next)
+  | Check.Statement s -> statement never next s
 
 let left next () = ([ Jump (Always, Epilogue) ], next)
 
@@ -293,13 +307,14 @@ let lower ({ Check.functions; main } as checked) =
     blocks =
       [ ( Main,
           [ Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.main_locals checked); Zero Rbx ]
-          @ fst (in_order (statement never) 0 main)
+          @ fst (in_order top 0 main)
           @ exit_with 0 );
       ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
       @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Check.traps
       @ List.map (fun f -> (Entry (Defined (Check.function_index f)), kava_function f)) functions;
     messages;
+    globals = Check.main_globals checked;
   }
 
 let number = function Rax -> 0 | Rcx -> 1 | Rdx -> 2 | Rbx -> 3 | Rsp -> 4 | Rbp -> 5 | Rsi -> 6 | Rdi -> 7
@@ -462,6 +477,16 @@ let instruction i =
         byte 0x8d;
         byte (0x05 lor (number reg lsl 3));
         relative_to (Message text)
+    | Load_global (reg, g) ->
+        byte rex_w;
+        byte 0x8b;
+        byte (0x05 lor (number reg lsl 3));
+        relative_to (Global_slot g)
+    | Store_global (g, reg) ->
+        byte rex_w;
+        byte 0x89;
+        byte (0x05 lor (number reg lsl 3));
+        relative_to (Global_slot g)
     | Jump (condition, label) -> jump condition (Inner label)
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
@@ -482,14 +507,16 @@ let here = function
   | Here label -> Some label
   | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
-  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
+  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall ->
       None
 
 let base = 0x400000
-let headers = 64 + 56
+let page = 0x1000
 
-let encode { blocks; messages } =
+let encode { blocks; messages; globals } =
+  let segments = if globals = 0 then 1 else 2 in
+  let headers = 64 + (56 * segments) in
   let encoded = List.map (fun (entry, instrs) -> (entry, List.map (fun i -> (here i, instruction i)) instrs)) blocks in
   let length pieces = List.fold_left (fun total (_, (bytes, _)) -> total + String.length bytes) 0 pieces in
   let starts = Hashtbl.create 64 in
@@ -507,6 +534,8 @@ let encode { blocks; messages } =
          Hashtbl.replace placed text at;
          at + String.length text)
        code_end messages);
+  let total = headers + code_end + String.length (String.concat "" messages) in
+  let globals_at = (total + page - 1) / page * page in
   let code = Buffer.create 4096 in
   List.iter
     (fun (_, pieces) ->
@@ -521,6 +550,7 @@ let encode { blocks; messages } =
         | Callee callee -> Hashtbl.find starts (Entry callee)
         | Inner label -> Hashtbl.find labels label
         | Message t -> Hashtbl.find placed t
+        | Global_slot (Global k) -> globals_at - headers + (8 * k)
       in
       List.iter
         (fun (_, (bytes, target)) ->
@@ -533,7 +563,6 @@ let encode { blocks; messages } =
         pieces)
     encoded;
   List.iter (fun text -> Buffer.add_string code text) messages;
-  let total = headers + Buffer.length code in
   let elf = Buffer.create total in
   let u16 n = Buffer.add_uint16_le elf n in
   let u32 n = Buffer.add_int32_le elf (Int32.of_int n) in
@@ -548,7 +577,7 @@ let encode { blocks; messages } =
   u32 0;
   u16 64;
   u16 56;
-  u16 1;
+  u16 segments;
   u16 64;
   u16 0;
   u16 0;
@@ -559,7 +588,16 @@ let encode { blocks; messages } =
   u64 base;
   u64 total;
   u64 total;
-  u64 0x1000;
+  u64 page;
+  if segments = 2 then (
+    u32 1;
+    u32 6;
+    u64 0;
+    u64 (base + globals_at);
+    u64 (base + globals_at);
+    u64 0;
+    u64 (8 * globals);
+    u64 page);
   Buffer.add_buffer elf code;
   Buffer.contents elf
 

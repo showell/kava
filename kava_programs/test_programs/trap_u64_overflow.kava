@@ -1,4 +1,4 @@
-let top: u64 = 18446744073709551615;
+const top: u64 = 18446744073709551615;
 print_line(top);
-let past: u64 = top + 1;
+const past: u64 = top + 1;
 print_line(past);

@@ -72,8 +72,8 @@ function first_square_above(limit: u64): u64 {
   return limit;
 }
 function sign(n: i32): i32 {
-  let zero: i32 = 0;
-  let one: i32 = 1;
+  const zero: i32 = 0;
+  const one: i32 = 1;
   if (n < zero) {
     return zero - one;
   } else if (n == zero) {
@@ -95,7 +95,7 @@ function root_or_self(n: u8): u8 {
   return n;
 }
 function checked_half(n: u8): u8 {
-  let half: u8 = n / 2;
+  const half: u8 = n / 2;
   expect half + half <= n;
   return half;
 }
@@ -105,20 +105,20 @@ expect twice_u64(4611686018427387904) == 9223372036854775808;
 expect twice_u64(9223372036854775807) == 18446744073709551614;
 expect twice_u32(2000000000) == 4000000000;
 expect twice_u8(100) == 200;
-let i32_zero: i32 = 0;
-let five: i32 = 5;
-let minus_five: i32 = i32_zero - five;
+const i32_zero: i32 = 0;
+const five: i32 = 5;
+const minus_five: i32 = i32_zero - five;
 expect negated(5) == minus_five;
 expect negated(minus_five) == 5;
 expect count_down(200) == 0;
-let big: u64 = 18446744073709551615;
+const big: u64 = 18446744073709551615;
 expect twice_u64(1) < big;
 expect less_one(big) == 18446744073709551614;
 expect seven() == 7;
 expect sum3(100, 50, seven()) == 157;
 expect sum3(seven(), sum3(1, 2, seven()), 2) == 19;
 expect difference(10, 3) == 7;
-let minus_seven: i64 = difference(0, 7);
+const minus_seven: i64 = difference(0, 7);
 expect difference(3, 10) == minus_seven;
 expect second(255, big) == 18446744073709551615;
 expect power(2, 63) == 9223372036854775808;
@@ -131,7 +131,7 @@ expect smaller(3, 9) == 3;
 expect smaller(9, 3) == 3;
 expect first_square_above(50) == 8;
 expect first_square_above(0) == 0;
-let minus_one: i32 = sign(minus_five);
+const minus_one: i32 = sign(minus_five);
 expect minus_one == sign(minus_five);
 expect sign(minus_five) < sign(0);
 expect sign(0) == 0;
@@ -141,16 +141,17 @@ expect root_or_self(49) == 7;
 expect root_or_self(50) == 50;
 expect root_or_self(0) == 0;
 let calls: u32 = 0;
-let many_calls: u32 = 2000;
+const many_calls: u32 = 2000;
 while (calls < many_calls) {
   expect first_square_above(50) == 8;
   expect root_or_self(49) == 7;
   calls = calls + 1;
 }
-let shared: u8 = 9;
+let shared: u8 = 8;
+shared = shared + 1;
 function shares_a_name(n: u8): u8 {
-  let shared: u8 = n;
-  let wide: u64 = 18446744073709551615;
+  const shared: u8 = n;
+  const wide: u64 = 18446744073709551615;
   expect wide > 2;
   return shared;
 }

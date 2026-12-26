@@ -1,6 +1,6 @@
 // A loop never counts as returning: its condition may be false at the start.
 function count(n: u8): u8 {
-  let i: u8 = 0;
+  const i: u8 = 0;
   while (i < n) {
     return i;
   }

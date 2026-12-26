@@ -1,1 +1,1 @@
-kava: refused: this literal has no declared type; give it one with an annotated let (line 4, column 18)
+kava: refused: this literal has no declared type; give it one with an annotated const or let (line 4, column 18)

@@ -1,5 +1,5 @@
 // Steve, 12-26: "full 64-bit i64, trap on overflow"
-let big: i64 = 9223372036854775807;
+const big: i64 = 9223372036854775807;
 print_line(big);
-let past: i64 = big + 1;
+const past: i64 = big + 1;
 print_line(past);

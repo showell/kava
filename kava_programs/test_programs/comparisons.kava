@@ -5,12 +5,12 @@ let wrong: i64 = 0;
 let right: i64 = 0;
 
 // i64
-let i64_small: i64 = 3;
-let i64_big: i64 = 7;
-let i64_also_small: i64 = 3;
-let i64_top: i64 = 9223372036854775807;
-let i64_zero: i64 = 0;
-let i64_least: i64 = i64_zero - i64_top - 1;
+const i64_small: i64 = 3;
+const i64_big: i64 = 7;
+const i64_also_small: i64 = 3;
+const i64_top: i64 = 9223372036854775807;
+const i64_zero: i64 = 0;
+const i64_least: i64 = i64_zero - i64_top - 1;
 expect i64_small < i64_big;
 expect i64_small <= i64_big;
 expect i64_big > i64_small;
@@ -74,12 +74,12 @@ if (i64_small < i64_big) {
 }
 
 // i32
-let i32_small: i32 = 3;
-let i32_big: i32 = 7;
-let i32_also_small: i32 = 3;
-let i32_top: i32 = 2147483647;
-let i32_zero: i32 = 0;
-let i32_least: i32 = i32_zero - i32_top - 1;
+const i32_small: i32 = 3;
+const i32_big: i32 = 7;
+const i32_also_small: i32 = 3;
+const i32_top: i32 = 2147483647;
+const i32_zero: i32 = 0;
+const i32_least: i32 = i32_zero - i32_top - 1;
 expect i32_small < i32_big;
 expect i32_small <= i32_big;
 expect i32_big > i32_small;
@@ -143,11 +143,11 @@ if (i32_small < i32_big) {
 }
 
 // u64
-let u64_small: u64 = 3;
-let u64_big: u64 = 7;
-let u64_also_small: u64 = 3;
-let u64_top: u64 = 18446744073709551615;
-let u64_least: u64 = 0;
+const u64_small: u64 = 3;
+const u64_big: u64 = 7;
+const u64_also_small: u64 = 3;
+const u64_top: u64 = 18446744073709551615;
+const u64_least: u64 = 0;
 expect u64_small < u64_big;
 expect u64_small <= u64_big;
 expect u64_big > u64_small;
@@ -212,11 +212,11 @@ if (u64_small < u64_big) {
 }
 
 // u32
-let u32_small: u32 = 3;
-let u32_big: u32 = 7;
-let u32_also_small: u32 = 3;
-let u32_top: u32 = 4294967295;
-let u32_least: u32 = 0;
+const u32_small: u32 = 3;
+const u32_big: u32 = 7;
+const u32_also_small: u32 = 3;
+const u32_top: u32 = 4294967295;
+const u32_least: u32 = 0;
 expect u32_small < u32_big;
 expect u32_small <= u32_big;
 expect u32_big > u32_small;
@@ -281,11 +281,11 @@ if (u32_small < u32_big) {
 }
 
 // u8
-let u8_small: u8 = 3;
-let u8_big: u8 = 7;
-let u8_also_small: u8 = 3;
-let u8_top: u8 = 255;
-let u8_least: u8 = 0;
+const u8_small: u8 = 3;
+const u8_big: u8 = 7;
+const u8_also_small: u8 = 3;
+const u8_top: u8 = 255;
+const u8_least: u8 = 0;
 expect u8_small < u8_big;
 expect u8_small <= u8_big;
 expect u8_big > u8_small;
@@ -350,8 +350,8 @@ if (u8_small < u8_big) {
 }
 
 // if, else and else if: each arm taken once
-let a: i64 = 3;
-let b: i64 = 7;
+const a: i64 = 3;
+const b: i64 = 7;
 let taken: i64 = 0;
 if (a < b) {
   taken = taken + 1;
@@ -385,9 +385,9 @@ expect taken == 5;
 
 // a loop on each relation
 let n: i64 = 0;
-let n_three: i64 = 3;
-let n_four: i64 = 4;
-let n_five: i64 = 5;
+const n_three: i64 = 3;
+const n_four: i64 = 4;
+const n_five: i64 = 5;
 while (n < n_three) {
   n = n + 1;
 }
@@ -413,13 +413,13 @@ while (n == n_four) {
 }
 expect n == 5;
 let count: u32 = 0;
-let three: u32 = 3;
+const three: u32 = 3;
 while (count < three) {
   count = count + 1;
 }
 expect count == 3;
 let i: i64 = 0;
-let ten: i64 = 10;
+const ten: i64 = 10;
 let evens: i64 = 0;
 while (i < ten) {
   if (i % 2 == 0) {
