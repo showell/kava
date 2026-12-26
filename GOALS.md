@@ -14,7 +14,10 @@ the VM's opcodes). Steve, 12-26:
   as soon as your parser hits a keyword that we don't recognize."). Each
   has its hand-written expected outcome beside it: today a refusal at its
   first unrecognized keyword, and its output once the columns it needs
-  land. The playground stays flat.
+  land. The playground stays flat. ticking_clock and fractal_tree need
+  kava's math library; how a program gets a library is designed when their
+  column needs it (kava-compiler pasted it in front with a `.program`
+  recipe, which stays behind).
 - **Benchmarks.** "We will eventually run benchmarks against Roc. Do not
   invest in anything benchmark-related until we pass major correctness
   milestones." That holds for folders too: there is none for benchmarks.
