@@ -170,7 +170,9 @@ with 8 as a caution"):
   lint, each program beside its oracles, and every column program on the
   three targets against its hand-written output. There are no tiers, no
   stamps and no required lines in a commit message, which says what
-  changed and why.
+  changed and why. Every gate result reported to
+  Steve carries the gate's wall time (12-26: "develop the habit of
+  reporting gate wall time to me").
 - **Work on main** (12-26: "Always work on master by default."; then,
   on GitHub's default branch: "you can keep it main, I don't really
   care. I forgot GH changed the default.").
