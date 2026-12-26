@@ -8,6 +8,7 @@ type global = Depth | Global of int
 type instr =
   | I32_const of Int32.t
   | I64_const of Int64.t
+  | Array_reference of int
   | Local_get of int
   | Local_set of int
   | Local_tee of int
@@ -40,8 +41,11 @@ type instr =
   | I32_and
   | I32_wrap_i64
   | I32_eqz
+  | I32_mul
   | I32_store of int
   | I32_store8
+  | I64_load of int
+  | I64_store of int
   | Call of func
   | Drop
   | Select
@@ -63,6 +67,7 @@ let when_true body = If (body, [])
 type wasm_module = {
   main : body;
   globals : int;
+  arrays : int list;
   functions : (int * kava_function) list;
   digit_routines : ((Check.signedness * channel) * body) list;
   trap_routines : (Check.trap * body) list;
@@ -150,11 +155,27 @@ let binary a integer operator =
   in
   [ Local_set b; Local_set a ] @ body @ [ Local_get result ]
 
+let reference = function
+  | Check.Local_held local -> [ Local_get (Check.Array_local.index local) ]
+  | Check.Global_held global -> [ Array_reference (Check.Array_global.index global) ]
+
+let address held = reference held @ [ I32_wrap_i64 ]
+let header_bytes = 8
+let element_bytes = 8
+let element held index = address held @ [ Local_get index; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add ]
+
+let within held index =
+  [ Local_get index ] @ address held @ [ I64_load 0; I64_ge_u; when_true [ Call (Own (Trap Check.Index_out_of_bounds)) ] ]
+
 let rec operand a = function
   | Check.Constant value -> [ I64_const (bits value) ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
-  | Check.Call { func; arguments } -> List.concat_map (expr a) arguments @ [ Call (Kava (Check.Func.index func)) ]
+  | Check.Call { func; arguments } -> List.concat_map (argument a) arguments @ [ Call (Kava (Check.Func.index func)) ]
+  | Check.Index { held; index } -> arithmetic a index @ [ Local_set a ] @ within held a @ element held a @ [ I64_load header_bytes ]
+  | Check.Length held -> address held @ [ I64_load 0 ]
+
+and argument a = function Check.Integer_argument e -> expr a e | Check.Array_argument held -> reference held
 
 and arithmetic a = function
   | Check.Operand o -> operand a o
@@ -196,10 +217,15 @@ let rec step returning messages a = function
   | Check.If { condition; chosen; otherwise } ->
       comparison a condition
       @ [ If (List.concat_map (step returning messages a) chosen, List.concat_map (step returning messages a) otherwise) ]
-  | Check.Run { func; arguments } -> List.concat_map (expr a) arguments @ [ Call (Kava (Check.Func.index func)) ]
+  | Check.Run { func; arguments } -> List.concat_map (argument a) arguments @ [ Call (Kava (Check.Func.index func)) ]
   | Check.Return r -> returning a r
   | Check.Print_line e -> expr a e @ [ Call (Own (Digits (Check.signedness (Check.expr_integer e), Line))) ]
   | Check.Assign { local; value } -> store a local value
+  | Check.Assign_index { held; index; value } ->
+      arithmetic a index @ expr a value
+      @ [ Local_set (a + 1); Local_set a ]
+      @ within held a @ element held a
+      @ [ Local_get (a + 1); I64_store header_bytes ]
   | Check.Expect { at; relation; actual; expected } ->
       let integer = Check.arithmetic_integer actual in
       let shown local = [ Local_get local; Call (Own (Digits (Check.signedness integer, Bare))) ] in
@@ -292,6 +318,11 @@ let kava_function messages f =
 
 let top messages a = function
   | Check.Set_global { global; init } -> expr a init @ [ Global_set (Global (Check.Global.index global)) ]
+  | Check.Set_array_global { global; first; rest } ->
+      let held = Check.Global_held global in
+      let items = first :: rest in
+      address held @ [ I64_const (Int64.of_int (List.length items)); I64_store 0 ]
+      @ List.concat (List.mapi (fun k item -> address held @ expr a item @ [ I64_store (header_bytes + (element_bytes * k)) ]) items)
   | Check.Statement s -> statement never messages a s
 
 let lower ({ Check.functions; main } as checked) =
@@ -301,6 +332,7 @@ let lower ({ Check.functions; main } as checked) =
     main =
       { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (top messages a) main };
     globals = Check.main_globals checked;
+    arrays = Check.main_arrays checked;
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
@@ -354,11 +386,11 @@ let position wanted items =
   go 0 items
 
 
-let rec instr index bytes =
+let rec instr array_at index bytes =
   let byte n = Buffer.add_char bytes (Char.chr n) in
   let block kind body =
     byte kind;
-    List.iter (instr index bytes) body
+    List.iter (instr array_at index bytes) body
   in
   function
   | I32_const n ->
@@ -367,6 +399,9 @@ let rec instr index bytes =
   | I64_const n ->
       byte 0x42;
       signed64 bytes n
+  | Array_reference k ->
+      byte 0x42;
+      signed64 bytes (Int64.of_int (array_at k))
   | Local_get i ->
       byte 0x20;
       unsigned bytes i
@@ -409,6 +444,15 @@ let rec instr index bytes =
   | I32_and -> byte 0x71
   | I32_wrap_i64 -> byte 0xa7
   | I32_eqz -> byte 0x45
+  | I32_mul -> byte 0x6c
+  | I64_load offset ->
+      byte 0x29;
+      unsigned bytes 3;
+      unsigned bytes offset
+  | I64_store offset ->
+      byte 0x37;
+      unsigned bytes 3;
+      unsigned bytes offset
   | I32_store offset ->
       byte 0x36;
       unsigned bytes 2;
@@ -472,17 +516,27 @@ let functype bytes (params, results) =
   vector bytes params (fun b t -> Buffer.add_char b (valtype t));
   vector bytes results (fun b t -> Buffer.add_char b (valtype t))
 
-let function_body index bytes { locals; code } =
+let function_body array_at index bytes { locals; code } =
   let content = Buffer.create 64 in
   vector content locals (fun b t ->
       unsigned b 1;
       Buffer.add_char b (valtype t));
-  List.iter (instr index content) code;
+  List.iter (instr array_at index content) code;
   Buffer.add_char content '\x0b';
   unsigned bytes (Buffer.length content);
   Buffer.add_buffer bytes content
 
-let encode { main; globals; functions; digit_routines; trap_routines; messages } =
+let array_places messages arrays =
+  let messages_end = Int32.to_int message_at + String.length (String.concat "" messages) in
+  let first = (messages_end + 7) / 8 * 8 in
+  let places, data_end =
+    List.fold_left (fun (places, at) length -> (at :: places, at + header_bytes + (element_bytes * length))) ([], first) arrays
+  in
+  (data_end, List.rev places)
+
+let encode { main; globals; arrays; functions; digit_routines; trap_routines; messages } =
+  let data_end, places = array_places messages arrays in
+  let array_at k = List.nth places k in
   let defined =
     [ Start ]
     @ List.map (fun (c, _) -> Routine (Digits c)) digit_routines
@@ -517,7 +571,6 @@ let encode { main; globals; functions; digit_routines; trap_routines; messages }
           unsigned b (type_index (import_signature i))));
   section out 3 (fun b ->
       vector b defined (fun b d -> unsigned b (type_index (defined_signature functions d))));
-  let data_end = Int32.to_int message_at + String.length (String.concat "" messages) in
   section out 5 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
@@ -527,18 +580,18 @@ let encode { main; globals; functions; digit_routines; trap_routines; messages }
           let kind, zero = match g with Depth -> (I32, I32_const 0l) | Global _ -> (I64, I64_const 0L) in
           Buffer.add_char b (valtype kind);
           Buffer.add_char b '\x01';
-          instr index b zero;
+          instr array_at index b zero;
           Buffer.add_char b '\x0b'));
   section out 7 (fun b ->
       vector b [ ("_start", '\x00', defined_index Start); ("memory", '\x02', 0) ] (fun b (field, kind, i) ->
           name b field;
           Buffer.add_char b kind;
           unsigned b i));
-  section out 10 (fun b -> vector b (List.map body defined) (function_body index));
+  section out 10 (fun b -> vector b (List.map body defined) (function_body array_at index));
   section out 11 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
-      instr index b (I32_const message_at);
+      instr array_at index b (I32_const message_at);
       Buffer.add_char b '\x0b';
       name b (String.concat "" messages));
   Buffer.contents out

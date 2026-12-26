@@ -30,6 +30,7 @@ type condition =
   | Below_or_equal
 type slot = Slot of int
 type global_slot = Global of int
+type memory = Length_at of reg | Element_at of reg * reg
 
 type instr =
   | Mov_imm of reg * Int64.t
@@ -39,6 +40,10 @@ type instr =
   | Store of slot * reg
   | Load_global of reg * global_slot
   | Store_global of global_slot * reg
+  | Lea_array of reg * int
+  | Load_memory of reg * memory
+  | Store_memory of memory * reg
+  | Cmp_memory of reg * memory
   | Add of reg * reg
   | Sub of reg * reg
   | Imul of reg * reg
@@ -69,10 +74,12 @@ type instr =
   | Syscall
 
 type entry = Main | Entry of callee
-type program = { blocks : (entry * instr list) list; messages : string list; globals : int }
-type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot
+type program = { blocks : (entry * instr list) list; messages : string list; globals : int; arrays : int list }
+type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot | Array_place of int
 
 let buffer_bytes = 32
+let header_bytes = 8
+let element_bytes = 8
 
 let slot local = Slot (Check.Local.index local)
 
@@ -85,15 +92,30 @@ let bits = function
 
 let pair left right = left @ [ Push Rax ] @ right @ [ Mov (Rcx, Rax); Pop Rax ]
 
+let reference reg = function
+  | Check.Local_held local -> Load (reg, Slot (Check.Array_local.index local))
+  | Check.Global_held global -> Lea_array (reg, Check.Array_global.index global)
+
+let within index held =
+  [ reference Rdx held; Cmp_memory (index, Length_at Rdx); Trap_if (Above_or_equal, Check.Index_out_of_bounds) ]
+
 let rec operand next = function
   | Check.Constant value -> ([ Mov_imm (Rax, bits value) ], next)
   | Check.Read local -> ([ Load (Rax, slot local) ], next)
   | Check.Read_global global -> ([ Load_global (Rax, Global (Check.Global.index global)) ], next)
   | Check.Call { func; arguments } -> invoke next (Check.Func.index func) arguments
+  | Check.Index { held; index } ->
+      let code, next = arithmetic next index in
+      (code @ [ Mov (Rcx, Rax) ] @ within Rcx held @ [ Load_memory (Rax, Element_at (Rdx, Rcx)) ], next)
+  | Check.Length held -> ([ reference Rdx held; Load_memory (Rax, Length_at Rdx) ], next)
+
+and argument next = function
+  | Check.Integer_argument e -> expr next e
+  | Check.Array_argument held -> ([ reference Rax held ], next)
 
 and invoke next index arguments =
-  let pushed (code, next) argument =
-    let more, next = expr next argument in
+  let pushed (code, next) given =
+    let more, next = argument next given in
     (code @ more @ [ Push Rax ], next)
   in
   let code, next = List.fold_left pushed ([], next) arguments in
@@ -209,6 +231,10 @@ let rec step returning next = function
       let code, next = expr next e in
       (code @ [ Call (Routine (Digits (Check.signedness (Check.expr_integer e), Line))) ], next)
   | Check.Assign { local; value } -> store next local value
+  | Check.Assign_index { held; index; value } ->
+      let index, next = arithmetic next index in
+      let value, next = expr next value in
+      (pair index value @ within Rax held @ [ Store_memory (Element_at (Rdx, Rax), Rcx) ], next)
   | Check.Expect { at; relation; actual; expected } ->
       let integer = Check.arithmetic_integer actual in
       let k = next in
@@ -246,6 +272,19 @@ let top next = function
   | Check.Set_global { global; init } ->
       let code, next = expr next init in
       (code @ [ Store_global (Global (Check.Global.index global), Rax) ], next)
+  | Check.Set_array_global { global; first; rest } ->
+      let k = Check.Array_global.index global in
+      let items = first :: rest in
+      let stored, next =
+        in_order
+          (fun next (j, item) ->
+            let code, next = expr next item in
+            (code @ [ Lea_array (Rdx, k); Mov_imm (Rcx, Int64.of_int j); Store_memory (Element_at (Rdx, Rcx), Rax) ], next))
+          next
+          (List.mapi (fun j item -> (j, item)) items)
+      in
+      ( [ Lea_array (Rdx, k); Mov_imm (Rax, Int64.of_int (List.length items)); Store_memory (Length_at Rdx, Rax) ] @ stored,
+        next )
   | Check.Statement s -> statement never next s
 
 let left next () = ([ Jump (Always, Epilogue) ], next)
@@ -284,6 +323,10 @@ let channels = [ (Check.Signed, Line); (Check.Unsigned, Line); (Check.Signed, Ba
 
 let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
+let parameter_slot = function
+  | Check.Integer_parameter local -> slot local
+  | Check.Array_parameter local -> Slot (Check.Array_local.index local)
+
 let kava_function f =
   let parameters = Check.function_parameters f in
   let body =
@@ -296,7 +339,7 @@ let kava_function f =
   ]
   @ List.concat
       (List.mapi
-         (fun k local -> [ Load_argument (Rax, List.length parameters - 1 - k); Store (slot local, Rax) ])
+         (fun k parameter -> [ Load_argument (Rax, List.length parameters - 1 - k); Store (parameter_slot parameter, Rax) ])
          parameters)
   @ body
   @ [ Here Epilogue; Dec Rbx; Mov (Rsp, Rbp); Pop Rbp; Ret ]
@@ -315,6 +358,7 @@ let lower ({ Check.functions; main } as checked) =
       @ List.map (fun f -> (Entry (Defined (Check.function_index f)), kava_function f)) functions;
     messages;
     globals = Check.main_globals checked;
+    arrays = Check.main_arrays checked;
   }
 
 let number = function Rax -> 0 | Rcx -> 1 | Rdx -> 2 | Rbx -> 3 | Rsp -> 4 | Rbp -> 5 | Rsi -> 6 | Rdi -> 7
@@ -358,6 +402,18 @@ let instruction i =
     byte op;
     byte (0x85 lor (number reg lsl 3));
     int32 (-8 * (s + 1))
+  in
+  let addressed op reg memory =
+    byte rex_w;
+    byte op;
+    byte (0x44 lor (number reg lsl 3));
+    match memory with
+    | Length_at base ->
+        byte (0x20 lor number base);
+        byte 0
+    | Element_at (base, index) ->
+        byte (0xc0 lor (number index lsl 3) lor number base);
+        byte header_bytes
   in
   let relative_to place =
     int32 0;
@@ -487,6 +543,20 @@ let instruction i =
         byte 0x89;
         byte (0x05 lor (number reg lsl 3));
         relative_to (Global_slot g)
+    | Lea_array (reg, k) ->
+        byte rex_w;
+        byte 0x8d;
+        byte (0x05 lor (number reg lsl 3));
+        relative_to (Array_place k)
+    | Load_memory (reg, memory) ->
+        addressed 0x8b reg memory;
+        None
+    | Store_memory (memory, reg) ->
+        addressed 0x89 reg memory;
+        None
+    | Cmp_memory (reg, memory) ->
+        addressed 0x3b reg memory;
+        None
     | Jump (condition, label) -> jump condition (Inner label)
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
@@ -507,15 +577,20 @@ let here = function
   | Here label -> Some label
   | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
-  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Jump _ | Trap_if _ | Call _ | Ret
+  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
+  | Store_memory _ | Cmp_memory _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall ->
       None
 
 let base = 0x400000
 let page = 0x1000
 
-let encode { blocks; messages; globals } =
-  let segments = if globals = 0 then 1 else 2 in
+let encode { blocks; messages; globals; arrays } =
+  let array_starts, memory =
+    List.fold_left (fun (starts, at) length -> (at :: starts, at + header_bytes + (element_bytes * length))) ([], 8 * globals) arrays
+  in
+  let array_starts = List.rev array_starts in
+  let segments = if memory = 0 then 1 else 2 in
   let headers = 64 + (56 * segments) in
   let encoded = List.map (fun (entry, instrs) -> (entry, List.map (fun i -> (here i, instruction i)) instrs)) blocks in
   let length pieces = List.fold_left (fun total (_, (bytes, _)) -> total + String.length bytes) 0 pieces in
@@ -551,6 +626,7 @@ let encode { blocks; messages; globals } =
         | Inner label -> Hashtbl.find labels label
         | Message t -> Hashtbl.find placed t
         | Global_slot (Global k) -> globals_at - headers + (8 * k)
+        | Array_place k -> globals_at - headers + List.nth array_starts k
       in
       List.iter
         (fun (_, (bytes, target)) ->
@@ -596,7 +672,7 @@ let encode { blocks; messages; globals } =
     u64 (base + globals_at);
     u64 (base + globals_at);
     u64 0;
-    u64 (8 * globals);
+    u64 memory;
     u64 page);
   Buffer.add_buffer elf code;
   Buffer.contents elf

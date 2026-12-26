@@ -17,6 +17,9 @@ decisions themselves live in WORKING.md.
   JavaScript number.
 - **Overflow and division by zero trap**: Rust's debug builds, Zig's safe
   modes and Roc. Arithmetic never wraps silently.
+- **Arrays, `i64[]`**: TypeScript's spelling for the type and JavaScript's for
+  the literal, `.length` and `a[i]`. An index out of bounds traps, as in Rust,
+  Go and Java; JavaScript's `undefined` has no place in kava.
 - **`expect`**: Roc's `expect`, a check that ends the program with what
   it got and what it wanted.
 - **A function sees the top-level consts above it, and nothing else of

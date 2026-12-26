@@ -1,0 +1,2 @@
+const a: i64[] = [];
+print_line(a.length);

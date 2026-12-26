@@ -4,6 +4,10 @@ type op =
   | Store of int
   | Load_global of int
   | Store_global of int
+  | New_array of { index : int; count : int }
+  | Index_array
+  | Store_index
+  | Array_length
   | Add of Check.integer
   | Subtract of Check.integer
   | Multiply of Check.integer
@@ -19,7 +23,7 @@ type op =
 
 type leaves = Leaves_value | Leaves_nothing
 type body = { arguments : int; leaves : leaves; slots : int; ops : op list }
-type code = { functions : body list; main : body; globals : int }
+type code = { functions : body list; main : body; globals : int; arrays : int }
 type undecodable = { at_byte : int }
 type outcome = Finished of string | Trapped of string * Check.trap | Failed of string * string
 
@@ -72,11 +76,19 @@ let op_of operator integer =
   | Check.Divide -> Divide integer
   | Check.Remainder -> Remainder integer
 
+let reference = function
+  | Check.Local_held local -> [ Load (Check.Array_local.index local) ]
+  | Check.Global_held global -> [ Push (Int64.of_int (Check.Array_global.index global)) ]
+
 let rec operand = function
   | Check.Constant value -> [ Push (bits value) ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
-  | Check.Call { func; arguments } -> List.concat_map expr arguments @ [ Call (Check.Func.index func) ]
+  | Check.Call { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
+  | Check.Index { held; index } -> reference held @ arithmetic index @ [ Index_array ]
+  | Check.Length held -> reference held @ [ Array_length ]
+
+and argument = function Check.Integer_argument e -> expr e | Check.Array_argument held -> reference held
 
 and arithmetic = function
   | Check.Operand o -> operand o
@@ -107,9 +119,10 @@ let rec step returning = function
             } ]
   | Check.Print_line e -> expr e @ [ Print_line (Check.expr_integer e) ]
   | Check.Assign { local; value } -> store local value
+  | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
   | Check.Expect { at; relation; actual; expected } ->
       arithmetic actual @ arithmetic expected @ [ Expect { integer = Check.arithmetic_integer actual; relation; at } ]
-  | Check.Run { func; arguments } -> List.concat_map expr arguments @ [ Call (Check.Func.index func) ]
+  | Check.Run { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
   | Check.Return r -> returning r
 
 let looped returning = function
@@ -129,6 +142,9 @@ let never (n : Check.nothing) = match n with _ -> .
 
 let top = function
   | Check.Set_global { global; init } -> expr init @ [ Store_global (Check.Global.index global) ]
+  | Check.Set_array_global { global; first; rest } ->
+      List.concat_map expr (first :: rest)
+      @ [ New_array { index = Check.Array_global.index global; count = 1 + List.length rest } ]
   | Check.Statement s -> statement never s
 
 let lower ({ Check.functions; main } as checked) =
@@ -146,6 +162,7 @@ let lower ({ Check.functions; main } as checked) =
     main =
       { arguments = 0; leaves = Leaves_nothing; slots = Check.main_locals checked; ops = List.concat_map top main };
     globals = Check.main_globals checked;
+    arrays = List.length (Check.main_arrays checked);
   }
 
 let u32 bytes n = Buffer.add_int32_le bytes (Int32.of_int n)
@@ -168,6 +185,13 @@ let rec encode_ops bytes ops =
       | Store_global g ->
           Buffer.add_char bytes '\017';
           u32 bytes g
+      | New_array { index; count } ->
+          Buffer.add_char bytes '\018';
+          u32 bytes index;
+          u32 bytes count
+      | Index_array -> Buffer.add_char bytes '\019'
+      | Store_index -> Buffer.add_char bytes '\020'
+      | Array_length -> Buffer.add_char bytes '\021'
       | Add w ->
           Buffer.add_char bytes '\004';
           Buffer.add_char bytes (type_byte w)
@@ -223,9 +247,10 @@ let encode_body bytes { arguments; leaves; slots; ops } =
   u32 bytes slots;
   counted bytes ops
 
-let encode { functions; main; globals } =
+let encode { functions; main; globals; arrays } =
   let bytes = Buffer.create 256 in
   u32 bytes globals;
+  u32 bytes arrays;
   u32 bytes (List.length functions);
   List.iter (encode_body bytes) functions;
   encode_body bytes main;
@@ -237,7 +262,7 @@ let ( let* ) = Result.bind
 type reach = Falls of int | Ends
 type role = In_main | In_valued | In_void
 
-let rec depth_after ~slots ~globals ~arities ~results ~role depth ops =
+let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
   match ops with
   | [] -> Some (Falls depth)
   | op :: rest -> (
@@ -248,6 +273,11 @@ let rec depth_after ~slots ~globals ~arities ~results ~role depth ops =
         | Store s -> if s < slots && depth >= 1 then Some (Falls (depth - 1)) else None
         | Load_global g -> if g < globals then Some (Falls (depth + 1)) else None
         | Store_global g -> if g < globals && depth >= 1 then Some (Falls (depth - 1)) else None
+        | New_array { index; count } ->
+            if index < arrays && count >= 1 && depth >= count then Some (Falls (depth - count)) else None
+        | Index_array -> if depth >= 2 then Some (Falls (depth - 1)) else None
+        | Store_index -> if depth >= 3 then Some (Falls (depth - 3)) else None
+        | Array_length -> if depth >= 1 then Some (Falls depth) else None
         | Add (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
         | Subtract (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
         | Multiply (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
@@ -266,8 +296,8 @@ let rec depth_after ~slots ~globals ~arities ~results ~role depth ops =
             if depth < 2 then None
             else
               match
-                ( depth_after ~slots ~globals ~arities ~results ~role (depth - 2) chosen,
-                  depth_after ~slots ~globals ~arities ~results ~role (depth - 2) otherwise )
+                ( depth_after ~slots ~globals ~arrays ~arities ~results ~role (depth - 2) chosen,
+                  depth_after ~slots ~globals ~arrays ~arities ~results ~role (depth - 2) otherwise )
               with
               | Some (Falls a), Some (Falls b) -> if a = b then Some (Falls a) else None
               | Some Ends, Some (Falls b) -> Some (Falls b)
@@ -275,13 +305,13 @@ let rec depth_after ~slots ~globals ~arities ~results ~role depth ops =
               | Some Ends, Some Ends -> Some Ends
               | Some _, None | None, Some _ | None, None -> None)
         | While { integer = _; relation = _; test; body } -> (
-            match (depth_after ~slots ~globals ~arities ~results ~role depth test, depth_after ~slots ~globals ~arities ~results ~role depth body) with
+            match (depth_after ~slots ~globals ~arrays ~arities ~results ~role depth test, depth_after ~slots ~globals ~arrays ~arities ~results ~role depth body) with
             | Some (Falls t), Some (Falls b) -> if t = depth + 2 && b = depth then Some (Falls depth) else None
             | Some (Falls t), Some Ends -> if t = depth + 2 then Some (Falls depth) else None
             | Some Ends, Some _ | Some _, None | None, Some _ | None, None -> None)
       in
       match (next, rest) with
-      | Some (Falls depth), _ -> depth_after ~slots ~globals ~arities ~results ~role depth rest
+      | Some (Falls depth), _ -> depth_after ~slots ~globals ~arrays ~arities ~results ~role depth rest
       | Some Ends, [] -> Some Ends
       | Some Ends, _ :: _ | None, _ -> None)
 
@@ -316,6 +346,13 @@ let read bytes =
       | '\003' -> indexed (fun n -> Store n)
       | '\016' -> indexed (fun n -> Load_global n)
       | '\017' -> indexed (fun n -> Store_global n)
+      | '\018' ->
+          let* index = u32_at (i + 1) in
+          let* count = u32_at (i + 5) in
+          if i + 9 > stop then Error { at_byte = i } else ops (i + 9) stop (New_array { index; count } :: acc)
+      | '\019' -> ops (i + 1) stop (Index_array :: acc)
+      | '\020' -> ops (i + 1) stop (Store_index :: acc)
+      | '\021' -> ops (i + 1) stop (Array_length :: acc)
       | '\004' -> sized (fun w -> Add w)
       | '\005' -> sized (fun integer -> Print_line integer)
       | '\006' -> sized (fun w -> Subtract w)
@@ -359,7 +396,8 @@ let read bytes =
       Ok (found, i + 4 + size)
   in
   let* globals = u32_at 0 in
-  let* count = u32_at 4 in
+  let* arrays = u32_at 4 in
+  let* count = u32_at 8 in
   let body i =
     let* arguments = u32_at i in
     let* flag = u32_at (i + 4) in
@@ -374,7 +412,7 @@ let read bytes =
       let* found, after = body i in
       functions after (left - 1) (found :: acc)
   in
-  let* functions, after = functions 8 count [] in
+  let* functions, after = functions 12 count [] in
   let* (main_at, main), after = body after in
   if after <> length then Error { at_byte = after }
   else if main.arguments <> 0 || main.leaves <> Leaves_nothing then Error { at_byte = main_at }
@@ -388,7 +426,7 @@ let read bytes =
            functions)
     in
     let fits ~role ~endings (at, { arguments = _; leaves = _; slots; ops }) =
-      match depth_after ~slots ~globals ~arities ~results ~role 0 ops with
+      match depth_after ~slots ~globals ~arrays ~arities ~results ~role 0 ops with
       | Some reach when List.mem reach endings -> Ok ()
       | Some _ | None -> Error { at_byte = at }
     in
@@ -404,7 +442,7 @@ let read bytes =
     in
     let* () = all functions in
     let* () = fits ~role:In_main ~endings:[ Falls 0 ] (main_at, main) in
-    Ok { functions = List.map snd functions; main; globals }
+    Ok { functions = List.map snd functions; main; globals; arrays }
 
 exception Trap of Check.trap
 exception Returned of Int64.t
@@ -484,11 +522,23 @@ let text integer value =
   | Check.Unsigned -> Printf.sprintf "%Lu" value
   | Check.Signed -> Int64.to_string value
 
-let execute { functions; main; globals } =
+let execute { functions; main; globals; arrays } =
   let functions = Array.of_list functions in
   let globals = Array.make globals 0L in
+  let heap = Array.make arrays None in
   let printed = Buffer.create 64 in
   let stuck () = failwith "kava_vm: an op found too few values on the stack" in
+  let entry reference =
+    let made =
+      if Int64.compare reference 0L >= 0 && Int64.compare reference (Int64.of_int arrays) < 0 then heap.(Int64.to_int reference)
+      else None
+    in
+    match made with Some elements -> elements | None -> failwith "kava_vm: a reference to no array"
+  in
+  let within elements index =
+    if Int64.unsigned_compare index (Int64.of_int (Array.length elements)) >= 0 then raise (Trap Check.Index_out_of_bounds)
+    else Int64.to_int index
+  in
   let rec run depth frame stack = function
     | [] -> stack
     | op :: ops -> run depth frame (step depth frame stack op) ops
@@ -507,6 +557,31 @@ let execute { functions; main; globals } =
         | value :: stack ->
             frame.(slot) <- value;
             stack
+        | [] -> stuck ())
+    | New_array { index; count } ->
+        let rec take left items stack =
+          if left = 0 then (items, stack)
+          else match stack with value :: stack -> take (left - 1) (value :: items) stack | [] -> stuck ()
+        in
+        let items, stack = take count [] stack in
+        heap.(index) <- Some (Array.of_list items);
+        stack
+    | Index_array -> (
+        match stack with
+        | index :: reference :: stack ->
+            let elements = entry reference in
+            elements.(within elements index) :: stack
+        | [ _ ] | [] -> stuck ())
+    | Store_index -> (
+        match stack with
+        | value :: index :: reference :: stack ->
+            let elements = entry reference in
+            elements.(within elements index) <- value;
+            stack
+        | [ _; _ ] | [ _ ] | [] -> stuck ())
+    | Array_length -> (
+        match stack with
+        | reference :: stack -> Int64.of_int (Array.length (entry reference)) :: stack
         | [] -> stuck ())
     | Add integer -> binary stack (add integer)
     | Subtract integer -> binary stack (subtract integer)

@@ -18,11 +18,25 @@ module Global : sig
   val index : t -> int
 end
 
+module Array_local : sig
+  type t
+
+  val index : t -> int
+end
+
+module Array_global : sig
+  type t
+
+  val index : t -> int
+end
+
+type parameter = Integer_parameter of Local.t | Array_parameter of Array_local.t
+
 module Func : sig
   type 'gives t
 
   val index : 'gives t -> int
-  val parameters : 'gives t -> Local.t list
+  val parameters : 'gives t -> parameter list
 end
 
 module U8 : sig
@@ -56,8 +70,16 @@ val value_text : value -> string
 type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 type position = { line : int; column : int }
+type held = Local_held of Array_local.t | Global_held of Array_global.t
 
-type operand = Constant of value | Read of Local.t | Read_global of Global.t | Call of { func : integer Func.t; arguments : expr list }
+type operand =
+  | Constant of value
+  | Read of Local.t
+  | Read_global of Global.t
+  | Call of { func : integer Func.t; arguments : argument list }
+  | Index of { held : held; index : arithmetic }
+  | Length of held
+and argument = Integer_argument of expr | Array_argument of held
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
@@ -67,9 +89,10 @@ type nothing = |
 type 'returns step =
   | Print_line of expr
   | Assign of { local : Local.t; value : expr }
+  | Assign_index of { held : held; index : arithmetic; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
   | If of { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list }
-  | Run of { func : unit Func.t; arguments : expr list }
+  | Run of { func : unit Func.t; arguments : argument list }
   | Return of 'returns
 
 type piece = Text of string | Got | Expected
@@ -85,9 +108,12 @@ type 'returns statement =
 type func =
   | Valued of { id : integer Func.t; body : expr statement list }
   | Void of { id : unit Func.t; body : unit statement list }
-type top = Set_global of { global : Global.t; init : expr } | Statement of nothing statement
+type top =
+  | Set_global of { global : Global.t; init : expr }
+  | Set_array_global of { global : Array_global.t; first : expr; rest : expr list }
+  | Statement of nothing statement
 type checked = { functions : func list; main : top list }
-type trap = Overflow of integer | Division_by_zero | Call_too_deep
+type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds
 
 val traps : trap list
 val trap_text : trap -> string
@@ -97,6 +123,8 @@ val expect_message : position -> relation -> piece list
 val depth_limit : int
 val arithmetic_integer : arithmetic -> integer
 val expr_integer : expr -> integer
+
+type kind = Integer_kind | Array_kind
 
 type refusal =
   | Unknown_name of Parse.name
@@ -119,13 +147,17 @@ type refusal =
   | Return_outside_function of Parse.position
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
+  | Kind_mismatch of { at : Parse.position; wanted : kind }
+  | Array_binding of Parse.name
+  | Array_gives of { at : Parse.name; wanted : integer }
 
 val refusal_text : refusal -> string
 
 val texts : checked -> string list
 val main_locals : checked -> int
 val main_globals : checked -> int
+val main_arrays : checked -> int list
 val function_index : func -> int
-val function_parameters : func -> Local.t list
+val function_parameters : func -> parameter list
 val function_locals : func -> int
 val run : Parse.program -> (checked, refusal) result

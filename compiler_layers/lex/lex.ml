@@ -21,6 +21,9 @@ type punctuation =
   | Close_paren
   | Open_brace
   | Close_brace
+  | Open_bracket
+  | Close_bracket
+  | Dot
 
 module Magnitude : sig
   type t
@@ -60,6 +63,7 @@ type refusal =
   | Unexpected_character of char * position
   | Integer_too_large of position
   | Leading_zero of position
+  | Decimal of position
 
 let punctuation_text = function
   | Equals -> "="
@@ -82,6 +86,9 @@ let punctuation_text = function
   | Close_paren -> ")"
   | Open_brace -> "{"
   | Close_brace -> "}"
+  | Open_bracket -> "["
+  | Close_bracket -> "]"
+  | Dot -> "."
 
 let type_word_text = function
   | U8_word -> "u8"
@@ -116,6 +123,7 @@ let refusal_text = function
   | Unexpected_character (c, at) -> refused_at (Printf.sprintf "the character `%s` is not in kava" (Char.escaped c)) at
   | Integer_too_large at -> refused_at ("this integer is past the largest kava reads, " ^ Magnitude.to_string Magnitude.largest) at
   | Leading_zero at -> refused_at "an integer starts with 0 only when it is 0" at
+  | Decimal at -> refused_at "decimals are not in kava yet" at
 let is_digit c = c >= '0' && c <= '9'
 let is_word_start c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
 let is_word c = is_word_start c || is_digit c
@@ -181,9 +189,13 @@ let run source =
       | ')' -> single Close_paren
       | '{' -> single Open_brace
       | '}' -> single Close_brace
+      | '[' -> single Open_bracket
+      | ']' -> single Close_bracket
+      | '.' -> single Dot
       | c when is_digit c -> (
           let stop = scan is_digit source i in
           if c = '0' && stop > i + 1 then Error (Leading_zero at)
+          else if stop + 1 < length && source.[stop] = '.' && is_digit source.[stop + 1] then Error (Decimal at)
           else
             match Magnitude.of_digits (String.sub source i (stop - i)) with
             | None -> Error (Integer_too_large at)

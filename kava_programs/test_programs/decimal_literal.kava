@@ -1,0 +1,2 @@
+const x: i64 = 0.5;
+print_line(x);
