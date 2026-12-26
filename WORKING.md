@@ -57,6 +57,15 @@ grows as Steve decides; nothing is written here ahead of a decision.
   checked record the three targets read, and one library per target. A
   layer is added only when a column meets a fact that needs it, and the
   commit that adds it names the fact.
+- **The checked record holds intent; each target decides** (12-26: "yes,
+  the record holds intent, each target decides"). Steve, 12-17: "The
+  middle layers should have a common representation of the programmer's
+  intent as expressed in kava. The wasm and x86 should make quite
+  independent decisions of how to turn this into machine code. There will
+  be some places we need to compromise here, but don't immediately accept
+  compromises." The VM is the third target and decides as independently.
+  The record holds no field for one target's sake: a fact a target needs
+  is stated about the program.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
