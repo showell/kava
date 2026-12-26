@@ -136,6 +136,14 @@ with 8 as a caution"):
   three targets against its hand-written output. There are no tiers, no
   stamps and no required lines in a commit message, which says what
   changed and why.
+- **Work on master** (12-26: "Always work on master by default.").
+- **Check in at will, block only without a clear path** (12-26: "You can
+  check in with me any time but you don't have to block on me when you
+  have a clear path."). Within a column the session sets its own
+  milestones.
+- **A column first works, then gets polished** (12-26, on j11: "For j11
+  itself we won't build up much tech debt, but once it's working, we will
+  try to polish everything.").
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
