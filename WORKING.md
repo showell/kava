@@ -92,9 +92,81 @@ grows as Steve decides; nothing is written here ahead of a decision.
   of its diff before the commit. The reviewer is a read-only agent; the
   writing, the gates and the commits stay with the session. Its first
   question is whether the change builds anything the column's program
-  doesn't need. The brief is being drafted with Steve.
+  doesn't need. The brief is below.
 - **Nothing premature, careless or speculative** (12-26: "We can't do any
   work prematurely, carelessly, or speculatively."). Documents and test
   programs are added when a column needs them.
 - **The directory organization is thoughtful** (12-26): each folder is
   decided when something first needs it.
+
+## The review brief
+
+Agreed with Steve 12-26 ("We really want to get that right"), adapted from kava-compiler's brief.
+
+### How it runs
+
+- **Two reviews a column.**
+  - **The types review** comes before any code. Its input is a short note: each layer's types the column adds or changes, the program that needs each constructor, and the illegal states each type still allows.
+  - **The diff review** comes before the commit. Its input is the staged diff.
+- **One reviewer per column.** It is a read-only agent, started by the types review's brief and sent the diff review's. It writes nothing and commits nothing, and it never runs the build or a gate (Steve 12-26: "No, do not have reviewers ever running gates. That's another area where agents tend to get very inefficient.").
+- **It reads everything carefully** (Steve 12-26: "The agent needs to read everything carefully."): the program, the note and the code, in whatever order.
+- **Each finding is three things:** the symptom, the fact that was wrong, and where that fact lives.
+- **A fix that would add a copy of a fact** goes to Steve as a question, not into the commit.
+
+### The brief's slots
+
+The session fills each slot. The reviewer answers slot 1 before anything else.
+
+#### 1. Nothing the program doesn't need
+
+The column's program is named, in full. The reviewer lists every constructor, field, function, module, file, folder, test, oracle and doc line the change adds that this program doesn't use. Each one is a finding. So is anything shaped for a later column ("room for", "ready for"), whether a general mechanism with one case or an option nobody sets.
+
+#### 2. Simplicity
+
+- Does each fact the change touches live in one place? Name any fact with two homes: code and a doc, two lists, a type and a table, a check that compares two copies.
+- What did the change delete? A change that only adds is suspect until the brief says why nothing could go.
+- Is there a simpler shape that meets the same need? For example, a variant in place of a flag, or a total match in place of a list a caller must remember.
+
+#### 3. The layer rule
+
+- Does each layer take one type and give one type?
+- Is each layer a dune library whose only dependency is the layer before it?
+- Does any layer read anything but its input?
+- Does the checked record hold a field for one target's sake, or a target's choice instead of the program's intent?
+
+#### 4. The types
+
+- In the types review: for each type, list the states it can represent that the program can't mean. Each such state is a finding, unless the note says why it stays.
+- A polymorphic variant, a catch-all arm over our own variant, a `bool` or `option` field standing in for a variant, or a string where a closed type belongs are all findings.
+
+#### 5. The tests
+
+- Every test passes and states what kava is. A test of a gap, a waiting test, or a count is a finding.
+- Each expected output was written by hand. The reviewer checks each one against the program's meaning, by reading the program, not by running anything.
+- Each oracle sits next to its program, and nothing is orphaned.
+- Each playground program's expected refusal names the right place and the right first unrecognized keyword.
+- A test whose reason has ended is deleted in this commit.
+
+#### 6. The fact behind it
+
+The brief names the column's program and the standing calls the change applies. Any part of the diff with no fact behind it is a finding.
+
+#### 7. What came from kava-compiler
+
+The brief names anything cribbed from kava-compiler and the design that justifies it here. The reviewer flags any structure that resembles kava-compiler's without that design, such as a Roc-era shape, a bridge or transition artifact, or a copied list. Resemblance alone is no defect. Copying without a design is.
+
+#### 8. Read first
+
+The files and functions to open, in order, and for the diff review the commit's diff.
+
+#### 9. Known unknowns
+
+Written before the code and revised after it with the surprises. The reviewer says which ones the change answered, and how.
+
+#### 10. Out of scope
+
+What not to report, and why. For example, a later column's needs (slot 1 already makes them findings when they're built, never when they're absent).
+
+#### 11. How to report
+
+Most severe first. Each finding is the symptom, the wrong fact, and where the fact lives. A finding whose fix would add a copy is marked as a question for Steve. The review ends with the findings, never with a count or a score.
