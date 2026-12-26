@@ -1,5 +1,5 @@
 // Steve, 12-26: "full 64-bit i64, trap on overflow", for `-` as for `+`
-let least = 0 - 9223372036854775807 - 1;
+let least: i64 = 0 - 9223372036854775807 - 1;
 print_line(least);
-let past = least - 1;
+let past: i64 = least - 1;
 print_line(past);

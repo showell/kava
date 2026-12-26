@@ -1,2 +1,2 @@
-let x = print_line(1);
+let x: i64 = print_line(1);
 print_line(x);

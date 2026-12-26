@@ -14,6 +14,10 @@ let parse_refusal = function
   | Parse.Unexpected token ->
       refused (Printf.sprintf "`%s` is not expected here" (Lex.text token.Lex.kind)) token.Lex.at
   | Parse.Ended_early position -> refused "the program ends before it is complete" position
+  | Parse.Untyped name ->
+      refused (Printf.sprintf "`%s` has no type; for now kava requires one" name.Parse.spelling) name.Parse.at
+  | Parse.Untyped_return name ->
+      refused (Printf.sprintf "`%s` has no return type; for now kava requires one" name.Parse.spelling) name.Parse.at
 
 let check_refusal = function
   | Check.Unknown_name name ->

@@ -15,7 +15,11 @@ type statement =
   | While of { condition : comparison; body : step list }
 
 type program = statement list
-type refusal = Unexpected of Lex.token | Ended_early of Lex.position
+type refusal =
+  | Unexpected of Lex.token
+  | Ended_early of Lex.position
+  | Untyped of name
+  | Untyped_return of name
 
 let ( let* ) = Result.bind
 
@@ -107,6 +111,28 @@ and less_than end_at left tokens =
 
 let semicolon = expect (Lex.Punctuation Lex.Semicolon)
 
+let i64 end_at tokens =
+  let* token, rest = next end_at tokens in
+  match token.Lex.kind with
+  | Lex.Name "i64" -> Ok rest
+  | Lex.Name _ | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Integer _
+  | Lex.Punctuation
+      ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Less | Lex.Question | Lex.Colon | Lex.Semicolon
+      | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace ) ->
+      Error (Unexpected token)
+
+let typed end_at untyped tokens =
+  match tokens with
+  | [] -> Error (Ended_early end_at)
+  | token :: rest -> (
+      match token.Lex.kind with
+      | Lex.Punctuation Lex.Colon -> i64 end_at rest
+      | Lex.Punctuation
+          ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Less | Lex.Question | Lex.Semicolon | Lex.Open_paren
+          | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace )
+      | Lex.Let | Lex.Function | Lex.Return | Lex.While | Lex.Name _ | Lex.Integer _ ->
+          Error untyped)
+
 let step end_at tokens =
   let* token, rest = next end_at tokens in
   match token.Lex.kind with
@@ -143,6 +169,7 @@ let statement end_at tokens =
   match token.Lex.kind with
   | Lex.Let ->
       let* bound, rest = name end_at rest in
+      let* rest = typed end_at (Untyped bound) rest in
       let* rest = expect (Lex.Punctuation Lex.Equals) end_at rest in
       let* init, rest = expr end_at rest in
       let* rest = semicolon end_at rest in
@@ -151,7 +178,9 @@ let statement end_at tokens =
       let* named, rest = name end_at rest in
       let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
       let* parameter, rest = name end_at rest in
+      let* rest = typed end_at (Untyped parameter) rest in
       let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
+      let* rest = typed end_at (Untyped_return named) rest in
       let* rest = expect (Lex.Punctuation Lex.Open_brace) end_at rest in
       let* rest = expect Lex.Return end_at rest in
       let* returns, rest = expr end_at rest in

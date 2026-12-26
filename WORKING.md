@@ -54,7 +54,7 @@ with 8 as a caution"):
   and with discipline; nothing comes over without a design of its own.
 - **A column runs end to end on all three targets.** The targets are wasm,
   x86 and the VM's opcodes; the language of the compiler is OCaml. The
-  first column's program is `let i = 1; let j = 10 + i; print_line(j)`.
+  first column's program is `corpus/j11_i64.kava`.
 - **Types grow column by column** (12-26: "Yes, we need to grow column by
   column. The row-by-row philosophy simply didn't work out once we hit the
   middle layer."). Each layer's types hold only what the built columns
@@ -142,8 +142,8 @@ with 8 as a caution"):
   (12-26: "yes, start flat for sure. Certainly the playground should stay
   flat."). `kava_programs/corpus/` holds the test programs and
   `kava_programs/playground/` the playground's; a program's oracles sit
-  beside it (`j_eleven.kava`, its hand-written `j_eleven.out`, its
-  `j_eleven.tokens`), so they move and go together, and a gate finds a
+  beside it (`j11_i64.kava`, its hand-written `j11_i64.out`, its
+  `j11_i64.tokens`), so they move and go together, and a gate finds a
   program without its oracle or an oracle without its program.
 - **Every column gets two cold reviews** (12-26: "yes, cold reviews of
   types and diffs for every column"): one of its types before any code, one

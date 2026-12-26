@@ -1,8 +1,8 @@
 // The classic iterative fib: F(0) to F(15), one a line.
-let a = 0;
-let b = 1;
-let next = 0;
-let n = 0;
+let a: i64 = 0;
+let b: i64 = 1;
+let next: i64 = 0;
+let n: i64 = 0;
 while (n < 16) {
   print_line(a);
   next = a + b;
