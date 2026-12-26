@@ -1,0 +1,114 @@
+-- scripts/gate.shale: kava's one gate (WORKING.md, "One fast gate, no
+-- ceremony"), run from the repository's root before every commit and push:
+--
+--   shale scripts/gate.shale
+--
+-- Shale's run merges a program's stdout and stderr, so a trapping
+-- program's .trap is held as the line after its .out, with exit 1.
+
+const WHO = "gate.shale"
+const OUT = "_build/gate"
+
+function gate_fail(what)
+  fail(WHO .. ": " .. what)
+end
+
+function ok(what)
+  print("ok   " .. what)
+  return nil
+end
+
+function whole_run(argv)
+  return run(argv, {timeout_ms = 60000, whole = 1000000})
+end
+
+function kava(args)
+  local argv = {"dune", "exec", "--root", ".", "--no-build", "--", "bin/kava.exe"}
+  for a in args do push(argv, a) end
+  return whole_run(argv)
+end
+
+local build = run({"dune", "build", "--root", "."}, {timeout_ms = 300000, tail = 40})
+if build.ended ~= "exit" or build.code ~= 0 then
+  print(build.out)
+  gate_fail("the build failed")
+end
+ok("the build, warnings as errors (" .. build.ms .. " ms)")
+
+for pattern in {"src/**/*.ml", "src/**/*.mli", "bin/*.ml", "bin/*.mli"} do
+  for p in glob(pattern) do
+    if #grep(p, "(*") > 0 then gate_fail(p .. " holds a comment; kava's OCaml has none") end
+  end
+end
+ok("no comments in OCaml")
+
+for p in glob("src/*/dune") do
+  local m = re_find(read(p), "\\(libraries([^)]*)\\)")
+  if m ~= nil and re_find(m.groups[1], "\\S+\\s+\\S+") ~= nil then
+    gate_fail(p .. " names more than one library; a layer depends on one library")
+  end
+end
+ok("each layer depends on one library")
+
+local have = {}
+for p in glob("kava_programs/*/*") do have[p] = true end
+local programs = {}
+for p in glob("kava_programs/*/*") do
+  local m = re_find(p, "^(.*)\\.([a-z]+)$")
+  if m == nil then gate_fail(p .. " has no extension kava_programs knows") end
+  local stem = m.groups[1]
+  local ext = m.groups[2]
+  if ext == "kava" then
+    push(programs, stem)
+    local outs = 0
+    if has_key(have, stem .. ".out") then outs = outs + 1 end
+    if has_key(have, stem .. ".refused") then outs = outs + 1 end
+    if outs ~= 1 then gate_fail(p .. " needs exactly one of a .out and a .refused") end
+    if has_key(have, stem .. ".trap") and not has_key(have, stem .. ".out") then
+      gate_fail(p .. " has a .trap but no .out")
+    end
+  elseif ext == "out" or ext == "trap" or ext == "refused" or ext == "tokens" then
+    if not has_key(have, stem .. ".kava") then gate_fail(p .. " is an oracle without its program") end
+  else
+    gate_fail(p .. ": kava_programs holds programs and their oracles alone")
+  end
+end
+ok("each program beside its oracles")
+
+mkdir(OUT)
+
+function held(what, r, code, wanted)
+  if r.ended ~= "exit" or r.code ~= code or r.out ~= wanted then
+    print("wanted exit " .. code .. ":\n" .. wanted .. "got " .. r.ended .. " " .. tostring(r.code) .. ":\n" .. r.out)
+    gate_fail(what)
+  end
+  return nil
+end
+
+for stem in programs do
+  local source = stem .. ".kava"
+  if has_key(have, stem .. ".tokens") then
+    held(source .. " tokens", kava({"tokens", source}), 0, read(stem .. ".tokens"))
+  end
+  if has_key(have, stem .. ".refused") then
+    held(source .. " refused", kava({"vm", source, OUT .. "/refused"}), 1, read(stem .. ".refused"))
+  else
+    local name = re_find(stem, "[^/]+$").text
+    local wanted = read(stem .. ".out")
+    local code = 0
+    if has_key(have, stem .. ".trap") then
+      wanted = wanted .. read(stem .. ".trap")
+      code = 1
+    end
+    local vm = OUT .. "/" .. name .. ".kvm"
+    local wasm = OUT .. "/" .. name .. ".wasm"
+    local x86 = OUT .. "/" .. name .. ".x86"
+    held(source .. " to vm", kava({"vm", source, vm}), 0, "")
+    held(source .. " to wasm", kava({"wasm", source, wasm}), 0, "")
+    held(source .. " to x86", kava({"x86", source, x86}), 0, "")
+    held(source .. " on the vm", whole_run({"dune", "exec", "--root", ".", "--no-build", "--", "bin/kava_vm.exe", vm}), code, wanted)
+    held(source .. " on wasm", whole_run({"wasmtime", wasm}), code, wanted)
+    held(source .. " on x86", run({"./" .. x86}, {timeout_ms = 60000, whole = 1000000, want = "gate: the x86 executable kava just wrote"}), code, wanted)
+  end
+end
+ok("every program held to its oracles on vm, wasm and x86")

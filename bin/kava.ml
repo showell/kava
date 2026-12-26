@@ -1,0 +1,79 @@
+let at { Lex.line; column } = Printf.sprintf "(line %d, column %d)" line column
+let refused what position = Printf.sprintf "kava: refused: %s %s\n" what (at position)
+
+let lex_refusal = function
+  | Lex.Unbuilt_word (word, position) ->
+      refused (Printf.sprintf "`%s` is not in kava yet" (Lex.unbuilt_text word)) position
+  | Lex.Unexpected_character (c, position) ->
+      refused (Printf.sprintf "the character `%s` is not in kava" (Char.escaped c)) position
+  | Lex.Integer_too_large position ->
+      refused ("this integer is past an i64's largest, " ^ Int64.to_string Int64.max_int) position
+
+let parse_refusal = function
+  | Parse.Unexpected token ->
+      refused (Printf.sprintf "`%s` is not expected here" (Lex.text token.Lex.kind)) token.Lex.at
+  | Parse.Ended_early position -> refused "the program ends before it is complete" position
+
+let check_refusal = function
+  | Check.Unknown_name name ->
+      refused (Printf.sprintf "`%s` is not bound" name.Parse.spelling) name.Parse.at
+  | Check.Bound_twice name ->
+      refused (Printf.sprintf "`%s` is already bound; a name is bound once" name.Parse.spelling) name.Parse.at
+  | Check.Unknown_function name ->
+      refused (Printf.sprintf "`%s` is not a function" name.Parse.spelling) name.Parse.at
+
+type target = Vm | Wasm | X86
+
+let target = function
+  | "vm" -> Some Vm
+  | "wasm" -> Some Wasm
+  | "x86" -> Some X86
+  | _ -> None
+
+let read path = In_channel.with_open_bin path In_channel.input_all
+
+let refuse text =
+  prerr_string text;
+  exit 1
+
+let checked source =
+  match Lex.run source with
+  | Error r -> refuse (lex_refusal r)
+  | Ok tokens -> (
+      match Parse.run tokens with
+      | Error r -> refuse (parse_refusal r)
+      | Ok program -> (
+          match Check.run program with
+          | Error r -> refuse (check_refusal r)
+          | Ok checked -> checked))
+
+let compile target source =
+  let checked = checked source in
+  match target with Vm -> Vm.run checked | Wasm -> Wasm.run checked | X86 -> X86.run checked
+
+let permissions = function Vm | Wasm -> 0o644 | X86 -> 0o755
+
+let usage () =
+  prerr_string "usage: kava tokens FILE | kava (vm|wasm|x86) FILE OUT\n";
+  exit 2
+
+let () =
+  match Array.to_list Sys.argv with
+  | [ _; "tokens"; path ] -> (
+      match Lex.run (read path) with
+      | Error r -> refuse (lex_refusal r)
+      | Ok { Lex.tokens; _ } ->
+          List.iter
+            (fun { Lex.kind; at = { Lex.line; column } } ->
+              Printf.printf "%d:%d %s\n" line column (Lex.text kind))
+            tokens)
+  | [ _; name; path; out ] -> (
+      match target name with
+      | None -> usage ()
+      | Some t ->
+          let bytes = compile t (read path) in
+          Out_channel.with_open_gen
+            [ Open_wronly; Open_creat; Open_trunc; Open_binary ]
+            (permissions t) out
+            (fun channel -> Out_channel.output_string channel bytes))
+  | _ -> usage ()
