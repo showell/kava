@@ -54,6 +54,7 @@ type instr =
   | Imul of reg * reg
   | Add_imm of reg * int
   | Sub_imm of reg * int
+  | And_imm of reg * int
   | Cmp of reg * reg
   | Cmp_imm of reg * int
   | Test of reg * reg
@@ -351,7 +352,7 @@ let push_routine w =
   let integer = loaded_as w in
   [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);
     Mov_imm (Rax, brk); Zero Rdi; Syscall; Mov (Rsi, Rax);
-    Load_memory (Rdi, Capacity_at Rdx); Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx); Add (Rdi, Rsi);
+    Load_memory (Rdi, Capacity_at Rdx); Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx); Add_imm (Rdi, 7); And_imm (Rdi, -8); Add (Rdi, Rsi);
     Mov_imm (Rax, brk); Syscall; Cmp (Rax, Rdi); Trap_if (Below, Check.Out_of_memory);
     Load_memory (Rdi, Elements_at Rdx); Zero Rcx;
     Here Push_copy; Load_element { into = Rax; base = Rdi; index = Rcx; integer };
@@ -516,6 +517,9 @@ let instruction i =
     | Sub_imm (reg, n) ->
         immediate 5 reg n;
         None
+    | And_imm (reg, n) ->
+        immediate 4 reg n;
+        None
     | Cmp (x, y) ->
         register_pair 0x39 x y;
         None
@@ -648,7 +652,7 @@ let instruction i =
 
 let here = function
   | Here label -> Some label
-  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | Cmp _
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Jump _ | Trap_if _ | Call _ | Ret
