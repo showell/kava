@@ -237,6 +237,7 @@ type store = { local : Local.t; init : expr }
 type 'returns looped = Bind_each of store | Each of 'returns step
 
 type lengths = Lengths_may_change | Lengths_fixed of held list
+type guard = Unguarded | Guarded_by of held
 
 type 'returns statement =
   | Bind of store
@@ -249,6 +250,7 @@ type 'returns statement =
       hi : arithmetic;
       body : 'returns looped list;
       lengths : lengths;
+      guard : guard;
     }
 
 type func =
@@ -450,7 +452,7 @@ let looped_texts = function Each s -> step_texts s | Bind_each _ -> []
 let statement_texts = function
   | Step s -> step_texts s
   | While { condition = _; body } -> List.concat_map looped_texts body
-  | Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _ } -> List.concat_map looped_texts body
+  | Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ } -> List.concat_map looped_texts body
   | Bind _ -> []
 
 let top_texts = function Statement s -> statement_texts s | Set_global _ | Set_array_global _ -> []
@@ -473,7 +475,7 @@ let statement_binds = function
   | Bind _ -> 1
   | Step _ -> 0
   | While { condition = _; body } -> looped_binds body
-  | Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _ } -> 2 + looped_binds body
+  | Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ } -> 2 + looped_binds body
 
 let binds statements = List.fold_left (fun count statement -> count + statement_binds statement) 0 statements
 
@@ -487,7 +489,7 @@ let most_indexed statements =
   List.fold_left
     (fun most statement ->
       match statement with
-      | Range { counter = _; limit = _; lo = _; hi = _; body = _; lengths } -> max most (indexed_count lengths)
+      | Range { counter = _; limit = _; lo = _; hi = _; body = _; lengths; guard = _ } -> max most (indexed_count lengths)
       | Bind _ | Step _ | While _ -> most)
     0 statements
 
@@ -907,7 +909,7 @@ let statement_assigns found = function
   | Bind _ -> found
   | Step s -> step_assigns found s
   | While { condition = _; body } -> List.fold_left looped_assigns found body
-  | Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _ } -> List.fold_left looped_assigns found body
+  | Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ } -> List.fold_left looped_assigns found body
 
 let assigned lets assigns =
   let reassigned (_, local) = List.exists (fun l -> Local.index l = Local.index local) assigns in
@@ -999,6 +1001,126 @@ let lengths returned body =
     (Lengths_fixed [])
     (List.concat_map (looped_touches returned) body)
 
+let by_counter counter index =
+  match index with
+  | Operand (Read l) -> Local.index l = Local.index counter
+  | Operand (Constant _ | Read_global _ | Length _ | Call _ | Index _ | Index_proved _) | Binary _ -> false
+
+let rec operand_unproved counter = function
+  | Constant _ | Read _ | Read_global _ | Length _ | Index_proved _ -> []
+  | Index { held; index } -> (if by_counter counter index then [ held ] else []) @ arithmetic_unproved counter index
+  | Call { func = _; arguments } -> List.concat_map (argument_unproved counter) arguments
+
+and argument_unproved counter = function
+  | Integer_argument e -> expr_unproved counter e
+  | Array_argument chosen -> array_expr_unproved counter chosen
+
+and array_expr_unproved counter = function
+  | Held _ -> []
+  | Choose_held { condition; chosen; otherwise } ->
+      comparison_unproved counter condition @ array_expr_unproved counter chosen @ array_expr_unproved counter otherwise
+
+and arithmetic_unproved counter = function
+  | Operand o -> operand_unproved counter o
+  | Binary (_, left, right) -> arithmetic_unproved counter left @ arithmetic_unproved counter right
+
+and expr_unproved counter = function
+  | Arithmetic s -> arithmetic_unproved counter s
+  | Choose { condition; chosen; otherwise } ->
+      comparison_unproved counter condition @ expr_unproved counter chosen @ expr_unproved counter otherwise
+
+and comparison_unproved counter (Compare (_, left, right)) = arithmetic_unproved counter left @ arithmetic_unproved counter right
+
+let rec step_unproved counter = function
+  | Print { ending = _; value } | Assign { local = _; value } | Push { held = _; value } -> expr_unproved counter value
+  | Assign_index { held; index; value } ->
+      (if by_counter counter index then [ held ] else []) @ arithmetic_unproved counter index @ expr_unproved counter value
+  | Assign_proved { proof = _; value } -> expr_unproved counter value
+  | Expect { at = _; relation = _; actual; expected } -> arithmetic_unproved counter actual @ arithmetic_unproved counter expected
+  | If { condition; chosen; otherwise } ->
+      comparison_unproved counter condition @ List.concat_map (step_unproved counter) chosen
+      @ List.concat_map (step_unproved counter) otherwise
+  | Run { func = _; arguments } -> List.concat_map (argument_unproved counter) arguments
+  | Return _ -> []
+
+let looped_unproved counter = function
+  | Bind_each { local = _; init } -> expr_unproved counter init
+  | Each s -> step_unproved counter s
+
+let range_guard counter proved_held body =
+  match List.filter (fun held -> held <> proved_held) (List.concat_map (looped_unproved counter) body) with
+  | first :: _ -> Guarded_by first
+  | [] -> Unguarded
+
+let guard_holds limit held = Compare (Greater_equal, Operand (Length held), Operand (Read limit))
+
+let rec operand_fast counter guarded = function
+  | (Constant _ | Read _ | Read_global _ | Length _ | Index_proved _) as o -> o
+  | Index { held; index } ->
+      if held = guarded && by_counter counter index then Index_proved (Proof.make counter held)
+      else Index { held; index = arithmetic_fast counter guarded index }
+  | Call { func; arguments } -> Call { func; arguments = List.map (argument_fast counter guarded) arguments }
+
+and argument_fast counter guarded = function
+  | Integer_argument e -> Integer_argument (expr_fast counter guarded e)
+  | Array_argument chosen -> Array_argument (array_expr_fast counter guarded chosen)
+
+and array_expr_fast counter guarded = function
+  | Held _ as h -> h
+  | Choose_held { condition; chosen; otherwise } ->
+      Choose_held
+        {
+          condition = comparison_fast counter guarded condition;
+          chosen = array_expr_fast counter guarded chosen;
+          otherwise = array_expr_fast counter guarded otherwise;
+        }
+
+and arithmetic_fast counter guarded = function
+  | Operand o -> Operand (operand_fast counter guarded o)
+  | Binary (operator, left, right) -> Binary (operator, arithmetic_fast counter guarded left, arithmetic_fast counter guarded right)
+
+and expr_fast counter guarded = function
+  | Arithmetic s -> Arithmetic (arithmetic_fast counter guarded s)
+  | Choose { condition; chosen; otherwise } ->
+      Choose
+        {
+          condition = comparison_fast counter guarded condition;
+          chosen = expr_fast counter guarded chosen;
+          otherwise = expr_fast counter guarded otherwise;
+        }
+
+and comparison_fast counter guarded (Compare (relation, left, right)) =
+  Compare (relation, arithmetic_fast counter guarded left, arithmetic_fast counter guarded right)
+
+let rec step_fast counter guarded = function
+  | Print { ending; value } -> Print { ending; value = expr_fast counter guarded value }
+  | Assign { local; value } -> Assign { local; value = expr_fast counter guarded value }
+  | Push { held; value } -> Push { held; value = expr_fast counter guarded value }
+  | Assign_index { held; index; value } ->
+      if held = guarded && by_counter counter index then
+        Assign_proved { proof = Proof.make counter held; value = expr_fast counter guarded value }
+      else Assign_index { held; index = arithmetic_fast counter guarded index; value = expr_fast counter guarded value }
+  | Assign_proved { proof; value } -> Assign_proved { proof; value = expr_fast counter guarded value }
+  | Expect { at; relation; actual; expected } ->
+      Expect { at; relation; actual = arithmetic_fast counter guarded actual; expected = arithmetic_fast counter guarded expected }
+  | If { condition; chosen; otherwise } ->
+      If
+        {
+          condition = comparison_fast counter guarded condition;
+          chosen = List.map (step_fast counter guarded) chosen;
+          otherwise = List.map (step_fast counter guarded) otherwise;
+        }
+  | Run { func; arguments } -> Run { func; arguments = List.map (argument_fast counter guarded) arguments }
+  | Return _ as r -> r
+
+let guarded ~counter ~limit held body =
+  ( guard_holds limit held,
+    List.map
+      (function
+        | Bind_each { local; init } -> Bind_each { local; init = expr_fast counter held init }
+        | Each s -> Each (step_fast counter held s))
+      body )
+
 let proof_of counter lo hi =
   match (lo, hi) with
   | Operand (Constant _ | Length _), Operand (Length held) -> Some (Proof.make counter held)
@@ -1029,9 +1151,11 @@ let statement scope returning local = function
         let integer = arithmetic_integer lo in
         let counter = Local.make local integer in
         let limit = Local.make (local + 1) integer in
-        let bound = Bound_counter (match proof_of counter lo hi with Some proof -> Proved proof | None -> Unproved counter) in
+        let range_proof = proof_of counter lo hi in
+        let bound = Bound_counter (match range_proof with Some proof -> Proved proof | None -> Unproved counter) in
         let* body, local = looped_body ((named.Parse.spelling, bound) :: scope) returning (local + 2) body in
-        Ok (scope, local, Range { counter; limit; lo; hi; body; lengths = lengths returning.touches body }, None)
+        let guard = match range_proof with Some proof -> range_guard counter (Proof.held proof) body | None -> Unguarded in
+        Ok (scope, local, Range { counter; limit; lo; hi; body; lengths = lengths returning.touches body; guard }, None)
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> Error (Nested_function named)
 
 let block scope returning local body =

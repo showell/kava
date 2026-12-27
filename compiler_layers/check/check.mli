@@ -124,6 +124,7 @@ type store = { local : Local.t; init : expr }
 type 'returns looped = Bind_each of store | Each of 'returns step
 
 type lengths = Lengths_may_change | Lengths_fixed of held list
+type guard = Unguarded | Guarded_by of held
 
 type 'returns statement =
   | Bind of store
@@ -136,6 +137,7 @@ type 'returns statement =
       hi : arithmetic;
       body : 'returns looped list;
       lengths : lengths;
+      guard : guard;
     }
 
 type func =
@@ -201,3 +203,4 @@ val function_parameters : func -> parameter list
 val function_locals : func -> int
 val function_most_indexed : func -> int
 val run : Parse.program -> (checked, refusal) result
+val guarded : counter:Local.t -> limit:Local.t -> held -> 'returns looped list -> comparison * 'returns looped list

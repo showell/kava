@@ -129,7 +129,7 @@ let statement returning = function
   | Check.While { condition; body } ->
       let integer, relation, test = comparison condition in
       [ While { integer; relation; test; body = List.concat_map (looped returning) body } ]
-  | Check.Range { counter; limit; lo; hi; body; lengths = _ } ->
+  | Check.Range { counter; limit; lo; hi; body; lengths = _; guard = _ } ->
       let integer = Check.arithmetic_integer lo in
       arithmetic lo @ [ Store (slot counter) ] @ arithmetic hi @ [ Store (slot limit) ]
       @ [ While

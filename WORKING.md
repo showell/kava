@@ -73,6 +73,12 @@ what other OCaml compilers learned (Steve 12-26):
 
 ## Steve's standing calls
 
+- **kava's arrays never gain pop** (12-27: "I'll make the ruling now that
+  kava-native arrays will never gain pop. When we need special data
+  structures like deques, we will write them without sugar."). A length only
+  grows, so a fact about an index that holds before a loop's first pass holds
+  on every pass: the range proof and a range loop's guard both rest on it.
+
 - **A fresh start, built in columns from day one** (12-26). kava-compiler
   carried too much debt to keep building on ("The amount of debt in
   kava-compiler is just too overwhelming and confusing"), so kava starts

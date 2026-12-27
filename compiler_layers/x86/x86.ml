@@ -391,21 +391,38 @@ let statement base returning next = function
         @ body
         @ [ Jump (Always, Loop_top k); Here (Loop_exit k) ],
         next )
-  | Check.Range { counter; limit; lo; hi; body; lengths } ->
+  | Check.Range { counter; limit; lo; hi; body; lengths; guard } ->
       let k = next in
       let integer = Check.arithmetic_integer lo in
       let from, next = arithmetic [] (next + 1) lo in
       let upto, next = arithmetic [] next hi in
       let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
       let h = List.mapi (fun j held -> (held, Slot (base + j))) fixed in
-      let body, next = in_order (looped returning h) next body in
-      ( [ Here (Loop_entry k) ] @ from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
-        @ List.concat_map (fun (held, s) -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ]) h
-        @ [ Here (Loop_top k); Load (Rax, slot counter); Load (Rcx, slot limit); Cmp (Rax, Rcx);
+      let loop_code k body next =
+        let body, next = in_order (looped returning h) next body in
+        ( [ Here (Loop_top k); Load (Rax, slot counter); Load (Rcx, slot limit); Cmp (Rax, Rcx);
             Jump (holding integer Check.Greater_equal, Loop_exit k) ]
-        @ body
-        @ [ Load (Rax, slot counter); Inc Rax; Store (slot counter, Rax); Jump (Always, Loop_top k); Here (Loop_exit k) ],
-        next )
+          @ body
+          @ [ Load (Rax, slot counter); Inc Rax; Store (slot counter, Rax); Jump (Always, Loop_top k); Here (Loop_exit k) ],
+          next )
+      in
+      let setup =
+        [ Here (Loop_entry k) ] @ from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
+        @ List.concat_map (fun (held, s) -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ]) h
+      in
+      (match guard with
+      | Check.Unguarded ->
+          let code, next = loop_code k body next in
+          (setup @ code, next)
+      | Check.Guarded_by held ->
+          let j = next in
+          let holds, fast_body = Check.guarded ~counter ~limit held body in
+          let test, next = unless h (next + 1) holds (Otherwise j) in
+          let fast, next = loop_code k fast_body next in
+          let slow_k = next in
+          let slow, next = loop_code slow_k body (next + 1) in
+          ( setup @ test @ fast @ [ Jump (Always, Joined j); Here (Otherwise j); Here (Loop_entry k) ] @ slow @ [ Here (Joined j) ],
+            next ))
 
 let never _ _ (n : Check.nothing) = match n with _ -> .
 

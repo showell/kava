@@ -304,17 +304,24 @@ let statement returning messages a = function
   | Check.Step s -> step returning messages [] a s
   | Check.While { condition; body } ->
       [ Loop (comparison [] a condition @ [ when_true (List.concat_map (looped returning messages [] a) body @ [ Br 1 ]) ]) ]
-  | Check.Range { counter; limit; lo; hi; body; lengths } ->
-      let counter = Check.Local.index counter and limit = Check.Local.index limit in
+  | Check.Range { counter = counter_local; limit = limit_local; lo; hi; body; lengths; guard } ->
+      let counter = Check.Local.index counter_local and limit = Check.Local.index limit_local in
       let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
       let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) fixed in
-      arithmetic [] a lo @ [ Local_set counter ] @ arithmetic [] a hi @ [ Local_set limit ]
-      @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) h
-      @ [ Loop
+      let loop body =
+        [ Loop
             ([ Local_get counter; Local_get limit; test (Check.arithmetic_integer lo) Check.Less ]
             @ [ when_true
                   (List.concat_map (looped returning messages h a) body
                   @ [ Local_get counter; I64_const 1L; I64_add; Local_set counter; Br 1 ]) ]) ]
+      in
+      arithmetic [] a lo @ [ Local_set counter ] @ arithmetic [] a hi @ [ Local_set limit ]
+      @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) h
+      @ (match guard with
+        | Check.Unguarded -> loop body
+        | Check.Guarded_by held ->
+            let holds, fast = Check.guarded ~counter:counter_local ~limit:limit_local held body in
+            comparison [] a holds @ [ If (loop fast, loop body) ])
 
 let pointer_locals most = List.init most (fun _ -> I32)
 
