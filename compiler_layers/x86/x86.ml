@@ -1,4 +1,5 @@
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
+type home_register = R8 | R9 | R10 | R12 | R13 | R14 | R15
 type channel = Out of Check.ending | Diagnostic
 type width = One | Four | Eight
 type room = { width : width; slots : int }
@@ -12,6 +13,7 @@ type label =
   | Push_room
   | Otherwise of int
   | Joined of int
+  | Loop_entry of int
   | Loop_top of int
   | Loop_exit of int
   | Divides of int
@@ -83,6 +85,25 @@ type instr =
   | Call of callee
   | Ret
   | Syscall
+  | Load_home of reg * home_register
+  | Store_home of home_register * reg
+  | Save_home of slot * home_register
+  | Restore_home of home_register * slot
+
+type right_side = Into_rcx of instr list | Through_rax
+
+type leaf =
+  | Constant_leaf of Check.value
+  | Read_leaf of Check.Local.t
+  | Global_leaf of Check.Global.t
+  | Length_leaf of Check.held
+  | Proved_leaf of Check.Proof.t
+
+type shape =
+  | Leaf of leaf
+  | Called of { func : Check.integer Check.Func.t; arguments : Check.argument list }
+  | Indexed of { held : Check.held; index : Check.arithmetic }
+type region = Function_wide | Within of int
 
 type entry = Main | Entry of callee
 type program = { blocks : (entry * instr list) list; messages : string list; globals : int; arrays : room list }
@@ -104,8 +125,6 @@ let loaded_as = function One -> Check.U8 | Four -> Check.U32 | Eight -> Check.U6
 
 let slot local = Slot (Check.Local.index local)
 
-let pair left right = left @ [ Push Rax ] @ right @ [ Mov (Rcx, Rax); Pop Rax ]
-
 let reference reg = function
   | Check.Local_held local -> Load (reg, Slot (Check.Array_local.index local))
   | Check.Global_held global -> Lea_array (reg, Check.Array_global.index global)
@@ -120,24 +139,57 @@ let elements h held =
   | Some s -> [ Load (Rdx, s) ]
   | None -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx) ]
 
-let rec operand h next = function
-  | Check.Constant value -> ([ Mov_imm (Rax, Check.value_bits value) ], next)
-  | Check.Read local -> ([ Load (Rax, slot local) ], next)
-  | Check.Read_global global -> ([ Load_global (Rax, Global (Check.Global.index global)) ], next)
-  | Check.Call { func; arguments } -> invoke h next (Check.Func.index func) arguments
-  | Check.Index { held; index } ->
+let leaf into h = function
+  | Constant_leaf value -> [ Mov_imm (into, Check.value_bits value) ]
+  | Read_leaf local -> [ Load (into, slot local) ]
+  | Global_leaf global -> [ Load_global (into, Global (Check.Global.index global)) ]
+  | Length_leaf held -> [ reference Rdx held; Load_memory (into, Length_at Rdx) ]
+  | Proved_leaf proof ->
+      let held = Check.Proof.held proof in
+      [ Load (Rcx, slot (Check.Proof.counter proof)) ]
+      @ elements h held
+      @ [ Load_element { into; base = Rdx; index = Rcx; integer = Check.held_integer held } ]
+
+let shape = function
+  | Check.Constant value -> Leaf (Constant_leaf value)
+  | Check.Read local -> Leaf (Read_leaf local)
+  | Check.Read_global global -> Leaf (Global_leaf global)
+  | Check.Length held -> Leaf (Length_leaf held)
+  | Check.Index_proved proof -> Leaf (Proved_leaf proof)
+  | Check.Call { func; arguments } -> Called { func; arguments }
+  | Check.Index { held; index } -> Indexed { held; index }
+
+let rec operand h next o =
+  match shape o with
+  | Leaf found -> (leaf Rax h found, next)
+  | Called { func; arguments } -> invoke h next (Check.Func.index func) arguments
+  | Indexed { held; index } ->
       let code, next = arithmetic h next index in
       let integer = Check.held_integer held in
       ( code @ [ Mov (Rcx, Rax) ] @ within Rcx held
         @ [ pointer h held; Load_element { into = Rax; base = Rdx; index = Rcx; integer } ],
         next )
-  | Check.Index_proved proof ->
-      let held = Check.Proof.held proof in
-      ( [ Load (Rcx, slot (Check.Proof.counter proof)) ]
-        @ elements h held
-        @ [ Load_element { into = Rax; base = Rdx; index = Rcx; integer = Check.held_integer held } ],
-        next )
-  | Check.Length held -> ([ reference Rdx held; Load_memory (Rax, Length_at Rdx) ], next)
+
+and right_side h = function
+  | Check.Binary _ -> Through_rax
+  | Check.Operand o -> (
+      match shape o with
+      | Leaf found -> Into_rcx (leaf Rcx h found)
+      | Called _ -> Through_rax
+      | Indexed { held; index } -> (
+          match right_side h index with
+          | Into_rcx code ->
+              Into_rcx
+                (code @ within Rcx held
+                @ [ pointer h held; Load_element { into = Rcx; base = Rdx; index = Rcx; integer = Check.held_integer held } ])
+          | Through_rax -> Through_rax))
+
+and pair next left side right =
+  match side with
+  | Into_rcx code -> (left @ code, next)
+  | Through_rax ->
+      let code, next = right next in
+      (left @ [ Push Rax ] @ code @ [ Mov (Rcx, Rax); Pop Rax ], next)
 
 and argument h next = function
   | Check.Integer_argument e -> expr h next e
@@ -167,8 +219,8 @@ and arithmetic h next = function
       let integer = Check.arithmetic_integer left in
       let k = next in
       let left, next = arithmetic h (next + 1) left in
-      let right, next = arithmetic h next right in
-      (pair left right @ binary k integer operator, next)
+      let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
+      (code @ binary k integer operator, next)
 
 and binary k integer operator =
   let overflow = Check.Overflow integer in
@@ -219,8 +271,8 @@ and expr h next = function
 and moved h next (Check.Compare (relation, left, right)) chosen otherwise =
   let integer = Check.arithmetic_integer left in
   let left, next = arithmetic h next left in
-  let right, next = arithmetic h next right in
-  ( pair left right
+  let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
+  ( code
     @ [ Cmp (Rax, Rcx); Mov_imm (Rax, Check.value_bits otherwise); Mov_imm (Rdx, Check.value_bits chosen);
         Cmov (holding integer relation, Rax, Rdx) ],
     next )
@@ -231,8 +283,8 @@ and branch k test chosen otherwise =
 and unless h next (Check.Compare (relation, left, right)) label =
   let integer = Check.arithmetic_integer left in
   let left, next = arithmetic h next left in
-  let right, next = arithmetic h next right in
-  (pair left right @ [ Cmp (Rax, Rcx); Jump (holding integer (negated relation), label) ], next)
+  let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
+  (code @ [ Cmp (Rax, Rcx); Jump (holding integer (negated relation), label) ], next)
 
 and negated = function
   | Check.Less -> Check.Greater_equal
@@ -287,9 +339,10 @@ let rec step returning h next = function
   | Check.Assign { local; value } -> store h next local value
   | Check.Assign_index { held; index; value } ->
       let index, next = arithmetic h next index in
-      let value, next = expr h next value in
+      let side = match value with Check.Arithmetic a -> right_side h a | Check.Choose _ -> Through_rax in
+      let code, next = pair next index side (fun next -> expr h next value) in
       let integer = Check.held_integer held in
-      ( pair index value @ within Rax held
+      ( code @ within Rax held
         @ [ pointer h held; Store_element { base = Rdx; index = Rax; from = Rcx; width = width integer } ],
         next )
   | Check.Assign_proved { proof; value } ->
@@ -307,10 +360,10 @@ let rec step returning h next = function
       let integer = Check.arithmetic_integer actual in
       let k = next in
       let actual, next = arithmetic h (next + 1) actual in
-      let expected, next = arithmetic h next expected in
+      let code, next = pair next actual (right_side h expected) (fun next -> arithmetic h next expected) in
       let shown offset = [ Load_stack (Rax, offset); Call (Routine (Digits (Check.signedness integer, Diagnostic))) ] in
       let piece = function Check.Text text -> write_text text | Check.Got -> shown 0 | Check.Expected -> shown 8 in
-      ( pair actual expected
+      ( code
         @ [ Cmp (Rax, Rcx); Jump (holding integer relation, Passed k); Push Rcx; Push Rax ]
         @ List.concat_map piece (Check.expect_message at relation)
         @ exit_with Check.failure_status
@@ -328,7 +381,7 @@ let statement base returning next = function
       let k = next in
       let test, next = unless [] (next + 1) condition (Loop_exit k) in
       let body, next = in_order (looped returning []) next body in
-      ( [ Here (Loop_top k) ]
+      ( [ Here (Loop_entry k); Here (Loop_top k) ]
         @ test
         @ body
         @ [ Jump (Always, Loop_top k); Here (Loop_exit k) ],
@@ -340,7 +393,7 @@ let statement base returning next = function
       let upto, next = arithmetic [] next hi in
       let h = List.mapi (fun j held -> (held, Slot (base + j))) steady in
       let body, next = in_order (looped returning h) next body in
-      ( from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
+      ( [ Here (Loop_entry k) ] @ from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
         @ List.concat_map (fun (held, s) -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ]) h
         @ [ Here (Loop_top k); Load (Rax, slot counter); Load (Rcx, slot limit); Cmp (Rax, Rcx);
             Jump (holding integer Check.Greater_equal, Loop_exit k) ]
@@ -429,6 +482,68 @@ let push_routine w =
 
 let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
+let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
+
+let conflicts a b =
+  match (a, b) with
+  | Function_wide, (Function_wide | Within _) | Within _, Function_wide -> true
+  | Within j, Within k -> j = k
+
+let homes code =
+  let touched (span, heat, found) i =
+    match i with
+    | Here (Loop_entry k) -> (Within k, heat, found)
+    | Here (Loop_top _) -> (span, 16, found)
+    | Here (Loop_exit _) -> (Function_wide, 1, found)
+    | Here (Digit_loop | Digit_positive | Positive | Push_copy | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Epilogue) -> (span, heat, found)
+    | Load (_, s) | Store (s, _) -> (span, heat, (s, span, heat) :: found)
+    | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
+  | Cmp_memory _ | Load_element _ | Store_element _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
+  | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
+  | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
+  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ ->
+        (span, heat, found)
+  in
+  let _, _, found = List.fold_left touched (Function_wide, 1, []) code in
+  let weighed s =
+    let mine = List.filter (fun (t, _, _) -> t = s) found in
+    let weight = List.fold_left (fun total (_, _, heat) -> total + heat) 0 mine in
+    let region =
+      match List.sort_uniq compare (List.map (fun (_, span, _) -> span) mine) with
+      | [ Within k ] -> Within k
+      | [] | [ Function_wide ] | _ :: _ :: _ -> Function_wide
+    in
+    (s, weight, region)
+  in
+  let ranked =
+    List.sort
+      (fun (Slot a, wa, _) (Slot b, wb, _) -> if wa <> wb then compare wb wa else compare a b)
+      (List.map weighed (List.sort_uniq compare (List.map (fun (s, _, _) -> s) found)))
+  in
+  List.fold_left
+    (fun held (s, _, region) ->
+      let taken = List.filter_map (fun (_, r, home) -> if conflicts region r then Some home else None) held in
+      match List.find_opt (fun home -> not (List.mem home taken)) pool with
+      | Some home -> (s, region, home) :: held
+      | None -> held)
+    [] ranked
+  |> List.map (fun (s, _, home) -> (s, home))
+
+let homed held i =
+  match i with
+  | Load (reg, s) -> ( match List.assoc_opt s held with Some home -> Load_home (reg, home) | None -> i)
+  | Store (s, reg) -> ( match List.assoc_opt s held with Some home -> Store_home (home, reg) | None -> i)
+  | Here _ | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
+  | Cmp_memory _ | Load_element _ | Store_element _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
+  | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
+  | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
+  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ ->
+      i
+
+let registers code =
+  let held = homes code in
+  (held, List.map (homed held) code)
+
 let parameter_slot = function
   | Check.Integer_parameter local -> slot local
   | Check.Array_parameter local -> Slot (Check.Array_local.index local)
@@ -441,15 +556,23 @@ let kava_function f =
     | Check.Valued { id = _; body } -> (fst (in_order (statement base returned) 0 body), Check.most_steady body)
     | Check.Void { id = _; body } -> (fst (in_order (statement base left) 0 body), Check.most_steady body)
   in
-  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * (base + hoisted));
-    Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep);
-  ]
-  @ List.concat
+  let copies =
+    List.concat
       (List.mapi
          (fun k parameter -> [ Load_argument (Rax, List.length parameters - 1 - k); Store (parameter_slot parameter, Rax) ])
          parameters)
-  @ body
-  @ [ Here Epilogue; Dec Rbx; Mov (Rsp, Rbp); Pop Rbp; Ret ]
+  in
+  let held, code = registers (copies @ body) in
+  let saved =
+    List.mapi (fun j home -> (Slot (base + hoisted + j), home)) (List.filter (fun home -> List.exists (fun (_, h) -> h = home) held) pool)
+  in
+  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * (base + hoisted + List.length saved)) ]
+  @ List.map (fun (s, home) -> Save_home (s, home)) saved
+  @ [ Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep) ]
+  @ code
+  @ [ Here Epilogue; Dec Rbx ]
+  @ List.map (fun (s, home) -> Restore_home (home, s)) saved
+  @ [ Mov (Rsp, Rbp); Pop Rbp; Ret ]
 
 let lower ({ Check.functions; main } as checked) =
   let messages = Check.texts checked in
@@ -463,7 +586,7 @@ let lower ({ Check.functions; main } as checked) =
                 * (Check.main_locals checked
                   + Check.most_steady (List.filter_map (function Check.Statement s -> Some s | Check.Set_global _ | Check.Set_array_global _ -> None) main)) );
             Zero Rbx ]
-          @ fst (in_order (top (Check.main_locals checked)) 0 main)
+          @ snd (registers (fst (in_order (top (Check.main_locals checked)) 0 main)))
           @ exit_with 0 );
       ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
@@ -476,6 +599,7 @@ let lower ({ Check.functions; main } as checked) =
   }
 
 let number = function Rax -> 0 | Rcx -> 1 | Rdx -> 2 | Rbx -> 3 | Rsp -> 4 | Rbp -> 5 | Rsi -> 6 | Rdi -> 7
+let home_number = function R8 -> 0 | R9 -> 1 | R10 -> 2 | R12 -> 4 | R13 -> 5 | R14 -> 6 | R15 -> 7
 
 let condition_code = function
   | Always -> None
@@ -497,6 +621,8 @@ let instruction i =
   let byte n = Buffer.add_char b (Char.chr n) in
   let int32 n = Buffer.add_int32_le b (Int32.of_int n) in
   let rex_w = 0x48 in
+  let rex_wr = 0x4c in
+  let rex_wb = 0x49 in
   let register_pair op dst src =
     byte rex_w;
     byte op;
@@ -511,10 +637,10 @@ let instruction i =
     extended 0x81 extension reg;
     int32 n
   in
-  let frame_operand op reg (Slot s) =
-    byte rex_w;
+  let frame_operand rex op field (Slot s) =
+    byte rex;
     byte op;
-    byte (0x85 lor (number reg lsl 3));
+    byte (0x85 lor (field lsl 3));
     int32 (-8 * (s + 1))
   in
   let addressed op reg memory =
@@ -560,10 +686,26 @@ let instruction i =
         register_pair 0x89 dst src;
         None
     | Load (reg, s) ->
-        frame_operand 0x8b reg s;
+        frame_operand rex_w 0x8b (number reg) s;
         None
     | Store (s, reg) ->
-        frame_operand 0x89 reg s;
+        frame_operand rex_w 0x89 (number reg) s;
+        None
+    | Load_home (reg, home) ->
+        byte rex_wr;
+        byte 0x89;
+        byte (0xc0 lor (home_number home lsl 3) lor number reg);
+        None
+    | Store_home (home, reg) ->
+        byte rex_wb;
+        byte 0x89;
+        byte (0xc0 lor (number reg lsl 3) lor home_number home);
+        None
+    | Save_home (s, home) ->
+        frame_operand rex_wr 0x89 (home_number home) s;
+        None
+    | Restore_home (home, s) ->
+        frame_operand rex_wr 0x8b (home_number home) s;
         None
     | Load_argument (reg, k) ->
         byte rex_w;
@@ -751,7 +893,7 @@ let here = function
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall ->
+  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ ->
       None
 
 let base = 0x400000
