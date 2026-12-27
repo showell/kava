@@ -126,7 +126,8 @@ type _ operand =
   | To_f64 : integer_valued expr -> f64_valued operand
   | Widened : { argument : integer_valued expr; wider : integer } -> integer_valued operand
   | Rounded_to_i64 : f64_valued expr -> integer_valued operand
-  | Negate : 'k operand -> 'k operand
+  | Negate : 'k arithmetic -> 'k operand
+  | Chosen : { condition : comparison; chosen : 'k expr; otherwise : 'k expr } -> 'k operand
 and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
 and _ array_expr =
   | Held : 'k held -> 'k array_expr

@@ -85,7 +85,7 @@ let rec operand : type k. k Check.operand -> op list = function
       expr argument @ match Check.expr_scalar argument with Check.Integer_scalar integer -> [ To_f64 integer ])
   | Check.Widened { argument; wider = _ } -> expr argument
   | Check.Rounded_to_i64 argument -> expr argument @ [ Round_to_i64 ]
-  | Check.Negate negated -> operand negated @ [ Negate (number_of (Check.operand_scalar negated)) ]
+  | Check.Negate negated -> arithmetic negated @ [ Negate (number_of (Check.arithmetic_scalar negated)) ]
   | Check.Sqrt argument -> expr argument @ [ Sqrt ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
@@ -93,6 +93,7 @@ let rec operand : type k. k Check.operand -> op list = function
   | Check.Index { held; index } -> reference held @ arithmetic index @ [ Index_array ]
   | Check.Index_proved proof -> reference (Check.Proof.held proof) @ [ Load (slot (Check.Proof.counter proof)); Index_array ]
   | Check.Length held -> reference held @ [ Array_length ]
+  | Check.Chosen { condition; chosen; otherwise } -> expr (Check.Choose { condition; chosen; otherwise })
 
 and argument = function Check.Scalar_argument e -> expr e | Check.Array_argument chosen -> array_expr chosen
 

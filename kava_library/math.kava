@@ -23,9 +23,7 @@
 // so sin and cos give NaN there, as for the infinities.
 //
 // Each constant is the shortest decimal that reads back as msun's value,
-// whose bits are given beside it. kava has no grouping parentheses, so each
-// of msun's parenthesized terms is a const of its own, computed in msun's
-// order: every operation, and the order of every operation, is msun's.
+// whose bits are given beside it.
 
 // M_PI's value, the f64 nearest pi, 0x400921FB54442D18.
 const PI: f64 = 3.141592653589793;
@@ -84,12 +82,10 @@ const _C5: f64 = 0.000000002087572321298175;
 // 0xBDA8FAE9BE8838D4
 const _C6: f64 = -0.000000000011359647557788195;
 
-// __kernel_sin's r, from z = x x: S2 + z (S3 + z S4) + z w (S5 + z S6).
+// __kernel_sin's r, from z = x x.
 function _k_sin_r(z: f64): f64 {
   const w: f64 = z * z;
-  const s34: f64 = _S3 + z * _S4;
-  const s56: f64 = _S5 + z * _S6;
-  return _S2 + z * s34 + z * w * s56;
+  return _S2 + z * (_S3 + z * _S4) + z * w * (_S5 + z * _S6);
 }
 
 // __kernel_sin(x, 0, 0): sin(x) for |x| <= pi/4.
@@ -97,8 +93,7 @@ function _k_sin(x: f64): f64 {
   const z: f64 = x * x;
   const r: f64 = _k_sin_r(z);
   const v: f64 = z * x;
-  const s1r: f64 = _S1 + z * r;
-  return x + v * s1r;
+  return x + v * (_S1 + z * r);
 }
 
 // __kernel_sin(x, y, 1): sin(x + y) for |x + y| <= pi/4, y the tail of x.
@@ -106,27 +101,17 @@ function _k_sin_tail(x: f64, y: f64): f64 {
   const z: f64 = x * x;
   const r: f64 = _k_sin_r(z);
   const v: f64 = z * x;
-  const hyvr: f64 = _HALF * y - v * r;
-  const zy: f64 = z * hyvr - y;
-  const tail: f64 = zy - v * _S1;
-  return x - tail;
+  return x - ((z * (_HALF * y - v * r) - y) - v * _S1);
 }
 
 // __kernel_cos(x, y): cos(x + y) for |x + y| <= pi/4, y the tail of x.
 function _k_cos(x: f64, y: f64): f64 {
   const z: f64 = x * x;
   let w: f64 = z * z;
-  const c23: f64 = _C2 + z * _C3;
-  const c123: f64 = _C1 + z * c23;
-  const c56: f64 = _C5 + z * _C6;
-  const c456: f64 = _C4 + z * c56;
-  const r: f64 = z * c123 + w * w * c456;
+  const r: f64 = z * (_C1 + z * (_C2 + z * _C3)) + w * w * (_C4 + z * (_C5 + z * _C6));
   const hz: f64 = _HALF * z;
   w = 1.0 - hz;
-  const lost: f64 = 1.0 - w - hz;
-  const product: f64 = z * r - x * y;
-  const tail: f64 = lost + product;
-  return w + tail;
+  return w + (((1.0 - w) - hz) + (z * r - x * y));
 }
 
 // sin's quadrant table: sin(y0 + y1 + q pi/2).
@@ -147,10 +132,9 @@ function _quadrant(y0: f64, y1: f64, q: i64): f64 {
 function _round_3(t: f64, fn: f64, q: i64): f64 {
   const w3: f64 = fn * _PIO2_3;
   const r: f64 = t - w3;
-  const lost: f64 = t - r - w3;
-  const w: f64 = fn * _PIO2_3T - lost;
+  const w: f64 = fn * _PIO2_3T - ((t - r) - w3);
   const y0: f64 = r - w;
-  return _quadrant(y0, r - y0 - w, q);
+  return _quadrant(y0, (r - y0) - w, q);
 }
 
 // x, of size a = |x|, reduced to y0 + y1 = x - n pi/2, then sin's quadrant
@@ -162,17 +146,14 @@ function _reduced(x: f64, a: f64, shift: i64): f64 {
   const t: f64 = x - fn * _PIO2_1;
   const w2: f64 = fn * _PIO2_2;
   const r: f64 = t - w2;
-  const lost: f64 = t - r - w2;
-  const w: f64 = fn * _PIO2_2T - lost;
+  const w: f64 = fn * _PIO2_2T - ((t - r) - w2);
   const y0: f64 = r - w;
-  const turned: i64 = n + shift;
-  const above: i64 = turned % _QUADRANTS + _QUADRANTS;
-  const q: i64 = above % _QUADRANTS;
+  const q: i64 = ((n + shift) % _QUADRANTS + _QUADRANTS) % _QUADRANTS;
   const size: f64 = y0 < 0.0 ? -y0 : y0;
   if (size < a * _ROUND_3_BELOW) {
     return _round_3(r, fn, q);
   }
-  return _quadrant(y0, r - y0 - w, q);
+  return _quadrant(y0, (r - y0) - w, q);
 }
 
 // s_sin.c's cases, with kava's own cutoffs: x - x is NaN exactly when x is

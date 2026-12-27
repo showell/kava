@@ -168,8 +168,9 @@ type _ shape =
   | Converted_from : Check.integer_valued Check.expr -> Check.f64_valued shape
   | Widened_from : Check.integer_valued Check.expr -> Check.integer_valued shape
   | Rounded_from : Check.f64_valued Check.expr -> Check.integer_valued shape
-  | Negated_from : 'k Check.operand -> 'k shape
+  | Negated_from : 'k Check.arithmetic -> 'k shape
   | Rooted : Check.f64_valued Check.expr -> Check.f64_valued shape
+  | Chosen_from : { condition : Check.comparison; chosen : 'k Check.expr; otherwise : 'k Check.expr } -> 'k shape
 type region = Function_wide | Within of int
 
 type entry = Main | Entry of callee
@@ -259,6 +260,7 @@ let shape : type k. k Check.operand -> k shape = function
   | Check.Index_proved proof -> Leaf (Proved_leaf proof)
   | Check.Call { func; arguments } -> Called { func; arguments }
   | Check.Index { held; index } -> Indexed { held; index }
+  | Check.Chosen { condition; chosen; otherwise } -> Chosen_from { condition; chosen; otherwise }
 
 let rec operand : type k. (Check.some_held * slot) list -> int -> k Check.operand -> instr list * int =
  fun h next o ->
@@ -282,9 +284,10 @@ let rec operand : type k. (Check.some_held * slot) list -> int -> k Check.operan
       | Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.I64) ->
           (code @ [ Cvtsi2sd (Xmm0, Rax); Movq_from_xmm (Rax, Xmm0) ], next))
   | Widened_from argument -> expr h next argument
+  | Chosen_from { condition; chosen; otherwise } -> expr h next (Check.Choose { condition; chosen; otherwise })
   | Negated_from negated -> (
-      let code, next = operand h next negated in
-      match Check.operand_scalar negated with
+      let code, next = arithmetic h next negated in
+      match Check.arithmetic_scalar negated with
       | Check.Integer_scalar integer -> (code @ [ Mov (Rcx, Rax); Zero Rax ] @ binary next integer Check.Subtract, next)
       | Check.F64_scalar -> (code @ [ Mov_imm (Rcx, Int64.min_int); Xor (Rax, Rcx) ], next))
   | Rounded_from argument ->
@@ -305,7 +308,7 @@ and right_side : type k. (Check.some_held * slot) list -> k Check.arithmetic -> 
       match shape o with
       | Leaf found -> Into_rcx (leaf Rcx h found)
       | Widened_from (Check.Arithmetic argument) -> right_side h argument
-      | Called _ | Converted_from _ | Widened_from (Check.Choose _) | Rounded_from _ | Negated_from _ | Rooted _ -> Through_rax
+      | Called _ | Converted_from _ | Widened_from (Check.Choose _) | Chosen_from _ | Rounded_from _ | Negated_from _ | Rooted _ -> Through_rax
       | Indexed { held; index } -> (
           match right_side h index with
           | Into_rcx code ->

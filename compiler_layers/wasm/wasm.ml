@@ -258,9 +258,9 @@ let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand
       | Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.I64) -> [ F64_convert_i64_s; I64_reinterpret_f64 ])
   | Check.Widened { argument; wider = _ } -> expr h a argument
   | Check.Negate negated -> (
-      match Check.operand_scalar negated with
-      | Check.Integer_scalar integer -> [ I64_const 0L ] @ operand h a negated @ binary a integer Check.Subtract
-      | Check.F64_scalar -> operand h a negated @ [ I64_const Int64.min_int; I64_xor ])
+      match Check.arithmetic_scalar negated with
+      | Check.Integer_scalar integer -> [ I64_const 0L ] @ arithmetic h a negated @ binary a integer Check.Subtract
+      | Check.F64_scalar -> arithmetic h a negated @ [ I64_const Int64.min_int; I64_xor ])
   | Check.Rounded_to_i64 argument ->
       let f64 bits = [ I64_const bits; F64_reinterpret_i64 ] in
       let nearest = [ Local_get a; F64_reinterpret_i64 ] in
@@ -278,6 +278,7 @@ let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand
       let held = Check.Proof.held proof in
       element h held (Check.Local.index (Check.Proof.counter proof)) @ [ loaded held 0 ]
   | Check.Length held -> address held @ [ I64_load length_at ]
+  | Check.Chosen { condition; chosen; otherwise } -> expr h a (Check.Choose { condition; chosen; otherwise })
 
 and argument h a = function Check.Scalar_argument e -> expr h a e | Check.Array_argument chosen -> array_expr h a chosen
 

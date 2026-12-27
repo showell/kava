@@ -19,6 +19,12 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   JavaScript number.
 - **`f64`**: IEEE 754 binary64, named as in Rust and Zig. NaN and the
   infinities are values, and nothing traps, as in every IEEE language.
+- **`(a + b) * c`**: parentheses group an expression as in JavaScript: a
+  group is an operand, so it stands wherever an operand does, `-(a + b)`
+  negates it, it may hold a `?:`, and it may pass an array argument
+  (`f((xs))`). A group is not an operation for the bare-literal rule, so
+  `const h: f64 = (0.5);` stands, while a group inside an operation holds
+  its literals to the rule, so `x * (3.5)` is refused.
 - **`-x`**: JavaScript's unary minus, on i32, i64 and f64 and binding tighter
   than any operator. Negating an integer's least value traps, as `0 - x`
   would; an unsigned type has no negation.
@@ -52,7 +58,8 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   Zig's `comptime_int` do. A literal with a point is an f64, and a leading
   `-` makes a literal negative, so a signed type's least value is a
   literal. Inside an operation only 0, 1 and 2, or 0.0, 1.0 and 2.0,
-  negated or not, stand bare; any other number is a named const. An
+  negated or not, stand bare, grouped or not; any other number is a named
+  const. An
   integer literal with nothing to take a type from is refused, where Rust
   would default to `i32`.
 - **Integer overflow and integer division by zero trap**: Rust's debug
