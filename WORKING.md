@@ -63,6 +63,13 @@ what other OCaml compilers learned (Steve 12-26):
     never change a program's behavior. A thought experiment: a Python
     backend would implement every semantic rule and inherit none of the
     other backends' conventions.
+11. **A type change is an opportunity, not friction** (Steve 12-27:
+    "Don't treat changing types as friction; it's an opportunity to make
+    the code better. We are trending toward "fatter" backends, but that it
+    is a good thing within reason."). A target's machine model may carry
+    pseudo-instructions, constructors its machine lacks that its encoder
+    expands, when their fields say what an operand must be: wasm's
+    `Element_address` takes where the elements are, never a bare address.
 
 ## Steve's standing calls
 

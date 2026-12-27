@@ -9,7 +9,6 @@ type label =
   | Digit_loop
   | Digit_positive
   | Positive
-  | Push_copy
   | Push_room
   | Otherwise of int
   | Joined of int
@@ -37,6 +36,7 @@ type condition =
 type slot = Slot of int
 type global_slot = Global of int
 type memory = Length_at of reg | Capacity_at of reg | Elements_at of reg
+type elements = Hoisted of slot | Hoisted_home of home_register | Behind_header of reg
 
 type instr =
   | Mov_imm of reg * Int64.t
@@ -50,8 +50,9 @@ type instr =
   | Load_memory of reg * memory
   | Store_memory of memory * reg
   | Cmp_memory of reg * memory
-  | Load_element of { into : reg; base : reg; index : reg; integer : Check.integer }
-  | Store_element of { base : reg; index : reg; from : reg; width : width }
+  | Load_element of { into : reg; elements : elements; pointer : reg; index : reg; integer : Check.integer }
+  | Store_element of { elements : elements; pointer : reg; index : reg; from : reg; width : width }
+  | Copy_elements of { header : reg; block : reg; pointer : reg; counter : reg; value : reg; width : width }
   | Add of reg * reg
   | Sub of reg * reg
   | Imul of reg * reg
@@ -132,12 +133,10 @@ let reference reg = function
 let within index held =
   [ reference Rdx held; Cmp_memory (index, Length_at Rdx); Trap_if (Above_or_equal, Check.Index_out_of_bounds) ]
 
-let pointer h held = match List.assoc_opt held h with Some s -> Load (Rdx, s) | None -> Load_memory (Rdx, Elements_at Rdx)
+let elements_after_within h held = match List.assoc_opt held h with Some s -> Hoisted s | None -> Behind_header Rdx
 
 let elements h held =
-  match List.assoc_opt held h with
-  | Some s -> [ Load (Rdx, s) ]
-  | None -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx) ]
+  match List.assoc_opt held h with Some s -> ([], Hoisted s) | None -> ([ reference Rdx held ], Behind_header Rdx)
 
 let leaf into h = function
   | Constant_leaf value -> [ Mov_imm (into, Check.value_bits value) ]
@@ -146,9 +145,10 @@ let leaf into h = function
   | Length_leaf held -> [ reference Rdx held; Load_memory (into, Length_at Rdx) ]
   | Proved_leaf proof ->
       let held = Check.Proof.held proof in
+      let header, source = elements h held in
       [ Load (Rcx, slot (Check.Proof.counter proof)) ]
-      @ elements h held
-      @ [ Load_element { into; base = Rdx; index = Rcx; integer = Check.held_integer held } ]
+      @ header
+      @ [ Load_element { into; elements = source; pointer = Rdx; index = Rcx; integer = Check.held_integer held } ]
 
 let shape = function
   | Check.Constant value -> Leaf (Constant_leaf value)
@@ -167,7 +167,7 @@ let rec operand h next o =
       let code, next = arithmetic h next index in
       let integer = Check.held_integer held in
       ( code @ [ Mov (Rcx, Rax) ] @ within Rcx held
-        @ [ pointer h held; Load_element { into = Rax; base = Rdx; index = Rcx; integer } ],
+        @ [ Load_element { into = Rax; elements = elements_after_within h held; pointer = Rdx; index = Rcx; integer } ],
         next )
 
 and right_side h = function
@@ -181,7 +181,7 @@ and right_side h = function
           | Into_rcx code ->
               Into_rcx
                 (code @ within Rcx held
-                @ [ pointer h held; Load_element { into = Rcx; base = Rdx; index = Rcx; integer = Check.held_integer held } ])
+                @ [ Load_element { into = Rcx; elements = elements_after_within h held; pointer = Rdx; index = Rcx; integer = Check.held_integer held } ])
           | Through_rax -> Through_rax))
 
 and pair next left side right =
@@ -347,15 +347,16 @@ let rec step returning h next = function
       let code, next = pair next index side (fun next -> expr h next value) in
       let integer = Check.held_integer held in
       ( code @ within Rax held
-        @ [ pointer h held; Store_element { base = Rdx; index = Rax; from = Rcx; width = width integer } ],
+        @ [ Store_element { elements = elements_after_within h held; pointer = Rdx; index = Rax; from = Rcx; width = width integer } ],
         next )
   | Check.Assign_proved { proof; value } ->
       let held = Check.Proof.held proof in
       let value, next = expr h next value in
+      let header, source = elements h held in
       ( value
         @ [ Mov (Rcx, Rax); Load (Rax, slot (Check.Proof.counter proof)) ]
-        @ elements h held
-        @ [ Store_element { base = Rdx; index = Rax; from = Rcx; width = width (Check.held_integer held) } ],
+        @ header
+        @ [ Store_element { elements = source; pointer = Rdx; index = Rax; from = Rcx; width = width (Check.held_integer held) } ],
         next )
   | Check.Push { held; value } ->
       let code, next = expr h next value in
@@ -399,7 +400,7 @@ let statement base returning next = function
       let h = List.mapi (fun j held -> (held, Slot (base + j))) fixed in
       let body, next = in_order (looped returning h) next body in
       ( [ Here (Loop_entry k) ] @ from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
-        @ List.concat_map (fun (held, s) -> elements [] held @ [ Store (s, Rdx) ]) h
+        @ List.concat_map (fun (held, s) -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ]) h
         @ [ Here (Loop_top k); Load (Rax, slot counter); Load (Rcx, slot limit); Cmp (Rax, Rcx);
             Jump (holding integer Check.Greater_equal, Loop_exit k) ]
         @ body
@@ -421,8 +422,8 @@ let top base next = function
           (fun next (j, item) ->
             let code, next = expr [] next item in
             ( code
-              @ [ Mov_imm (Rcx, Int64.of_int j); Lea_array (Rdx, k); Load_memory (Rdx, Elements_at Rdx);
-                  Store_element { base = Rdx; index = Rcx; from = Rax; width = width integer } ],
+              @ [ Mov_imm (Rcx, Int64.of_int j); Lea_array (Rdx, k);
+                  Store_element { elements = Behind_header Rdx; pointer = Rdx; index = Rcx; from = Rax; width = width integer } ],
               next ))
           next
           (List.mapi (fun j item -> (j, item)) items)
@@ -472,18 +473,14 @@ let channels =
     (Check.listed (function Out Check.Newline -> Some (Out Check.Same_line) | Out Check.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Check.Newline))
 
 let push_routine w =
-  let integer = loaded_as w in
   [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);
     Mov_imm (Rax, brk); Zero Rdi; Syscall; Mov (Rsi, Rax);
     Load_memory (Rdi, Capacity_at Rdx); Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx); Add_imm (Rdi, 7); And_imm (Rdi, -8); Add (Rdi, Rsi);
     Mov_imm (Rax, brk); Syscall; Cmp (Rax, Rdi); Trap_if (Below, Check.Out_of_memory);
-    Load_memory (Rdi, Elements_at Rdx); Zero Rcx;
-    Here Push_copy; Load_element { into = Rax; base = Rdi; index = Rcx; integer };
-    Store_element { base = Rsi; index = Rcx; from = Rax; width = w }; Inc Rcx;
-    Cmp_memory (Rcx, Length_at Rdx); Jump (Below, Push_copy);
+    Copy_elements { header = Rdx; block = Rsi; pointer = Rdi; counter = Rcx; value = Rax; width = w };
     Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax);
-    Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax; Load_memory (Rdi, Elements_at Rdx);
-    Store_element { base = Rdi; index = Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
+    Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax;
+    Store_element { elements = Behind_header Rdx; pointer = Rdi; index = Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
 
 let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
@@ -500,10 +497,12 @@ let homes code =
     | Here (Loop_entry k) -> (Within k, heat, found)
     | Here (Loop_top _) -> (span, 16, found)
     | Here (Loop_exit _) -> (Function_wide, 1, found)
-    | Here (Digit_loop | Digit_positive | Positive | Push_copy | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Epilogue) -> (span, heat, found)
-    | Load (_, s) | Store (s, _) -> (span, heat, (s, span, heat) :: found)
+    | Here (Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Epilogue) -> (span, heat, found)
+    | Load (_, s) | Store (s, _) | Load_element { elements = Hoisted s; _ } | Store_element { elements = Hoisted s; _ } ->
+        (span, heat, (s, span, heat) :: found)
     | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
-  | Cmp_memory _ | Load_element _ | Store_element _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
+  | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
+  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ ->
@@ -538,8 +537,13 @@ let homed held i =
   match i with
   | Load (reg, s) -> ( match List.assoc_opt s held with Some home -> Load_home (reg, home) | None -> i)
   | Store (s, reg) -> ( match List.assoc_opt s held with Some home -> Store_home (home, reg) | None -> i)
+  | Load_element ({ elements = Hoisted s; _ } as l) -> (
+      match List.assoc_opt s held with Some home -> Load_element { l with elements = Hoisted_home home } | None -> i)
+  | Store_element ({ elements = Hoisted s; _ } as l) -> (
+      match List.assoc_opt s held with Some home -> Store_element { l with elements = Hoisted_home home } | None -> i)
   | Here _ | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
-  | Cmp_memory _ | Load_element _ | Store_element _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
+  | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
+  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ ->
@@ -621,7 +625,12 @@ let condition_code = function
   | Above_or_equal -> Some 0x83
   | Less -> Some 0x8c
 
-let instruction i =
+let loaded pointer = function
+  | Hoisted s -> Load (pointer, s)
+  | Hoisted_home home -> Load_home (pointer, home)
+  | Behind_header header -> Load_memory (pointer, Elements_at header)
+
+let rec instruction i =
   let b = Buffer.create 16 in
   let byte n = Buffer.add_char b (Char.chr n) in
   let int32 n = Buffer.add_int32_le b (Int32.of_int n) in
@@ -665,6 +674,33 @@ let instruction i =
     byte (0x44 lor (number reg lsl 3));
     byte ((scale w lsl 6) lor (number index lsl 3) lor number base);
     byte 0
+  in
+  let encoded i = Buffer.add_string b (fst (instruction i)) in
+  let load_element into base index integer =
+    (match integer with
+    | Check.U8 ->
+        byte rex_w;
+        byte 0x0f;
+        byte 0xb6
+    | Check.U32 -> byte 0x8b
+    | Check.I32 ->
+        byte rex_w;
+        byte 0x63
+    | Check.U64 | Check.I64 ->
+        byte rex_w;
+        byte 0x8b);
+    element_operand into base index (width integer)
+  in
+  let store_element from base index w =
+    (match w with
+    | One ->
+        byte 0x40;
+        byte 0x88
+    | Four -> byte 0x89
+    | Eight ->
+        byte rex_w;
+        byte 0x89);
+    element_operand from base index w
   in
   let relative_to place =
     int32 0;
@@ -850,31 +886,25 @@ let instruction i =
     | Cmp_memory (reg, memory) ->
         addressed 0x3b reg memory;
         None
-    | Load_element { into; base; index; integer } ->
-        (match integer with
-        | Check.U8 ->
-            byte rex_w;
-            byte 0x0f;
-            byte 0xb6
-        | Check.U32 -> byte 0x8b
-        | Check.I32 ->
-            byte rex_w;
-            byte 0x63
-        | Check.U64 | Check.I64 ->
-            byte rex_w;
-            byte 0x8b);
-        element_operand into base index (width integer);
+    | Load_element { into; elements; pointer; index; integer } ->
+        encoded (loaded pointer elements);
+        load_element into pointer index integer;
         None
-    | Store_element { base; index; from; width = w } ->
-        (match w with
-        | One ->
-            byte 0x40;
-            byte 0x88
-        | Four -> byte 0x89
-        | Eight ->
-            byte rex_w;
-            byte 0x89);
-        element_operand from base index w;
+    | Store_element { elements; pointer; index; from; width = w } ->
+        encoded (loaded pointer elements);
+        store_element from pointer index w;
+        None
+    | Copy_elements { header; block; pointer; counter; value; width = w } ->
+        encoded (Load_memory (pointer, Elements_at header));
+        encoded (Zero counter);
+        let top = Buffer.length b in
+        load_element value pointer counter (loaded_as w);
+        store_element value block counter w;
+        encoded (Inc counter);
+        encoded (Cmp_memory (counter, Length_at header));
+        byte 0x0f;
+        byte 0x82;
+        int32 (top - (Buffer.length b + 4));
         None
     | Jump (condition, label) -> jump condition (Inner label)
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
@@ -897,7 +927,7 @@ let here = function
   | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
-  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Jump _ | Trap_if _ | Call _ | Ret
+  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ ->
       None
 

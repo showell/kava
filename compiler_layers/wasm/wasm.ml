@@ -6,6 +6,8 @@ type room = { width : width; slots : int }
 type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width
 type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
+type header = Array_header of Check.held | Header_local of int
+type elements = Hoisted of int | Behind of header
 
 type instr =
   | I32_const of Int32.t
@@ -67,6 +69,9 @@ type instr =
   | Br_if of int
   | Return
   | Unreachable
+  | Elements_pointer of header
+  | Element_address of { elements : elements; index : int; width : width }
+  | Copy_elements of { header : int; block : int; counter : int; length : int; width : width }
 
 type body = { locals : valtype list; code : instr list }
 
@@ -191,11 +196,9 @@ let loaded integer offset =
 let copied w offset = match w with One -> I64_load8_u offset | Four -> I64_load32_u offset | Eight -> I64_load offset
 let stored w offset = match w with One -> I64_store8 offset | Four -> I64_store32 offset | Eight -> I64_store offset
 let held_width held = width (Check.held_integer held)
-let elements h held =
-  match List.assoc_opt held h with Some pointer -> [ Local_get pointer ] | None -> address held @ [ I64_load elements_at; I32_wrap_i64 ]
-
 let element h held index =
-  elements h held @ [ Local_get index; I32_wrap_i64; I32_const (Int32.of_int (width_bytes (held_width held))); I32_mul; I32_add ]
+  let elements = match List.assoc_opt held h with Some pointer -> Hoisted pointer | None -> Behind (Array_header held) in
+  [ Element_address { elements; index; width = held_width held } ]
 
 let within held index =
   [ Local_get index ] @ address held @ [ I64_load length_at; I64_ge_u; when_true [ Call (Own (Trap Check.Index_out_of_bounds)) ] ]
@@ -305,7 +308,7 @@ let statement returning messages a = function
       let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
       let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) fixed in
       arithmetic [] a lo @ [ Local_set counter ] @ arithmetic [] a hi @ [ Local_set limit ]
-      @ List.concat_map (fun (held, pointer) -> elements [] held @ [ Local_set pointer ]) h
+      @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) h
       @ [ Loop
             ([ Local_get counter; Local_get limit; test (Check.arithmetic_integer lo) Check.Less ]
             @ [ when_true
@@ -382,13 +385,7 @@ let push_routine w =
       I64_const (Int64.pred page_bytes); I64_add; I64_const page_bytes; I64_div_u; Local_set pages;
       Local_get pages; I32_wrap_i64; Memory_grow; Local_tee grown; I32_const (-1l); I32_eq; when_true out_of_memory;
       Local_get grown; I64_extend_i32_u; I64_const page_bytes; I64_mul; Local_set block;
-      I64_const 0L; Local_set k;
-      Loop
-        [ Local_get block; I32_wrap_i64; Local_get k; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add;
-          Local_get header; I64_load elements_at; I32_wrap_i64; Local_get k; I32_wrap_i64;
-          I32_const (Int32.of_int element_bytes); I32_mul; I32_add; copied w 0;
-          stored w 0;
-          Local_get k; I64_const 1L; I64_add; Local_tee k; Local_get length; I64_lt_u; Br_if 0 ];
+      Copy_elements { header; block; counter = k; length; width = w };
       Local_get header; Local_get block; I64_store elements_at;
       Local_get header; Local_get capacity; Local_get capacity; I64_add; I64_store capacity_at ]
   in
@@ -399,8 +396,7 @@ let push_routine w =
         Local_get header; I64_load length_at; Local_set length;
         Local_get header; I64_load capacity_at; Local_set capacity;
         Local_get length; Local_get capacity; I64_eq; when_true grow;
-        Local_get header; I64_load elements_at; I32_wrap_i64;
-        Local_get length; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add;
+        Element_address { elements = Behind (Header_local header); index = length; width = w };
         Local_get value; stored w 0;
         Local_get header; Local_get length; I64_const 1L; I64_add; I64_store length_at ];
   }
@@ -516,6 +512,20 @@ let rec instr array_at index bytes =
   | Array_reference k ->
       byte 0x42;
       signed64 bytes (Int64.of_int (array_at k))
+  | Elements_pointer header ->
+      let at = match header with Array_header held -> address held | Header_local local -> [ Local_get local ] in
+      List.iter (instr array_at index bytes) (at @ [ I64_load elements_at; I32_wrap_i64 ])
+  | Element_address { elements; index = i; width = w } ->
+      let pointer = match elements with Hoisted local -> Local_get local | Behind header -> Elements_pointer header in
+      List.iter (instr array_at index bytes)
+        [ pointer; Local_get i; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul; I32_add ]
+  | Copy_elements { header; block; counter; length; width = w } ->
+      List.iter (instr array_at index bytes)
+        [ I64_const 0L; Local_set counter;
+          Loop
+            [ Local_get block; I32_wrap_i64; Local_get counter; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul;
+              I32_add; Element_address { elements = Behind (Header_local header); index = counter; width = w }; copied w 0;
+              stored w 0; Local_get counter; I64_const 1L; I64_add; Local_tee counter; Local_get length; I64_lt_u; Br_if 0 ] ]
   | Local_get i ->
       byte 0x20;
       unsigned bytes i
