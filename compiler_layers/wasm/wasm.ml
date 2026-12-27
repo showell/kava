@@ -1,7 +1,7 @@
 type valtype = I32 | I64
 type import = Fd_write | Proc_exit
 type channel = Line | Bare
-type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Push
+type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push
 type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
 
@@ -96,13 +96,6 @@ let channels = [ (Check.Signed, Line); (Check.Unsigned, Line); (Check.Signed, Ba
 let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
 let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
 
-let bits = function
-  | Check.U8_value v -> Check.U8.bits v
-  | Check.U32_value v -> Check.U32.bits v
-  | Check.I32_value v -> Int64.of_int32 v
-  | Check.U64_value v -> Check.U64.bits v
-  | Check.I64_value v -> v
-
 let binary a integer operator =
   let b = a + 1 in
   let result = a + 2 in
@@ -117,8 +110,8 @@ let binary a integer operator =
       If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; divide; Local_get a; I64_ne ]); when_true overflow ]
   in
   let narrow =
-    [ Local_get result; I64_const (bits (Check.least integer)); I64_lt_s;
-      Local_get result; I64_const (bits (Check.largest integer)); I64_gt_s; I32_or; when_true overflow ]
+    [ Local_get result; I64_const (Check.value_bits (Check.least integer)); I64_lt_s;
+      Local_get result; I64_const (Check.value_bits (Check.largest integer)); I64_gt_s; I32_or; when_true overflow ]
   in
   let body =
     match (integer, operator) with
@@ -177,7 +170,7 @@ let within held index =
   [ Local_get index ] @ address held @ [ I64_load length_at; I64_ge_u; when_true [ Call (Own (Trap Check.Index_out_of_bounds)) ] ]
 
 let rec operand a = function
-  | Check.Constant value -> [ I64_const (bits value) ]
+  | Check.Constant value -> [ I64_const (Check.value_bits value) ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
   | Check.Call { func; arguments } -> List.concat_map (argument a) arguments @ [ Call (Kava (Check.Func.index func)) ]
@@ -235,7 +228,7 @@ let rec step returning messages a = function
       @ [ Local_set (a + 1); Local_set a ]
       @ within held a @ element held a
       @ [ Local_get (a + 1); I64_store 0 ]
-  | Check.Push { held; value } -> expr a value @ reference held @ [ Call (Own Push) ]
+  | Check.Push { held; value } -> expr a value @ reference held @ [ Call (Own Array_push) ]
   | Check.Expect { at; relation; actual; expected } ->
       let integer = Check.arithmetic_integer actual in
       let shown local = [ Local_get local; Call (Own (Digits (Check.signedness integer, Bare))) ] in
@@ -426,7 +419,7 @@ let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_ex
 let defined_signature functions = function
   | Start | Routine (Trap _) -> I64s { taking = 0; giving = 0 }
   | Routine (Digits _) -> I64s { taking = 1; giving = 0 }
-  | Routine Push -> I64s { taking = 2; giving = 0 }
+  | Routine Array_push -> I64s { taking = 2; giving = 0 }
   | Kava_function i ->
       let { arguments; giving; body = _ } = List.assoc i functions in
       I64s { taking = arguments; giving }
@@ -599,7 +592,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
     [ Start ]
     @ List.map (fun (c, _) -> Routine (Digits c)) digit_routines
     @ List.map (fun (t, _) -> Routine (Trap t)) trap_routines
-    @ [ Routine Push ]
+    @ [ Routine Array_push ]
     @ List.map (fun (i, _) -> Kava_function i) functions
   in
   let defined_index d = List.length imports + position d defined in
@@ -612,7 +605,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
     | Start -> main
     | Routine (Digits c) -> List.assoc c digit_routines
     | Routine (Trap t) -> List.assoc t trap_routines
-    | Routine Push -> push_routine
+    | Routine Array_push -> push_routine
     | Kava_function i -> (List.assoc i functions).body
   in
   let signatures =

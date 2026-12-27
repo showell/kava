@@ -1,6 +1,6 @@
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
 type channel = Line | Bare
-type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Push
+type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push
 type callee = Routine of routine | Defined of int
 type label =
   | Digit_loop
@@ -89,13 +89,6 @@ let brk = 12L
 
 let slot local = Slot (Check.Local.index local)
 
-let bits = function
-  | Check.U8_value v -> Check.U8.bits v
-  | Check.U32_value v -> Check.U32.bits v
-  | Check.I32_value v -> Int64.of_int32 v
-  | Check.U64_value v -> Check.U64.bits v
-  | Check.I64_value v -> v
-
 let pair left right = left @ [ Push Rax ] @ right @ [ Mov (Rcx, Rax); Pop Rax ]
 
 let reference reg = function
@@ -106,7 +99,7 @@ let within index held =
   [ reference Rdx held; Cmp_memory (index, Length_at Rdx); Trap_if (Above_or_equal, Check.Index_out_of_bounds) ]
 
 let rec operand next = function
-  | Check.Constant value -> ([ Mov_imm (Rax, bits value) ], next)
+  | Check.Constant value -> ([ Mov_imm (Rax, Check.value_bits value) ], next)
   | Check.Read local -> ([ Load (Rax, slot local) ], next)
   | Check.Read_global global -> ([ Load_global (Rax, Global (Check.Global.index global)) ], next)
   | Check.Call { func; arguments } -> invoke next (Check.Func.index func) arguments
@@ -140,8 +133,8 @@ and arithmetic next = function
 and binary k integer operator =
   let overflow = Check.Overflow integer in
   let narrow =
-    [ Mov_imm (Rdx, bits (Check.largest integer)); Cmp (Rax, Rdx); Trap_if (Greater, overflow);
-      Mov_imm (Rdx, bits (Check.least integer)); Cmp (Rax, Rdx); Trap_if (Less, overflow) ]
+    [ Mov_imm (Rdx, Check.value_bits (Check.largest integer)); Cmp (Rax, Rdx); Trap_if (Greater, overflow);
+      Mov_imm (Rdx, Check.value_bits (Check.least integer)); Cmp (Rax, Rdx); Trap_if (Less, overflow) ]
   in
   let nonzero = [ Test (Rcx, Rcx); Trap_if (Equal, Check.Division_by_zero) ] in
   let signed_divide by_minus_one machine =
@@ -243,7 +236,7 @@ let rec step returning next = function
       (pair index value @ within Rax held @ [ Load_memory (Rdx, Elements_at Rdx); Store_memory (Element_at (Rdx, Rax), Rcx) ], next)
   | Check.Push { held; value } ->
       let code, next = expr next value in
-      (code @ [ reference Rdx held; Call (Routine Push) ], next)
+      (code @ [ reference Rdx held; Call (Routine Array_push) ], next)
   | Check.Expect { at; relation; actual; expected } ->
       let integer = Check.arithmetic_integer actual in
       let k = next in
@@ -381,7 +374,7 @@ let lower ({ Check.functions; main } as checked) =
       ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
       @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Check.traps
-      @ [ (Entry (Routine Push), push_routine) ]
+      @ [ (Entry (Routine Array_push), push_routine) ]
       @ List.map (fun f -> (Entry (Defined (Check.function_index f)), kava_function f)) functions;
     messages;
     globals = Check.main_globals checked;

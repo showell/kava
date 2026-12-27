@@ -78,6 +78,13 @@ let least integer =
   | I32 -> I32_value Int32.min_int
   | I64 -> I64_value Int64.min_int
 
+let value_bits = function
+  | U8_value v -> U8.bits v
+  | U32_value v -> U32.bits v
+  | I32_value v -> Int64.of_int32 v
+  | U64_value v -> U64.bits v
+  | I64_value v -> v
+
 let value_text = function
   | U8_value v -> Int64.to_string (U8.bits v)
   | U32_value v -> Int64.to_string (U32.bits v)

@@ -1,5 +1,5 @@
 type op =
-  | Push of Int64.t
+  | Constant of Int64.t
   | Load of int
   | Store of int
   | Load_global of int
@@ -62,13 +62,6 @@ let byte_relation = function
   | '\005' -> Some Check.Not_equal
   | _ -> None
 
-let bits = function
-  | Check.U8_value v -> Check.U8.bits v
-  | Check.U32_value v -> Check.U32.bits v
-  | Check.I32_value v -> Int64.of_int32 v
-  | Check.U64_value v -> Check.U64.bits v
-  | Check.I64_value v -> v
-
 let op_of operator integer =
   match operator with
   | Check.Add -> Add integer
@@ -79,10 +72,10 @@ let op_of operator integer =
 
 let reference = function
   | Check.Local_held local -> [ Load (Check.Array_local.index local) ]
-  | Check.Global_held global -> [ Push (Int64.of_int (Check.Array_global.index global)) ]
+  | Check.Global_held global -> [ Constant (Int64.of_int (Check.Array_global.index global)) ]
 
 let rec operand = function
-  | Check.Constant value -> [ Push (bits value) ]
+  | Check.Constant value -> [ Constant (Check.value_bits value) ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
   | Check.Call { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
@@ -172,7 +165,7 @@ let u32 bytes n = Buffer.add_int32_le bytes (Int32.of_int n)
 let rec encode_ops bytes ops =
   List.iter
     (function
-      | Push n ->
+      | Constant n ->
           Buffer.add_char bytes '\001';
           Buffer.add_int64_le bytes n
       | Load slot ->
@@ -313,7 +306,7 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
   | op :: rest -> (
       let next =
         match op with
-        | Push _ -> Some (Falls (depth + 1))
+        | Constant _ -> Some (Falls (depth + 1))
         | Load s -> if s < slots then Some (Falls (depth + 1)) else None
         | Store s -> if s < slots && depth >= 1 then Some (Falls (depth - 1)) else None
         | Load_global g -> if g < globals then Some (Falls (depth + 1)) else None
@@ -387,7 +380,7 @@ let read bytes =
       match bytes.[i] with
       | '\001' ->
           if i + 9 > stop then Error { at_byte = i }
-          else ops (i + 9) stop (Push (String.get_int64_le bytes (i + 1)) :: acc)
+          else ops (i + 9) stop (Constant (String.get_int64_le bytes (i + 1)) :: acc)
       | '\002' -> indexed (fun n -> Load n)
       | '\003' -> indexed (fun n -> Store n)
       | '\016' -> indexed (fun n -> Load_global n)
@@ -497,7 +490,7 @@ exception Left
 let overflow integer = raise (Trap (Check.Overflow integer))
 
 let narrow integer result =
-  if Int64.compare result (bits (Check.least integer)) < 0 || Int64.compare result (bits (Check.largest integer)) > 0
+  if Int64.compare result (Check.value_bits (Check.least integer)) < 0 || Int64.compare result (Check.value_bits (Check.largest integer)) > 0
   then overflow integer
   else result
 
@@ -585,7 +578,7 @@ let execute { functions; main; globals; arrays } =
     | [] -> stack
     | op :: ops -> run depth frame (step depth frame stack op) ops
   and step depth frame stack = function
-    | Push n -> n :: stack
+    | Constant n -> n :: stack
     | Load slot -> frame.(slot) :: stack
     | Load_global g -> globals.(g) :: stack
     | Store_global g -> (

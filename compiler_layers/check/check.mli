@@ -67,6 +67,7 @@ type value =
 val largest : integer -> value
 val least : integer -> value
 val value_text : value -> string
+val value_bits : value -> Int64.t
 type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 type position = { line : int; column : int }
