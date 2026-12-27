@@ -55,10 +55,11 @@ with 8 as a caution"; Steve added the tenth later that day):
 10. **Data varies by program; semantics hold on every machine; conventions
     vary by machine** (12-26: "yes, reword principle 10 that way"). A fact
     whose value can differ between two valid programs is data, and travels
-    in the checked tree. For any other fact, ask: if one backend chose
+    in the checked record. For any other fact, ask: if one backend chose
     differently, would any program's behavior change (what it prints, its
     trap messages, its exit status)? If yes, it's the language's meaning,
-    and lives once, above the backends (in check today). If no, it's that
+    and lives once, above the backends (in check, the layer that reads parse's
+    tree and hands the targets the checked record, today). If no, it's that
     backend's convention, and lives in its own definition; a convention may
     never change a program's behavior. A thought experiment: a Python
     backend would implement every semantic rule and inherit none of the
@@ -71,7 +72,9 @@ with 8 as a caution"; Steve added the tenth later that day):
   kava-compiler is just too overwhelming and confusing"), so kava starts
   again here. kava-compiler stays as a reference to crib from carefully
   and with discipline; nothing comes over without a design of its own.
-- **A column runs end to end on all three targets.** The targets are wasm,
+- **A column runs end to end on all three targets.** A column is one
+  feature, motivated by one program, built through every layer before the
+  next starts (the opposite of finishing a layer first). The targets are wasm,
   x86 and the VM's opcodes; the language of the compiler is OCaml.
 - **Types grow column by column** (12-26: "Yes, we need to grow column by
   column. The row-by-row philosophy simply didn't work out once we hit the
@@ -109,7 +112,7 @@ with 8 as a caution"; Steve added the tenth later that day):
   knows what the program means, never captured from a run; the gate runs
   it on wasm, x86 and the VM and holds each to it byte for byte.
 - **Performance is tuned from first principles, one layer at a time** (12-27,
-  the fib race, q369). Steve: "I would obviously first look at the real hot
+  the fib race). Steve: "I would obviously first look at the real hot
   loops and see what is happening. When we start making fixes, we want to be
   super careful about which layer we touch." A backend's choices stay in
   that backend; a fact about the program goes higher, once, for every
@@ -139,7 +142,8 @@ with 8 as a caution"; Steve added the tenth later that day):
   contract is its types." There are no debt markers either: what isn't
   built is refused by name. A lint holds it from the first commit.
 - **Only the layers a column forces** (12-26: "yes, only the layers j = 11
-  forces"). Steve, 12-21: "The ideal compiler holds things that are the
+  forces"; j11 is the first column, a program that prints `j` as eleven).
+  Steve, 12-21: "The ideal compiler holds things that are the
   same in the same structures up until the point we need to diverge." The
   first column has text to tokens, tokens to a tree, the tree to one
   checked record the three targets read, and one library per target. A
@@ -154,6 +158,22 @@ with 8 as a caution"; Steve added the tenth later that day):
   compromises." The VM is the third target and decides as independently.
   The record holds no field for one target's sake: a fact a target needs
   is stated about the program.
+- **Where shared facts and shared code live: case by case, for now** (12-27,
+  after the holistic review of the fib race's first ten tuning commits). A lean, not a rule: "we are still making
+  case-by-case decisions this early in the game." Steve is "somewhat
+  skeptical we actually need" a shared IR between check and the backends,
+  and would "tend to favor ... sharing code between wasm and x86 for
+  certain operations instead of lifting them to higher layers." Code shared
+  by two backends doesn't break the layer rule (Steve: "It's more about
+  layers reaching up 2+ layers being a problem"), as a backend reading
+  parse's tree past check would; how dune admits such a shared library is
+  settled when the first one is needed. On the VM: "We don't
+  want the VM target to automatically veto lifting (i.e. some facts should
+  be lifted even if VM ignores them), but it should be a smell if the VM
+  ignores a fact." One test to try, not yet adopted: a fact worth lifting is
+  one the VM could at least assert at run time, even if it gains nothing
+  from it. A "fact" the VM couldn't even state may be a backend's decision
+  in disguise.
 - **Refuse what makes no sense** (12-26, on the empty program: "Refuse
   it. We err on refusing non-sensical programs. An empty program that
   gets accepted opens up a lot of pitfalls."). When kava could give a
@@ -259,7 +279,7 @@ with 8 as a caution"; Steve added the tenth later that day):
 
 ## The implementer
 
-Steve, 12-26: "I want to try to delegate the write part of arrays to a sub agent. We need to make sure they have everything they need, and then you will be responsible for the final review before I see it." It worked for q379 (fixed arrays), and Steve kept it for q380: "Yup, sounds good."
+Steve, 12-26: "I want to try to delegate the write part of arrays to a sub agent. We need to make sure they have everything they need, and then you will be responsible for the final review before I see it." It worked for fixed arrays, and Steve kept it for push and growth: "Yup, sounds good."
 
 - **It starts only after the types note has had its cold review and Steve's answers.** The note is its contract: what the note doesn't name isn't built.
 - **Its brief gives:** the note; what to read first (this file, README.md, INFLUENCES.md, the last column's commit as a worked pattern, the layers); the box's Shale-only shell, the gate and the commands; the oracle rule (every `.out`, `.refused` and `.trap` written by reading the program, with a one-line derivation each in the report; a playground target's new first refusal found by reading its source); its limits (writes only inside kava, never commits or pushes, removes its scratch, stops and reports rather than improvising when the note is wrong or silent).
