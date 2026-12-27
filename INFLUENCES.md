@@ -15,16 +15,26 @@ decisions themselves live in WORKING.md.
 - **Integer types `u8`, `u32`, `i32`, `u64`, `i64`**: Rust and Zig's
   names, and Roc's fixed-width integers. Machine integers, never a
   JavaScript number.
+- **A literal takes its integer from where it stands**: the declared type of
+  a binding, an argument or a return, or the other operand of an operation
+  or a `range`, as Rust's integer literals and Zig's `comptime_int` do.
+  Inside an operation only 0, 1 and 2 stand bare; any other number is a
+  named const. A literal with nothing to take a type from is refused, where
+  Rust would default to `i32`.
 - **Overflow and division by zero trap**: Rust's debug builds, Zig's safe
   modes and Roc. Arithmetic never wraps silently.
 - **Arrays, `T[]` for each integer type `T`**: TypeScript's spelling for
   the type and JavaScript's for the literal, `.length` and `a[i]`. An index
   out of bounds traps, as in Rust, Go and Java; JavaScript's `undefined` has
   no place in kava.
-- **`for (const i of range(lo, hi))`**: JavaScript's `for...of` spelling,
-  Python's half-open `range(lo, hi)` (not JavaScript: JS has no `range`), and
-  Zig's `for (lo..hi)`, whose bounds are evaluated once and whose counter is
-  immutable.
+- **`for (const i of range(lo, hi))`**: JavaScript's `for...of` spelling
+  and Python's half-open `range(lo, hi)` (not JavaScript, which has no
+  `range`), with Rust's `for i in lo..hi` meaning: the bounds are evaluated
+  once, the counter is a fresh constant each pass, and it is gone after the
+  loop (Zig's `for (lo..hi) |i|` is the same). `x[i]` under
+  `range(lo, x.length)` needs no bounds check, as Rust's and Go's compilers
+  drop one for `0..v.len()`; kava reads that off the loop's syntax
+  instead of inferring it.
 - **`print` beside `print_line`**: Rust's `print!` and `println!`, the
   newline in the name.
 - **`a.push(v)`**: Rust's `Vec::push` (Steve 12-26: "we basically went with
