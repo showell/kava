@@ -129,10 +129,10 @@ let statement returning = function
   | Check.While { condition; body } ->
       let integer, relation, test = comparison condition in
       [ While { integer; relation; test; body = List.concat_map (looped returning) body } ]
-  | Check.Range { counter; limit; lo; hi; body; lengths = _; guard = _ } ->
+  | Check.Range { counter; limit; lo; hi; body; lengths = _; guard } -> (
       let integer = Check.arithmetic_integer lo in
-      arithmetic lo @ [ Store (slot counter) ] @ arithmetic hi @ [ Store (slot limit) ]
-      @ [ While
+      let loop body =
+        [ While
             {
               integer;
               relation = Check.Less;
@@ -142,6 +142,15 @@ let statement returning = function
                  if Check.looped_returns body then ops
                  else ops @ [ Load (slot counter); Constant 1L; Add integer; Store (slot counter) ]);
             } ]
+      in
+      arithmetic lo @ [ Store (slot counter) ] @ arithmetic hi @ [ Store (slot limit) ]
+      @
+      match guard with
+      | Check.Unguarded -> loop body
+      | Check.Guarded_by guard ->
+          let holds, fast = Check.guarded_loop ~limit guard body in
+          let integer, relation, test = comparison holds in
+          test @ [ Choose { integer; relation; chosen = loop fast; otherwise = loop body } ])
 
 let returned value = expr value @ [ Return ]
 let left () = [ Leave ]
