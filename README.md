@@ -5,6 +5,9 @@ targets: x86-64 executables, wasm, and kava's own VM.
 
 - `compiler_layers/`: the compiler, one dune library per layer: lex, parse,
   check, then the vm, wasm and x86 backends.
+- `compiler_driver/`: what the commands and the playground share: the
+  lex-parse-check chain, a VM outcome's text and exit status, and the
+  statuses of a refusal, an undecodable program and a misused command.
 - `command_line_tools/`: `kava`, the compiler's command, and `kava_vm`, the
   VM's runner.
 - `kava_programs/`: every kava program, flat in one of three folders:

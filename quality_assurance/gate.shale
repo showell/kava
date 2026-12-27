@@ -38,7 +38,7 @@ if build.ended ~= "exit" or build.code ~= 0 then
 end
 ok("the build, warnings as errors (" .. build.ms .. " ms)")
 
-for pattern in {"compiler_layers/**/*.ml*", "command_line_tools/*.ml*", "browser_based_playground/*.ml*"} do
+for pattern in {"compiler_layers/**/*.ml*", "compiler_driver/*.ml*", "command_line_tools/*.ml*", "browser_based_playground/*.ml*"} do
   local found = glob(pattern)
   if #found == 0 then gate_fail(pattern .. " matches no file; the lint would check nothing") end
   for p in found do

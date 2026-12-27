@@ -10,18 +10,9 @@ let read path = In_channel.with_open_bin path In_channel.input_all
 
 let refuse text =
   prerr_string text;
-  exit 1
+  exit Driver.refused_status
 
-let checked source =
-  match Lex.run source with
-  | Error r -> refuse (Lex.refusal_text r)
-  | Ok tokens -> (
-      match Parse.run tokens with
-      | Error r -> refuse (Parse.refusal_text r)
-      | Ok program -> (
-          match Check.run program with
-          | Error r -> refuse (Check.refusal_text r)
-          | Ok checked -> checked))
+let checked source = match Driver.checked source with Error text -> refuse text | Ok checked -> checked
 
 let compile target source =
   let checked = checked source in
@@ -31,7 +22,7 @@ let permissions = function Vm | Wasm -> 0o644 | X86 -> 0o755
 
 let usage () =
   prerr_string "usage: kava tokens FILE | kava (vm|wasm|x86) FILE OUT\n";
-  exit 2
+  exit Driver.usage_status
 
 let () =
   match Array.to_list Sys.argv with

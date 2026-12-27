@@ -1,9 +1,9 @@
 (executable
  (name kava)
  (modules kava)
- (libraries lex parse check vm wasm x86))
+ (libraries lex parse check vm wasm x86 driver))
 
 (executable
  (name kava_vm)
  (modules kava_vm)
- (libraries check vm))
+ (libraries vm driver))
