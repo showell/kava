@@ -17,6 +17,13 @@ this box." So the numbers to trust are exact counts; wall time is a sanity check
   kava-wasm runs from Cranelift's code compiled ahead, so the counted code
   is the code it prints, by wasm function. Its totals include wasmtime's own
   start, so read its hot loop's share, not its total.
+- **`ab_time.shale`**, whether a change made a build faster: two builds of one
+  contestant, `a=` and `b=` (a .wasm runs under wasmtime), alternating on
+  CPU 1, each side's median and the median of b over a. Calibrate the box's
+  noise with an A/A run, the same build on both sides: on 12-27 one gave
+  1.006, single rounds within about 6%. Steve 12-27: race each backend
+  against its past self between the first and the final race, not against
+  Roc.
 - **`fib_contestants.shale`**, the library both use: the gate first, then the
   contestants built for an N.
 - **`verify_fibonacci.js`**, the oracle: F(N) by node's BigInt.

@@ -1,0 +1,60 @@
+-- benchmark_races/ab_time.shale: two builds of one contestant timed against
+-- each other, alternating a, b, a, b on CPU 1 under the timing lock, so the
+-- box's drift falls on both alike. From the repository's root:
+--
+--   shale benchmark_races/ab_time.shale a=_build/ab/old.wasm b=_build/ab/new.wasm rounds=5 given=300000
+--
+-- A .wasm runs under wasmtime, anything else as an executable; given is the
+-- run's argument, if any. Each must print the same; it prints each round's
+-- times, then each side's median and the median of b's time over a's.
+
+const WHO = "ab_time.shale"
+
+function ab_fail(what)
+  fail(WHO .. ": " .. what)
+end
+
+function argv_of(path, given)
+  local argv = {}
+  if sub(path, #path - 4, #path) == ".wasm" then argv = {"wasmtime", path} else argv = {"./" .. path} end
+  if given ~= "" then push(argv, given) end
+  return argv
+end
+
+function left_pad_3(n)
+  local s = "" .. n
+  while #s < 3 do s = "0" .. s end
+  return s
+end
+
+function median(xs)
+  local rows = {}
+  for x in xs do push(rows, {v = x}) end
+  sort(rows, "v")
+  return rows[(#rows + 1) // 2].v
+end
+
+local a = arg("a", "")
+local b = arg("b", "")
+local rounds = arg("rounds", 5)
+local given = arg("given", "")
+if a == "" or b == "" then ab_fail("give a= and b=") end
+local times = {a = {}, b = {}}
+local ratios = {}
+local first = nil
+for round = 1, rounds do
+  local pair = {}
+  for side in {"a", "b"} do
+    local path = a
+    if side == "b" then path = b end
+    local r = run(argv_of(path, given), {timeout_ms = 600000, whole = 4000000, timing = true, want = "ab: a contestant's build, timed"})
+    if r.code ~= 0 then ab_fail(path .. " exited " .. r.code .. ": " .. sub(r.out, 1, 500)) end
+    if first == nil then first = r.out elseif r.out ~= first then ab_fail(path .. " printed something else") end
+    push(times[side], r.ms)
+    pair[side] = r.ms
+  end
+  push(ratios, pair.b * 1000 // pair.a)
+  print("round " .. round .. ": a " .. pair.a .. " ms, b " .. pair.b .. " ms")
+end
+local m = median(ratios)
+print("median: a " .. median(times.a) .. " ms, b " .. median(times.b) .. " ms; b/a " .. (m // 1000) .. "." .. left_pad_3(m % 1000))

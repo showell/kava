@@ -54,6 +54,9 @@ type instr =
   | Sub of reg * reg
   | Imul of reg * reg
   | Cmov of condition * reg * reg
+  | Add32 of reg * reg
+  | Sub32 of reg * reg
+  | Mul32 of reg
   | Add_imm of reg * int
   | Sub_imm of reg * int
   | And_imm of reg * int
@@ -176,9 +179,12 @@ and binary k integer operator =
   | Check.I64, Check.Divide -> signed_divide [ Neg Rax; Trap_if (Overflow, overflow) ] []
   | (Check.I64 | Check.I32), Check.Remainder -> signed_divide [ Zero Rax ] [ Mov (Rax, Rdx) ]
   | Check.I32, Check.Divide -> signed_divide [ Neg Rax ] [] @ narrow
-  | (Check.I32 | Check.U8 | Check.U32), Check.Add -> Add (Rax, Rcx) :: narrow
-  | (Check.I32 | Check.U8 | Check.U32), Check.Subtract -> Sub (Rax, Rcx) :: narrow
-  | (Check.I32 | Check.U8 | Check.U32), Check.Multiply -> Imul (Rax, Rcx) :: narrow
+  | (Check.I32 | Check.U8), Check.Add -> Add (Rax, Rcx) :: narrow
+  | (Check.I32 | Check.U8), Check.Subtract -> Sub (Rax, Rcx) :: narrow
+  | (Check.I32 | Check.U8), Check.Multiply -> Imul (Rax, Rcx) :: narrow
+  | Check.U32, Check.Add -> [ Add32 (Rax, Rcx); Trap_if (Below, overflow) ]
+  | Check.U32, Check.Subtract -> [ Sub32 (Rax, Rcx); Trap_if (Below, overflow) ]
+  | Check.U32, Check.Multiply -> [ Mul32 Rcx; Trap_if (Overflow, overflow) ]
   | Check.U64, Check.Add -> [ Add (Rax, Rcx); Trap_if (Below, overflow) ]
   | Check.U64, Check.Subtract -> [ Sub (Rax, Rcx); Trap_if (Below, overflow) ]
   | Check.U64, Check.Multiply -> [ Mul Rcx; Trap_if (Overflow, overflow) ]
@@ -535,6 +541,18 @@ let instruction i =
         byte 0xaf;
         byte (0xc0 lor (number dst lsl 3) lor number src);
         None
+    | Add32 (dst, src) ->
+        byte 0x01;
+        byte (0xc0 lor (number src lsl 3) lor number dst);
+        None
+    | Sub32 (dst, src) ->
+        byte 0x29;
+        byte (0xc0 lor (number src lsl 3) lor number dst);
+        None
+    | Mul32 reg ->
+        byte 0xf7;
+        byte (0xc0 lor (4 lsl 3) lor number reg);
+        None
     | Cmov (condition, dst, src) -> (
         match condition_code condition with
         | None ->
@@ -687,7 +705,7 @@ let instruction i =
 
 let here = function
   | Here label -> Some label
-  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Cmov _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Jump _ | Trap_if _ | Call _ | Ret
