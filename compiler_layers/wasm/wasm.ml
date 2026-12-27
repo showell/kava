@@ -1,6 +1,6 @@
 type valtype = I32 | I64
 type import = Fd_write | Proc_exit
-type channel = Line | Bare
+type channel = Out of Check.ending | Diagnostic
 type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push
 type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
@@ -94,7 +94,7 @@ let message_offset messages wanted =
 let channels =
   List.concat_map
     (fun channel -> List.map (fun signedness -> (signedness, channel)) Check.signednesses)
-    (Check.listed (function Line -> Some Bare | Bare -> None) Line)
+    (Check.listed (function Out Check.Newline -> Some (Out Check.Same_line) | Out Check.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Check.Newline))
 
 let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
 let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
@@ -224,7 +224,7 @@ let rec step returning messages a = function
       @ [ If (List.concat_map (step returning messages a) chosen, List.concat_map (step returning messages a) otherwise) ]
   | Check.Run { func; arguments } -> List.concat_map (argument a) arguments @ [ Call (Kava (Check.Func.index func)) ]
   | Check.Return r -> returning a r
-  | Check.Print_line e -> expr a e @ [ Call (Own (Digits (Check.signedness (Check.expr_integer e), Line))) ]
+  | Check.Print { ending; value } -> expr a value @ [ Call (Own (Digits (Check.signedness (Check.expr_integer value), Out ending))) ]
   | Check.Assign { local; value } -> store a local value
   | Check.Assign_index { held; index; value } ->
       arithmetic a index @ expr a value
@@ -234,7 +234,7 @@ let rec step returning messages a = function
   | Check.Push { held; value } -> expr a value @ reference held @ [ Call (Own Array_push) ]
   | Check.Expect { at; relation; actual; expected } ->
       let integer = Check.arithmetic_integer actual in
-      let shown local = [ Local_get local; Call (Own (Digits (Check.signedness integer, Bare))) ] in
+      let shown local = [ Local_get local; Call (Own (Digits (Check.signedness integer, Diagnostic))) ] in
       let piece = function
         | Check.Text text -> write_text messages 2l text
         | Check.Got -> shown a
@@ -268,8 +268,9 @@ let digits (signedness, channel) =
   let remainder = 3 in
   let fd, finish =
     match channel with
-    | Line -> (1l, [ I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8 ])
-    | Bare -> (2l, [ I32_const digits_end; Local_set at ])
+    | Out Check.Newline -> (1l, [ I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8 ])
+    | Out Check.Same_line -> (1l, [ I32_const digits_end; Local_set at ])
+    | Diagnostic -> (2l, [ I32_const digits_end; Local_set at ])
   in
   let digit, step_down, sign, setup =
     match signedness with

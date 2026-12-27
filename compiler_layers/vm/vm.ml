@@ -14,7 +14,7 @@ type op =
   | Multiply of Check.integer
   | Divide of Check.integer
   | Remainder of Check.integer
-  | Print_line of Check.integer
+  | Print of { integer : Check.integer; ending : Check.ending }
   | Call of int
   | Return
   | Leave
@@ -48,6 +48,9 @@ let relation_byte = function
   | Check.Not_equal -> '\005'
 
 let byte_relation byte = List.find_opt (fun relation -> relation_byte relation = byte) Check.relations
+
+let ending_byte = function Check.Newline -> '\000' | Check.Same_line -> '\001'
+let byte_ending byte = List.find_opt (fun ending -> ending_byte ending = byte) Check.endings
 
 let op_of operator integer =
   match operator with
@@ -98,7 +101,7 @@ let rec step returning = function
               chosen = List.concat_map (step returning) chosen;
               otherwise = List.concat_map (step returning) otherwise;
             } ]
-  | Check.Print_line e -> expr e @ [ Print_line (Check.expr_integer e) ]
+  | Check.Print { ending; value } -> expr value @ [ Print { integer = Check.expr_integer value; ending } ]
   | Check.Assign { local; value } -> store local value
   | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
   | Check.Push { held; value } -> reference held @ expr value @ [ Push_array ]
@@ -178,9 +181,10 @@ let rec encode_ops bytes ops =
       | Add w ->
           Buffer.add_char bytes '\004';
           Buffer.add_char bytes (type_byte w)
-      | Print_line integer ->
+      | Print { integer; ending } ->
           Buffer.add_char bytes '\005';
-          Buffer.add_char bytes (type_byte integer)
+          Buffer.add_char bytes (type_byte integer);
+          Buffer.add_char bytes (ending_byte ending)
       | Subtract w ->
           Buffer.add_char bytes '\006';
           Buffer.add_char bytes (type_byte w)
@@ -310,7 +314,7 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
         | Divide (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
         | Remainder (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
             if depth >= 2 then Some (Falls (depth - 1)) else None
-        | Print_line (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
+        | Print { integer = Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64; ending = Check.Newline | Check.Same_line } ->
             if depth >= 1 then Some (Falls (depth - 1)) else None
         | Call f ->
             if f < Array.length arities && depth >= arities.(f) then Some (Falls (depth - arities.(f) + results.(f)))
@@ -355,6 +359,7 @@ let read bytes =
     else
       let typed_at j = if j >= stop then None else byte_type bytes.[j] in
       let related_at j = if j >= stop then None else byte_relation bytes.[j] in
+      let ended_at j = if j >= stop then None else byte_ending bytes.[j] in
       let sized make =
         match typed_at (i + 1) with
         | Some integer -> ops (i + 2) stop (make integer :: acc)
@@ -381,7 +386,11 @@ let read bytes =
       | '\021' -> ops (i + 1) stop (Array_length :: acc)
       | '\022' -> ops (i + 1) stop (Push_array :: acc)
       | '\004' -> sized (fun w -> Add w)
-      | '\005' -> sized (fun integer -> Print_line integer)
+      | '\005' -> (
+          match (typed_at (i + 1), ended_at (i + 2)) with
+          | Some integer, Some ending -> ops (i + 3) stop (Print { integer; ending } :: acc)
+          | None, _ -> Error { at_byte = i + 1 }
+          | Some _, None -> Error { at_byte = i + 2 })
       | '\006' -> sized (fun w -> Subtract w)
       | '\010' -> sized (fun w -> Multiply w)
       | '\011' -> sized (fun w -> Divide w)
@@ -617,11 +626,11 @@ let execute { functions; main; globals; arrays } =
     | Multiply integer -> binary stack (multiply integer)
     | Divide integer -> binary stack (quotient integer)
     | Remainder integer -> binary stack (remainder integer)
-    | Print_line integer -> (
+    | Print { integer; ending } -> (
         match stack with
         | value :: stack ->
             Buffer.add_string printed (text integer value);
-            Buffer.add_char printed '\n';
+            (match ending with Check.Newline -> Buffer.add_char printed '\n' | Check.Same_line -> ());
             stack
         | [] -> stuck ())
     | Call f -> (

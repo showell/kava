@@ -1,5 +1,5 @@
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
-type channel = Line | Bare
+type channel = Out of Check.ending | Diagnostic
 type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push
 type callee = Routine of routine | Defined of int
 type label =
@@ -226,9 +226,9 @@ let rec step returning next = function
       (branch k test chosen otherwise, next)
   | Check.Run { func; arguments } -> invoke next (Check.Func.index func) arguments
   | Check.Return r -> returning next r
-  | Check.Print_line e ->
-      let code, next = expr next e in
-      (code @ [ Call (Routine (Digits (Check.signedness (Check.expr_integer e), Line))) ], next)
+  | Check.Print { ending; value } ->
+      let code, next = expr next value in
+      (code @ [ Call (Routine (Digits (Check.signedness (Check.expr_integer value), Out ending))) ], next)
   | Check.Assign { local; value } -> store next local value
   | Check.Assign_index { held; index; value } ->
       let index, next = arithmetic next index in
@@ -242,7 +242,7 @@ let rec step returning next = function
       let k = next in
       let actual, next = arithmetic (next + 1) actual in
       let expected, next = arithmetic next expected in
-      let shown offset = [ Load_stack (Rax, offset); Call (Routine (Digits (Check.signedness integer, Bare))) ] in
+      let shown offset = [ Load_stack (Rax, offset); Call (Routine (Digits (Check.signedness integer, Diagnostic))) ] in
       let piece = function Check.Text text -> write_text text | Check.Got -> shown 0 | Check.Expected -> shown 8 in
       ( pair actual expected
         @ [ Cmp (Rax, Rcx); Jump (holding integer relation, Passed k); Push Rcx; Push Rax ]
@@ -303,8 +303,9 @@ let returned next value =
 let digits (signedness, channel) =
   let fd, start =
     match channel with
-    | Line -> (1L, [ Dec Rsi; Mov_imm (Rdx, 10L); Store_dl_at_rsi ])
-    | Bare -> (2L, [])
+    | Out Check.Newline -> (1L, [ Dec Rsi; Mov_imm (Rdx, 10L); Store_dl_at_rsi ])
+    | Out Check.Same_line -> (1L, [])
+    | Diagnostic -> (2L, [])
   in
   let digit_loop =
     match signedness with
@@ -329,7 +330,7 @@ let digits (signedness, channel) =
 let channels =
   List.concat_map
     (fun channel -> List.map (fun signedness -> (signedness, channel)) Check.signednesses)
-    (Check.listed (function Line -> Some Bare | Bare -> None) Line)
+    (Check.listed (function Out Check.Newline -> Some (Out Check.Same_line) | Out Check.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Check.Newline))
 
 let push_routine =
   [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);

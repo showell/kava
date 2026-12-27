@@ -192,8 +192,12 @@ and comparison = Compare of relation * arithmetic * arithmetic
 
 type nothing = |
 
+type ending = Newline | Same_line
+
+let endings = listed (function Newline -> Some Same_line | Same_line -> None) Newline
+
 type 'returns step =
-  | Print_line of expr
+  | Print of { ending : ending; value : expr }
   | Assign of { local : Local.t; value : expr }
   | Assign_index of { held : held; index : arithmetic; value : expr }
   | Push of { held : held; value : expr }
@@ -376,7 +380,7 @@ let rec step_texts = function
         (function Text text -> Some text | Got | Expected -> None)
         (expect_message at relation)
   | If { condition = _; chosen; otherwise } -> List.concat_map step_texts chosen @ List.concat_map step_texts otherwise
-  | Print_line _ | Assign _ | Assign_index _ | Push _ | Run _ | Return _ -> []
+  | Print _ | Assign _ | Assign_index _ | Push _ | Run _ | Return _ -> []
 
 let looped_texts = function Each s -> step_texts s | Bind_each _ -> []
 
@@ -437,7 +441,7 @@ type binding =
   | Bound_array_parameter of Array_local.t
   | Bound_function of integer Func.t
   | Bound_void of unit Func.t
-  | Bound_print_line
+  | Bound_print of ending
 
 type 'returns returning = {
   value : (string * binding) list -> Parse.position -> Parse.expr -> ('returns, refusal) result;
@@ -453,12 +457,12 @@ let rec operand_type scope = function
       match lookup scope name with
       | Some (Bound_let local | Bound_const local) -> Some (Local.integer local)
       | Some (Bound_global global) -> Some (Global.integer global)
-      | Some (Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _ | Bound_print_line) | None -> None)
+      | Some (Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _ | Bound_print _) | None -> None)
   | Parse.Call { callee; arguments = _ } -> (
       match lookup scope callee with
       | Some (Bound_function func) -> Some (Func.gives func)
       | Some (Bound_void _) -> None
-      | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_print_line)
+      | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_print _)
       | None ->
           None)
   | Parse.Index { array = _; index = _ } | Parse.Length _ -> Some I64
@@ -510,7 +514,7 @@ let held scope name =
   | Some (Bound_array_global global) -> Ok (Global_held global)
   | Some (Bound_array_parameter local) -> Ok (Local_held local)
   | Some (Bound_let _ | Bound_const _ | Bound_global _) -> Error (Kind_mismatch { at = name.Parse.at; wanted = Array_kind })
-  | Some (Bound_function _ | Bound_void _ | Bound_print_line) -> Error (Not_a_value name)
+  | Some (Bound_function _ | Bound_void _ | Bound_print _) -> Error (Not_a_value name)
   | None -> Error (Unknown_name name)
 
 let gives_i64 array want = if want = I64 then Ok () else Error (Array_gives { at = array; wanted = want })
@@ -542,7 +546,7 @@ let rec operand scope want = function
           let found = Global.integer global in
           if found = want then Ok (Read_global global) else Error (Type_mismatch { at = name; wanted = want; found })
       | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Kind_mismatch { at = name.Parse.at; wanted = Integer_kind })
-      | Some (Bound_function _ | Bound_void _ | Bound_print_line) -> Error (Not_a_value name)
+      | Some (Bound_function _ | Bound_void _ | Bound_print _) -> Error (Not_a_value name)
       | None -> Error (Unknown_name name))
   | Parse.Call { callee; arguments } -> (
       match lookup scope callee with
@@ -552,7 +556,7 @@ let rec operand scope want = function
           else
             let* arguments = passed scope callee (Func.parameters func) arguments in
             Ok (Call { func; arguments })
-      | Some (Bound_print_line | Bound_void _) -> Error (No_value callee)
+      | Some (Bound_print _ | Bound_void _) -> Error (No_value callee)
       | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _) | None ->
           Error (Unknown_function callee))
   | Parse.Index { array; index } ->
@@ -650,7 +654,7 @@ let printed scope e =
 let rec step_returns = function
   | Return _ -> true
   | If { condition = _; chosen; otherwise } -> list_returns chosen && list_returns otherwise
-  | Print_line _ | Assign _ | Assign_index _ | Push _ | Expect _ | Run _ -> false
+  | Print _ | Assign _ | Assign_index _ | Push _ | Expect _ | Run _ -> false
 
 and list_returns steps = match List.rev steps with last :: _ -> step_returns last | [] -> false
 
@@ -694,11 +698,11 @@ let rec step scope returning = function
       Ok (Return nothing)
   | Parse.Invoke { callee; arguments } -> (
       match lookup scope callee with
-      | Some Bound_print_line -> (
+      | Some (Bound_print ending) -> (
           match arguments with
           | [ argument ] ->
-              let* argument = printed scope argument in
-              Ok (Print_line argument)
+              let* value = printed scope argument in
+              Ok (Print { ending; value })
           | [] | _ :: _ :: _ -> Error (Argument_count { at = callee; wanted = 1; found = List.length arguments }))
       | Some (Bound_function _) -> Error (Value_dropped callee)
       | Some (Bound_void func) ->
@@ -722,7 +726,7 @@ let rec step scope returning = function
           Ok (Assign { local; value })
       | Some
           ( Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _
-          | Bound_print_line ) ->
+          | Bound_print _ ) ->
           Error (Not_assignable target)
       | None -> Error (Unknown_name target))
   | Parse.Assign_index { array; index; value } ->
@@ -747,7 +751,7 @@ and steps scope returning acc = function
 let rec step_assigns found = function
   | Assign { local; value = _ } -> local :: found
   | If { condition = _; chosen; otherwise } -> List.fold_left step_assigns (List.fold_left step_assigns found chosen) otherwise
-  | Print_line _ | Assign_index _ | Push _ | Expect _ | Run _ | Return _ -> found
+  | Print _ | Assign_index _ | Push _ | Expect _ | Run _ | Return _ -> found
 
 let looped_assigns found = function Bind_each _ -> found | Each s -> step_assigns found s
 
@@ -840,7 +844,7 @@ let outside =
 
 let callable (_, binding) =
   match binding with
-  | Bound_function _ | Bound_void _ | Bound_print_line | Bound_global _ | Bound_array_global _ -> true
+  | Bound_function _ | Bound_void _ | Bound_print _ | Bound_global _ | Bound_array_global _ -> true
   | Bound_let _ | Bound_const _ | Bound_array_parameter _ -> false
 
 let rec bound_parameters scope = function
@@ -906,4 +910,4 @@ let run program =
         let* scope, local, found, bound = statement scope outside local found in
         go scope local global array func functions (Statement found :: main) (Option.to_list bound @ lets) rest
   in
-  go [ ("print_line", Bound_print_line) ] 0 0 0 0 [] [] [] program
+  go [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line) ] 0 0 0 0 [] [] [] program

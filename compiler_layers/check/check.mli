@@ -92,8 +92,12 @@ and comparison = Compare of relation * arithmetic * arithmetic
 
 type nothing = |
 
+type ending = Newline | Same_line
+
+val endings : ending list
+
 type 'returns step =
-  | Print_line of expr
+  | Print of { ending : ending; value : expr }
   | Assign of { local : Local.t; value : expr }
   | Assign_index of { held : held; index : arithmetic; value : expr }
   | Push of { held : held; value : expr }

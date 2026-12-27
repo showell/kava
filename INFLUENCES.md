@@ -20,6 +20,8 @@ decisions themselves live in WORKING.md.
 - **Arrays, `i64[]`**: TypeScript's spelling for the type and JavaScript's for
   the literal, `.length` and `a[i]`. An index out of bounds traps, as in Rust,
   Go and Java; JavaScript's `undefined` has no place in kava.
+- **`print` beside `print_line`**: Rust's `print!` and `println!`, the
+  newline in the name.
 - **`a.push(v)`**: Rust's `Vec::push` (Steve 12-26: "we basically went with
   Rust as the influence"), a void statement that grows the array in place,
   not JavaScript's push, which gives the new length. Running out of memory

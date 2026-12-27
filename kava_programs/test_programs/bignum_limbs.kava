@@ -1,5 +1,7 @@
 // bignum_limbs: the fib benchmark's addInto and steps, holding F(100) as
-// base-10^7 limbs, least significant first.
+// base-10^7 limbs, least significant first, then printNumber printing it in
+// decimal, each lower limb padded to 7 digits with print (Steve 12-27: "For
+// the race let's print the final string in both programs").
 const BASE: i64 = 10000000;
 
 function addInto(a: i64[], b: i64[]): void {
@@ -36,10 +38,40 @@ function steps(lo: i64[], hi: i64[], k: i64): void {
   }
 }
 
+const TOP_PLACE: i64 = 1000000;
+const TEN: i64 = 10;
+const ZERO: i64 = 0;
+
+function zeros(limb: i64): void {
+  let place: i64 = TOP_PLACE;
+  while (place > 1) {
+    if (limb < place) {
+      print(ZERO);
+    }
+    place = place / TEN;
+  }
+}
+
+function printNumber(limbs: i64[]): void {
+  let i: i64 = limbs.length - 1;
+  while (i > 0) {
+    if (i < limbs.length - 1) {
+      zeros(limbs[i]);
+    }
+    print(limbs[i]);
+    i = i - 1;
+  }
+  if (limbs.length > 1) {
+    zeros(limbs[0]);
+  }
+  print_line(limbs[0]);
+}
+
 const lo: i64[] = [0];
 const hi: i64[] = [1];
 steps(lo, hi, 99);
-print_line(lo.length);
-print_line(lo[2]);
-print_line(lo[1]);
-print_line(lo[0]);
+printNumber(lo);
+const padded: i64[] = [0, 42, 5];
+printNumber(padded);
+const single: i64[] = [7];
+printNumber(single);
