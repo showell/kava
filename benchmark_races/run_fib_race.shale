@@ -5,19 +5,14 @@
 --   shale benchmark_races/run_fib_race.shale n=20000      -- a quick check
 --   shale benchmark_races/run_fib_race.shale runs=3       -- three rounds
 --
--- kava's contestant is kava_programs/test_programs/bignum_limbs.kava, its one
--- copy, with its steps(lo, hi, 999) given N - 1 steps here (Steve 12-27,
--- option A), compiled to x86 and to wasm (run by wasmtime). Roc's is
--- benchmark_races/fibonacci_bignum.roc, built by the pinned Roc with
--- --opt=speed, N its argument. Each is timed on CPU 1 under the timing lock,
--- one after the other, and its F(N) line held to node BigInt's
--- (verify_fibonacci.js, untimed).
+-- The contestants are fib_contestants.shale's. Each is timed on CPU 1 under
+-- the timing lock, one after the other, and its F(N) line held to node
+-- BigInt's (verify_fibonacci.js, untimed). Wall time on this box is a sanity
+-- check, not a measure: TOOLS.md says what to trust.
+
+use("./fib_contestants.shale")
 
 const WHO = "run_fib_race.shale"
-const OUT = "_build/race"
-const SOURCE = "kava_programs/test_programs/bignum_limbs.kava"
-const STEPS = "steps(lo, hi, 999);"
-const ROC = "tools:roc-0.1.0_RC1/roc"
 const TIMEOUT_MS = 600000
 
 function race_fail(what)
@@ -32,42 +27,13 @@ end
 
 local n = arg("n", 740000)
 local runs = arg("runs", 1)
-if n < 2 then race_fail("n=" .. n .. ": the race needs n of at least 2") end
-
-local build = run({"shale", "quality_assurance/gate.shale"}, {timeout_ms = 300000, tail = 20, want = "race: the gate builds kava and holds bignum_limbs at F(1000) first"})
-if build.code ~= 0 then
-  print(build.out)
-  race_fail("the gate failed")
-end
-
-local text = read(SOURCE)
-local at = find(text, STEPS)
-if at == nil or find(text, STEPS, at + 1) ~= nil then race_fail(SOURCE .. " must hold " .. STEPS .. " exactly once") end
-mkdir(OUT)
-const kava_source = OUT .. "/fibonacci_bignum.kava"
-replace(kava_source, sub(text, 1, at - 1) .. "steps(lo, hi, " .. (n - 1) .. ");" .. sub(text, at + #STEPS, #text))
-
-function compiled(target, out)
-  local r = run({"_build/default/command_line_tools/kava.exe", target, kava_source, out}, {timeout_ms = 60000, tail = 20, want = "race: the kava compiler the gate built"})
-  if r.code ~= 0 then race_fail("kava " .. target .. ": " .. r.out) end
-end
-compiled("x86", OUT .. "/fibonacci_bignum.x86")
-compiled("wasm", OUT .. "/fibonacci_bignum.wasm")
-
-local roc_exe = OUT .. "/fibonacci_bignum_roc"
-local rb = run({real(ROC), "build", "--opt=speed", "--output=" .. roc_exe, "benchmark_races/fibonacci_bignum.roc"}, {timeout_ms = TIMEOUT_MS, tail = 40, want = "race: the pinned Roc builds the Roc twin"})
-if rb.code ~= 0 then race_fail("roc build: " .. rb.out) end
+local contestants = fib_contestants(n, "_build/race")
 
 local oracle = run({"node", "benchmark_races/verify_fibonacci.js", "" .. n}, {timeout_ms = TIMEOUT_MS, whole = 4000000, nice = 19, want = "race: node BigInt's F(N), the oracle"})
 if oracle.code ~= 0 then race_fail("verify_fibonacci.js: " .. oracle.out) end
 local wanted = first_line(oracle.out)
 print("race: F(" .. n .. "), " .. #wanted .. " digits, " .. runs .. " round(s)")
 
-local contestants = {
-  {name = "kava-x86", argv = {"./" .. OUT .. "/fibonacci_bignum.x86"}, want = "race: kava's x86 contestant"},
-  {name = "kava-wasm", argv = {"wasmtime", OUT .. "/fibonacci_bignum.wasm"}, want = "race: kava's wasm contestant under wasmtime"},
-  {name = "roc", argv = {roc_exe, "" .. n}, want = "race: Roc's contestant"},
-}
 for round = 1, runs do
   for c in contestants do
     local r = run(c.argv, {timeout_ms = TIMEOUT_MS, whole = 4000000, timing = true, want = c.want})
