@@ -34,9 +34,10 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   converts implicitly or by default: a conversion with no function is refused.
 - **`sqrt(x)`**: C's and GLSL's name, a first-class builtin, not
   JavaScript's `Math.sqrt`.
-- **`sin(x)` and `cos(x)`**: C's names, beside `sqrt` in every program's
-  scope, not JavaScript's `Math.sin`. They are kava source, in kava's
-  library, compiled with each program that names them.
+- **`sin(x)`, `cos(x)`, `atan2(y, x)` and `acos(x)`**: C's names, beside
+  `sqrt` in every program's scope, not JavaScript's `Math.sin`; `atan2`
+  takes y first, in C's order. They are kava source, in kava's library,
+  compiled with each program that names them.
 - **`PI`**: the value of C's `M_PI` (POSIX's, not standard C's, which has
   no π), the f64 nearest π, in kava's library beside `sin` and `cos`.
 - **`sin` and `cos`'s algorithm**: FreeBSD msun's, fdlibm's maintained
@@ -45,6 +46,12 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   and 2 always and round 3 only where it is exact, when round 2 leaves less
   than 2^-50 of x. Past 2^20·π/2, about msun's medium bound, they give NaN,
   as for the infinities, where C's would reduce further.
+- **`atan2` and `acos`'s algorithm**: msun's `s_atan.c`, `e_atan2.c` and
+  `e_acos.c`, with each high-word test as an f64 comparison. atan2's two
+  shortcuts are kava's own cutoffs, |y/x| past 2^60 and below 2^-60, where
+  msun compares exponents. acos clears its square root's low bits by a
+  Veltkamp split instead of msun's `SET_LOW_WORD`, and tests |x| < 1 first,
+  so NaN fails every test and gives NaN.
 - **A library name starting with `_` is the library's own**: Dart's
   library-private names. A program can't see it, and may bind the same
   name for itself.
