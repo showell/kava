@@ -70,6 +70,7 @@ let rec operand = function
   | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
   | Check.Call { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
   | Check.Index { held; index } -> reference held @ arithmetic index @ [ Index_array ]
+  | Check.Index_proved proof -> reference (Check.Proof.held proof) @ [ Load (slot (Check.Proof.counter proof)); Index_array ]
   | Check.Length held -> reference held @ [ Array_length ]
 
 and argument = function Check.Integer_argument e -> expr e | Check.Array_argument chosen -> array_expr chosen
@@ -110,6 +111,8 @@ let rec step returning = function
   | Check.Print { ending; value } -> expr value @ [ Print { integer = Check.expr_integer value; ending } ]
   | Check.Assign { local; value } -> store local value
   | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
+  | Check.Assign_proved { proof; value } ->
+      reference (Check.Proof.held proof) @ [ Load (slot (Check.Proof.counter proof)) ] @ expr value @ [ Store_index ]
   | Check.Push { held; value } -> reference held @ expr value @ [ Push_array ]
   | Check.Expect { at; relation; actual; expected } ->
       arithmetic actual @ arithmetic expected @ [ Expect { integer = Check.arithmetic_integer actual; relation; at } ]
@@ -126,6 +129,19 @@ let statement returning = function
   | Check.While { condition; body } ->
       let integer, relation, test = comparison condition in
       [ While { integer; relation; test; body = List.concat_map (looped returning) body } ]
+  | Check.Range { counter; limit; lo; hi; body; steady = _ } ->
+      let integer = Check.arithmetic_integer lo in
+      arithmetic lo @ [ Store (slot counter) ] @ arithmetic hi @ [ Store (slot limit) ]
+      @ [ While
+            {
+              integer;
+              relation = Check.Less;
+              test = [ Load (slot counter); Load (slot limit) ];
+              body =
+                (let ops = List.concat_map (looped returning) body in
+                 if Check.looped_returns body then ops
+                 else ops @ [ Load (slot counter); Constant 1L; Add integer; Store (slot counter) ]);
+            } ]
 
 let returned value = expr value @ [ Return ]
 let left () = [ Leave ]

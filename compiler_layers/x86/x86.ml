@@ -113,48 +113,61 @@ let reference reg = function
 let within index held =
   [ reference Rdx held; Cmp_memory (index, Length_at Rdx); Trap_if (Above_or_equal, Check.Index_out_of_bounds) ]
 
-let rec operand next = function
+let pointer h held = match List.assoc_opt held h with Some s -> Load (Rdx, s) | None -> Load_memory (Rdx, Elements_at Rdx)
+
+let elements h held =
+  match List.assoc_opt held h with
+  | Some s -> [ Load (Rdx, s) ]
+  | None -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx) ]
+
+let rec operand h next = function
   | Check.Constant value -> ([ Mov_imm (Rax, Check.value_bits value) ], next)
   | Check.Read local -> ([ Load (Rax, slot local) ], next)
   | Check.Read_global global -> ([ Load_global (Rax, Global (Check.Global.index global)) ], next)
-  | Check.Call { func; arguments } -> invoke next (Check.Func.index func) arguments
+  | Check.Call { func; arguments } -> invoke h next (Check.Func.index func) arguments
   | Check.Index { held; index } ->
-      let code, next = arithmetic next index in
+      let code, next = arithmetic h next index in
       let integer = Check.held_integer held in
       ( code @ [ Mov (Rcx, Rax) ] @ within Rcx held
-        @ [ Load_memory (Rdx, Elements_at Rdx); Load_element { into = Rax; base = Rdx; index = Rcx; integer } ],
+        @ [ pointer h held; Load_element { into = Rax; base = Rdx; index = Rcx; integer } ],
+        next )
+  | Check.Index_proved proof ->
+      let held = Check.Proof.held proof in
+      ( [ Load (Rcx, slot (Check.Proof.counter proof)) ]
+        @ elements h held
+        @ [ Load_element { into = Rax; base = Rdx; index = Rcx; integer = Check.held_integer held } ],
         next )
   | Check.Length held -> ([ reference Rdx held; Load_memory (Rax, Length_at Rdx) ], next)
 
-and argument next = function
-  | Check.Integer_argument e -> expr next e
-  | Check.Array_argument chosen -> array_expr next chosen
+and argument h next = function
+  | Check.Integer_argument e -> expr h next e
+  | Check.Array_argument chosen -> array_expr h next chosen
 
-and array_expr next = function
+and array_expr h next = function
   | Check.Held held -> ([ reference Rax held ], next)
   | Check.Choose_held { condition; chosen; otherwise } ->
       let k = next in
-      let test, next = unless (next + 1) condition (Otherwise k) in
-      let chosen, next = array_expr next chosen in
-      let otherwise, next = array_expr next otherwise in
+      let test, next = unless h (next + 1) condition (Otherwise k) in
+      let chosen, next = array_expr h next chosen in
+      let otherwise, next = array_expr h next otherwise in
       (branch k test chosen otherwise, next)
 
-and invoke next index arguments =
+and invoke h next index arguments =
   let pushed (code, next) given =
-    let more, next = argument next given in
+    let more, next = argument h next given in
     (code @ more @ [ Push Rax ], next)
   in
   let code, next = List.fold_left pushed ([], next) arguments in
   let popped = match arguments with [] -> [] | _ :: _ -> [ Add_imm (Rsp, 8 * List.length arguments) ] in
   (code @ [ Call (Defined index) ] @ popped, next)
 
-and arithmetic next = function
-  | Check.Operand o -> operand next o
+and arithmetic h next = function
+  | Check.Operand o -> operand h next o
   | Check.Binary (operator, left, right) ->
       let integer = Check.arithmetic_integer left in
       let k = next in
-      let left, next = arithmetic (next + 1) left in
-      let right, next = arithmetic next right in
+      let left, next = arithmetic h (next + 1) left in
+      let right, next = arithmetic h next right in
       (pair left right @ binary k integer operator, next)
 
 and binary k integer operator =
@@ -191,22 +204,22 @@ and binary k integer operator =
   | (Check.U8 | Check.U32 | Check.U64), Check.Divide -> nonzero @ [ Zero Rdx; Div Rcx ]
   | (Check.U8 | Check.U32 | Check.U64), Check.Remainder -> nonzero @ [ Zero Rdx; Div Rcx; Mov (Rax, Rdx) ]
 
-and expr next = function
-  | Check.Arithmetic s -> arithmetic next s
+and expr h next = function
+  | Check.Arithmetic s -> arithmetic h next s
   | Check.Choose { condition; chosen; otherwise } -> (
       match (Check.as_constant chosen, Check.as_constant otherwise) with
-      | Some chosen, Some otherwise -> moved next condition chosen otherwise
+      | Some chosen, Some otherwise -> moved h next condition chosen otherwise
       | None, (Some _ | None) | Some _, None ->
           let k = next in
-          let test, next = unless (next + 1) condition (Otherwise k) in
-          let chosen, next = expr next chosen in
-          let otherwise, next = expr next otherwise in
+          let test, next = unless h (next + 1) condition (Otherwise k) in
+          let chosen, next = expr h next chosen in
+          let otherwise, next = expr h next otherwise in
           (branch k test chosen otherwise, next))
 
-and moved next (Check.Compare (relation, left, right)) chosen otherwise =
+and moved h next (Check.Compare (relation, left, right)) chosen otherwise =
   let integer = Check.arithmetic_integer left in
-  let left, next = arithmetic next left in
-  let right, next = arithmetic next right in
+  let left, next = arithmetic h next left in
+  let right, next = arithmetic h next right in
   ( pair left right
     @ [ Cmp (Rax, Rcx); Mov_imm (Rax, Check.value_bits otherwise); Mov_imm (Rdx, Check.value_bits chosen);
         Cmov (holding integer relation, Rax, Rdx) ],
@@ -215,10 +228,10 @@ and moved next (Check.Compare (relation, left, right)) chosen otherwise =
 and branch k test chosen otherwise =
   test @ chosen @ [ Jump (Always, Joined k); Here (Otherwise k) ] @ otherwise @ [ Here (Joined k) ]
 
-and unless next (Check.Compare (relation, left, right)) label =
+and unless h next (Check.Compare (relation, left, right)) label =
   let integer = Check.arithmetic_integer left in
-  let left, next = arithmetic next left in
-  let right, next = arithmetic next right in
+  let left, next = arithmetic h next left in
+  let right, next = arithmetic h next right in
   (pair left right @ [ Cmp (Rax, Rcx); Jump (holding integer (negated relation), label) ], next)
 
 and negated = function
@@ -252,41 +265,49 @@ let in_order lower next items =
   in
   (List.concat (List.rev pieces), next)
 
-let store next local value =
-  let code, next = expr next value in
+let store h next local value =
+  let code, next = expr h next value in
   (code @ [ Store (slot local, Rax) ], next)
 
 let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
 let write_text text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, 2L); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
 
-let rec step returning next = function
+let rec step returning h next = function
   | Check.If { condition; chosen; otherwise } ->
       let k = next in
-      let test, next = unless (next + 1) condition (Otherwise k) in
-      let chosen, next = in_order (step returning) next chosen in
-      let otherwise, next = in_order (step returning) next otherwise in
+      let test, next = unless h (next + 1) condition (Otherwise k) in
+      let chosen, next = in_order (step returning h) next chosen in
+      let otherwise, next = in_order (step returning h) next otherwise in
       (branch k test chosen otherwise, next)
-  | Check.Run { func; arguments } -> invoke next (Check.Func.index func) arguments
-  | Check.Return r -> returning next r
+  | Check.Run { func; arguments } -> invoke h next (Check.Func.index func) arguments
+  | Check.Return r -> returning h next r
   | Check.Print { ending; value } ->
-      let code, next = expr next value in
+      let code, next = expr h next value in
       (code @ [ Call (Routine (Digits (Check.signedness (Check.expr_integer value), Out ending))) ], next)
-  | Check.Assign { local; value } -> store next local value
+  | Check.Assign { local; value } -> store h next local value
   | Check.Assign_index { held; index; value } ->
-      let index, next = arithmetic next index in
-      let value, next = expr next value in
+      let index, next = arithmetic h next index in
+      let value, next = expr h next value in
       let integer = Check.held_integer held in
       ( pair index value @ within Rax held
-        @ [ Load_memory (Rdx, Elements_at Rdx); Store_element { base = Rdx; index = Rax; from = Rcx; width = width integer } ],
+        @ [ pointer h held; Store_element { base = Rdx; index = Rax; from = Rcx; width = width integer } ],
+        next )
+  | Check.Assign_proved { proof; value } ->
+      let held = Check.Proof.held proof in
+      let value, next = expr h next value in
+      ( value
+        @ [ Mov (Rcx, Rax); Load (Rax, slot (Check.Proof.counter proof)) ]
+        @ elements h held
+        @ [ Store_element { base = Rdx; index = Rax; from = Rcx; width = width (Check.held_integer held) } ],
         next )
   | Check.Push { held; value } ->
-      let code, next = expr next value in
+      let code, next = expr h next value in
       (code @ [ reference Rdx held; Call (Routine (Array_push (width (Check.held_integer held)))) ], next)
   | Check.Expect { at; relation; actual; expected } ->
       let integer = Check.arithmetic_integer actual in
       let k = next in
-      let actual, next = arithmetic (next + 1) actual in
-      let expected, next = arithmetic next expected in
+      let actual, next = arithmetic h (next + 1) actual in
+      let expected, next = arithmetic h next expected in
       let shown offset = [ Load_stack (Rax, offset); Call (Routine (Digits (Check.signedness integer, Diagnostic))) ] in
       let piece = function Check.Text text -> write_text text | Check.Got -> shown 0 | Check.Expected -> shown 8 in
       ( pair actual expected
@@ -296,28 +317,42 @@ let rec step returning next = function
         @ [ Here (Passed k) ],
         next )
 
-let looped returning next = function
-  | Check.Bind_each { local; init } -> store next local init
-  | Check.Each s -> step returning next s
+let looped returning h next = function
+  | Check.Bind_each { local; init } -> store h next local init
+  | Check.Each s -> step returning h next s
 
-let statement returning next = function
-  | Check.Bind { local; init } -> store next local init
-  | Check.Step s -> step returning next s
+let statement base returning next = function
+  | Check.Bind { local; init } -> store [] next local init
+  | Check.Step s -> step returning [] next s
   | Check.While { condition; body } ->
       let k = next in
-      let test, next = unless (next + 1) condition (Loop_exit k) in
-      let body, next = in_order (looped returning) next body in
+      let test, next = unless [] (next + 1) condition (Loop_exit k) in
+      let body, next = in_order (looped returning []) next body in
       ( [ Here (Loop_top k) ]
         @ test
         @ body
         @ [ Jump (Always, Loop_top k); Here (Loop_exit k) ],
         next )
+  | Check.Range { counter; limit; lo; hi; body; steady } ->
+      let k = next in
+      let integer = Check.arithmetic_integer lo in
+      let from, next = arithmetic [] (next + 1) lo in
+      let upto, next = arithmetic [] next hi in
+      let h = List.mapi (fun j held -> (held, Slot (base + j))) steady in
+      let body, next = in_order (looped returning h) next body in
+      ( from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
+        @ List.concat_map (fun (held, s) -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ]) h
+        @ [ Here (Loop_top k); Load (Rax, slot counter); Load (Rcx, slot limit); Cmp (Rax, Rcx);
+            Jump (holding integer Check.Greater_equal, Loop_exit k) ]
+        @ body
+        @ [ Load (Rax, slot counter); Inc Rax; Store (slot counter, Rax); Jump (Always, Loop_top k); Here (Loop_exit k) ],
+        next )
 
-let never _ (n : Check.nothing) = match n with _ -> .
+let never _ _ (n : Check.nothing) = match n with _ -> .
 
-let top next = function
+let top base next = function
   | Check.Set_global { global; init } ->
-      let code, next = expr next init in
+      let code, next = expr [] next init in
       (code @ [ Store_global (Global (Check.Global.index global), Rax) ], next)
   | Check.Set_array_global { global; elements = items } ->
       let k = Check.Array_global.index global in
@@ -326,7 +361,7 @@ let top next = function
       let stored, next =
         in_order
           (fun next (j, item) ->
-            let code, next = expr next item in
+            let code, next = expr [] next item in
             ( code
               @ [ Lea_array (Rdx, k); Load_memory (Rdx, Elements_at Rdx); Mov_imm (Rcx, Int64.of_int j);
                   Store_element { base = Rdx; index = Rcx; from = Rax; width = width integer } ],
@@ -338,12 +373,12 @@ let top next = function
           Mov_imm (Rax, Int64.of_int (reserved length)); Store_memory (Capacity_at Rdx, Rax); Mov (Rax, Rdx); Add_imm (Rax, header_bytes); Store_memory (Elements_at Rdx, Rax) ]
         @ stored,
         next )
-  | Check.Statement s -> statement never next s
+  | Check.Statement s -> statement base never next s
 
-let left next () = ([ Jump (Always, Epilogue) ], next)
+let left _ next () = ([ Jump (Always, Epilogue) ], next)
 
-let returned next value =
-  let code, next = expr next value in
+let returned h next value =
+  let code, next = expr h next value in
   (code @ [ Jump (Always, Epilogue) ], next)
 
 let digits (signedness, channel) =
@@ -400,12 +435,13 @@ let parameter_slot = function
 
 let kava_function f =
   let parameters = Check.function_parameters f in
-  let body =
+  let base = Check.function_locals f in
+  let body, hoisted =
     match f with
-    | Check.Valued { id = _; body } -> fst (in_order (statement returned) 0 body)
-    | Check.Void { id = _; body } -> fst (in_order (statement left) 0 body)
+    | Check.Valued { id = _; body } -> (fst (in_order (statement base returned) 0 body), Check.most_steady body)
+    | Check.Void { id = _; body } -> (fst (in_order (statement base left) 0 body), Check.most_steady body)
   in
-  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.function_locals f);
+  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * (base + hoisted));
     Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep);
   ]
   @ List.concat
@@ -420,8 +456,14 @@ let lower ({ Check.functions; main } as checked) =
   {
     blocks =
       [ ( Main,
-          [ Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * Check.main_locals checked); Zero Rbx ]
-          @ fst (in_order top 0 main)
+          [ Mov (Rbp, Rsp);
+            Sub_imm
+              ( Rsp,
+                8
+                * (Check.main_locals checked
+                  + Check.most_steady (List.filter_map (function Check.Statement s -> Some s | Check.Set_global _ | Check.Set_array_global _ -> None) main)) );
+            Zero Rbx ]
+          @ fst (in_order (top (Check.main_locals checked)) 0 main)
           @ exit_with 0 );
       ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels

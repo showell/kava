@@ -5,21 +5,16 @@
 const BASE: u32 = 10000000;
 
 function addInto(a: u32[], b: u32[]): void {
-  const aLength: i64 = a.length;
-  const bLength: i64 = b.length;
   let carry: u32 = 0;
-  let i: i64 = 0;
-  while (i < aLength) {
+  for (const i of range(0, a.length)) {
     const s: u32 = a[i] + b[i] + carry;
     carry = s >= BASE ? 1 : 0;
     a[i] = s - carry * BASE;
-    i = i + 1;
   }
-  while (i < bLength) {
+  for (const i of range(a.length, b.length)) {
     const s: u32 = b[i] + carry;
     carry = s >= BASE ? 1 : 0;
     a.push(s - carry * BASE);
-    i = i + 1;
   }
   if (carry > 0) {
     a.push(carry);

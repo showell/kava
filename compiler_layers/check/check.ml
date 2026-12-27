@@ -182,6 +182,20 @@ let held_integer = function
   | Local_held local -> Array_local.integer local
   | Global_held global -> Array_global.integer global
 
+module Proof : sig
+  type t
+
+  val make : Local.t -> held -> t
+  val counter : t -> Local.t
+  val held : t -> held
+end = struct
+  type t = { counter : Local.t; held : held }
+
+  let make counter held = { counter; held }
+  let counter { counter; held = _ } = counter
+  let held { counter = _; held } = held
+end
+
 type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 type position = { line : int; column : int }
@@ -192,6 +206,7 @@ type operand =
   | Read_global of Global.t
   | Call of { func : integer Func.t; arguments : argument list }
   | Index of { held : held; index : arithmetic }
+  | Index_proved of Proof.t
   | Length of held
 and argument = Integer_argument of expr | Array_argument of array_expr
 and array_expr = Held of held | Choose_held of { condition : comparison; chosen : array_expr; otherwise : array_expr }
@@ -209,6 +224,7 @@ type 'returns step =
   | Print of { ending : ending; value : expr }
   | Assign of { local : Local.t; value : expr }
   | Assign_index of { held : held; index : arithmetic; value : expr }
+  | Assign_proved of { proof : Proof.t; value : expr }
   | Push of { held : held; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
   | If of { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list }
@@ -224,6 +240,14 @@ type 'returns statement =
   | Bind of store
   | Step of 'returns step
   | While of { condition : comparison; body : 'returns looped list }
+  | Range of {
+      counter : Local.t;
+      limit : Local.t;
+      lo : arithmetic;
+      hi : arithmetic;
+      body : 'returns looped list;
+      steady : held list;
+    }
 
 type func =
   | Valued of { id : integer Func.t; body : expr statement list }
@@ -309,6 +333,7 @@ let rec operand_integer = function
   | Read_global global -> Global.integer global
   | Call { func; arguments = _ } -> Func.gives func
   | Index { held; index = _ } -> held_integer held
+  | Index_proved proof -> held_integer (Proof.held proof)
   | Length _ -> I64
 
 and arithmetic_integer = function
@@ -324,7 +349,7 @@ let as_constant = function
   | Arithmetic (Operand o) -> (
       match o with
       | Constant value -> Some value
-      | Read _ | Read_global _ | Call _ | Index _ | Length _ -> None)
+      | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ -> None)
 
 type kind = Integer_kind | Array_kind
 
@@ -416,13 +441,14 @@ let rec step_texts = function
         (function Text text -> Some text | Got | Expected -> None)
         (expect_message at relation)
   | If { condition = _; chosen; otherwise } -> List.concat_map step_texts chosen @ List.concat_map step_texts otherwise
-  | Print _ | Assign _ | Assign_index _ | Push _ | Run _ | Return _ -> []
+  | Print _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Run _ | Return _ -> []
 
 let looped_texts = function Each s -> step_texts s | Bind_each _ -> []
 
 let statement_texts = function
   | Step s -> step_texts s
   | While { condition = _; body } -> List.concat_map looped_texts body
+  | Range { counter = _; limit = _; lo = _; hi = _; body; steady = _ } -> List.concat_map looped_texts body
   | Bind _ -> []
 
 let top_texts = function Statement s -> statement_texts s | Set_global _ | Set_array_global _ -> []
@@ -441,7 +467,12 @@ let texts { main; functions } =
 let looped_binds body =
   List.fold_left (fun count item -> match item with Bind_each _ -> count + 1 | Each _ -> count) 0 body
 
-let statement_binds = function Bind _ -> 1 | Step _ -> 0 | While { condition = _; body } -> looped_binds body
+let statement_binds = function
+  | Bind _ -> 1
+  | Step _ -> 0
+  | While { condition = _; body } -> looped_binds body
+  | Range { counter = _; limit = _; lo = _; hi = _; body; steady = _ } -> 2 + looped_binds body
+
 let binds statements = List.fold_left (fun count statement -> count + statement_binds statement) 0 statements
 
 let main_locals { main; functions = _ } =
@@ -469,9 +500,14 @@ let function_locals = function
   | Valued { id; body } -> List.length (Func.parameters id) + binds body
   | Void { id; body } -> List.length (Func.parameters id) + binds body
 
+type counter = Unproved of Local.t | Proved of Proof.t
+
+let counter_local = function Unproved local -> local | Proved proof -> Proof.counter proof
+
 type binding =
   | Bound_let of Local.t
   | Bound_const of Local.t
+  | Bound_counter of counter
   | Bound_global of Global.t
   | Bound_array_global of Array_global.t
   | Bound_array_parameter of Array_local.t
@@ -479,9 +515,13 @@ type binding =
   | Bound_void of unit Func.t
   | Bound_print of ending
 
+type array_effect = Pushes | Calls
+type touch = Effect of array_effect | Indexes of held
+
 type 'returns returning = {
   value : (string * binding) list -> Parse.position -> Parse.expr -> ('returns, refusal) result;
   nothing : Parse.position -> ('returns, refusal) result;
+  touches : 'returns -> touch list;
 }
 
 let ( let* ) = Result.bind
@@ -492,20 +532,25 @@ let rec operand_type scope = function
   | Parse.Variable name -> (
       match lookup scope name with
       | Some (Bound_let local | Bound_const local) -> Some (Local.integer local)
+      | Some (Bound_counter counter) -> Some (Local.integer (counter_local counter))
       | Some (Bound_global global) -> Some (Global.integer global)
       | Some (Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _ | Bound_print _) | None -> None)
   | Parse.Call { callee; arguments = _ } -> (
       match lookup scope callee with
       | Some (Bound_function func) -> Some (Func.gives func)
       | Some (Bound_void _) -> None
-      | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_print _)
+      | Some
+          ( Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _
+          | Bound_print _ )
       | None ->
           None)
   | Parse.Index { array; index = _ } -> (
       match lookup scope array with
       | Some (Bound_array_global global) -> Some (Array_global.integer global)
       | Some (Bound_array_parameter local) -> Some (Array_local.integer local)
-      | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _) | None -> None)
+      | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _)
+      | None ->
+          None)
   | Parse.Length _ -> Some I64
 
 and arithmetic_type scope = function
@@ -554,7 +599,7 @@ let held scope name =
   match lookup scope name with
   | Some (Bound_array_global global) -> Ok (Global_held global)
   | Some (Bound_array_parameter local) -> Ok (Local_held local)
-  | Some (Bound_let _ | Bound_const _ | Bound_global _) -> Error (Kind_mismatch { at = name.Parse.at; wanted = Array_kind })
+  | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _) -> Error (Kind_mismatch { at = name.Parse.at; wanted = Array_kind })
   | Some (Bound_function _ | Bound_void _ | Bound_print _) -> Error (Not_a_value name)
   | None -> Error (Unknown_name name)
 
@@ -580,13 +625,28 @@ let untyped attempt literal =
   let* _ = attempt in
   match literal with Some at -> Error (Untyped_literal at) | None -> attempt
 
+let proved scope held = function
+  | Parse.Operand (Parse.Variable name) -> (
+      match lookup scope name with
+      | Some (Bound_counter (Proved proof)) -> if Proof.held proof = held then Some proof else None
+      | Some (Bound_counter (Unproved _))
+      | Some
+          ( Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_function _
+          | Bound_void _ | Bound_print _ )
+      | None ->
+          None)
+  | Parse.Operand (Parse.Integer _ | Parse.Call _ | Parse.Index _ | Parse.Length _) | Parse.Binary _ -> None
+
 let rec operand scope want = function
   | Parse.Integer { value; at } -> if small value then constant want value at else Error (Untyped_literal at)
   | Parse.Variable name -> (
+      let read local =
+        let found = Local.integer local in
+        if found = want then Ok (Read local) else Error (Type_mismatch { at = name; wanted = want; found })
+      in
       match lookup scope name with
-      | Some (Bound_let local | Bound_const local) ->
-          let found = Local.integer local in
-          if found = want then Ok (Read local) else Error (Type_mismatch { at = name; wanted = want; found })
+      | Some (Bound_let local | Bound_const local) -> read local
+      | Some (Bound_counter counter) -> read (counter_local counter)
       | Some (Bound_global global) ->
           let found = Global.integer global in
           if found = want then Ok (Read_global global) else Error (Type_mismatch { at = name; wanted = want; found })
@@ -602,13 +662,17 @@ let rec operand scope want = function
             let* arguments = passed scope callee (Func.parameters func) arguments in
             Ok (Call { func; arguments })
       | Some (Bound_print _ | Bound_void _) -> Error (No_value callee)
-      | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _) | None ->
+      | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _)
+      | None ->
           Error (Unknown_function callee))
-  | Parse.Index { array; index } ->
+  | Parse.Index { array; index } -> (
       let* held = held scope array in
       let* () = gives held array want in
-      let* index = declared_arithmetic scope I64 index in
-      Ok (Index { held; index })
+      match proved scope held index with
+      | Some proof -> Ok (Index_proved proof)
+      | None ->
+          let* index = declared_arithmetic scope I64 index in
+          Ok (Index { held; index }))
   | Parse.Length array ->
       let* held = held scope array in
       let* () = length_gives array want in
@@ -635,10 +699,14 @@ and expr scope want = function
       Ok (Choose { condition; chosen; otherwise })
 
 and comparison scope (Parse.Compare (relation, left, right)) =
+  let* left, right = paired scope left right in
+  Ok (Compare (relation_of relation, left, right))
+
+and paired scope left right =
   let typed want =
     let* left = arithmetic scope want left in
     let* right = arithmetic scope want right in
-    Ok (Compare (relation_of relation, left, right))
+    Ok (left, right)
   in
   match arithmetic_type scope left with
   | Some want -> typed want
@@ -707,11 +775,12 @@ let printed scope e =
 let rec step_returns = function
   | Return _ -> true
   | If { condition = _; chosen; otherwise } -> list_returns chosen && list_returns otherwise
-  | Print _ | Assign _ | Assign_index _ | Push _ | Expect _ | Run _ -> false
+  | Print _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ -> false
 
 and list_returns steps = match List.rev steps with last :: _ -> step_returns last | [] -> false
 
-let statement_returns = function Step s -> step_returns s | Bind _ | While _ -> false
+let statement_returns = function Step s -> step_returns s | Bind _ | While _ | Range _ -> false
+let looped_returns body = match List.rev body with Each last :: _ -> step_returns last | Bind_each _ :: _ | [] -> false
 
 let step_at = function
   | Parse.Assign { target; value = _ } -> target.Parse.at
@@ -737,6 +806,7 @@ let statement_at = function
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> named.Parse.at
   | Parse.Step s -> step_at s
   | Parse.While { at; condition = _; body = _ } -> at
+  | Parse.Range { counter; lo = _; hi = _; body = _ } -> counter.Parse.at
 
 let rec step scope returning = function
   | Parse.If { at = _; condition; chosen; otherwise } ->
@@ -762,7 +832,8 @@ let rec step scope returning = function
       | Some (Bound_void func) ->
           let* arguments = passed scope callee (Func.parameters func) arguments in
           Ok (Run { func; arguments })
-      | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _) | None ->
+      | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _)
+      | None ->
           Error (Unknown_function callee))
   | Parse.Expect { at; relation; actual; expected } -> (
       match arithmetic_type scope actual with
@@ -779,13 +850,19 @@ let rec step scope returning = function
           let* value = declared scope (Local.integer local) value in
           Ok (Assign { local; value })
       | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Array_assigned target)
-      | Some (Bound_const _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _) -> Error (Not_assignable target)
+      | Some (Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _) ->
+          Error (Not_assignable target)
       | None -> Error (Unknown_name target))
-  | Parse.Assign_index { array; index; value } ->
+  | Parse.Assign_index { array; index; value } -> (
       let* held = held scope array in
-      let* index = declared_arithmetic scope I64 index in
-      let* value = declared scope (held_integer held) value in
-      Ok (Assign_index { held; index; value })
+      match proved scope held index with
+      | Some proof ->
+          let* value = declared scope (held_integer held) value in
+          Ok (Assign_proved { proof; value })
+      | None ->
+          let* index = declared_arithmetic scope I64 index in
+          let* value = declared scope (held_integer held) value in
+          Ok (Assign_index { held; index; value }))
   | Parse.Push { array; value } ->
       let* held = held scope array in
       let* value = declared scope (held_integer held) value in
@@ -803,7 +880,7 @@ and steps scope returning acc = function
 let rec step_assigns found = function
   | Assign { local; value = _ } -> local :: found
   | If { condition = _; chosen; otherwise } -> List.fold_left step_assigns (List.fold_left step_assigns found chosen) otherwise
-  | Print _ | Assign_index _ | Push _ | Expect _ | Run _ | Return _ -> found
+  | Print _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> found
 
 let looped_assigns found = function Bind_each _ -> found | Each s -> step_assigns found s
 
@@ -811,6 +888,7 @@ let statement_assigns found = function
   | Bind _ -> found
   | Step s -> step_assigns found s
   | While { condition = _; body } -> List.fold_left looped_assigns found body
+  | Range { counter = _; limit = _; lo = _; hi = _; body; steady = _ } -> List.fold_left looped_assigns found body
 
 let assigned lets assigns =
   let reassigned (_, local) = List.exists (fun l -> Local.index l = Local.index local) assigns in
@@ -852,6 +930,77 @@ let looped_body scope returning local body =
   in
   go scope local [] body
 
+let rec operand_touches = function
+  | Constant _ | Read _ | Read_global _ | Length _ -> []
+  | Index_proved proof -> [ Indexes (Proof.held proof) ]
+  | Index { held; index } -> Indexes held :: arithmetic_touches index
+  | Call { func = _; arguments } -> Effect Calls :: List.concat_map argument_touches arguments
+
+and argument_touches = function
+  | Integer_argument e -> expr_touches e
+  | Array_argument chosen -> array_expr_touches chosen
+
+and array_expr_touches = function
+  | Held _ -> []
+  | Choose_held { condition; chosen; otherwise } ->
+      comparison_touches condition @ array_expr_touches chosen @ array_expr_touches otherwise
+
+and arithmetic_touches = function
+  | Operand o -> operand_touches o
+  | Binary (_, left, right) -> arithmetic_touches left @ arithmetic_touches right
+
+and expr_touches = function
+  | Arithmetic s -> arithmetic_touches s
+  | Choose { condition; chosen; otherwise } -> comparison_touches condition @ expr_touches chosen @ expr_touches otherwise
+
+and comparison_touches (Compare (_, left, right)) = arithmetic_touches left @ arithmetic_touches right
+
+let rec step_touches returned = function
+  | Print { ending = _; value } -> expr_touches value
+  | Assign { local = _; value } -> expr_touches value
+  | Assign_index { held; index; value } -> (Indexes held :: arithmetic_touches index) @ expr_touches value
+  | Assign_proved { proof; value } -> Indexes (Proof.held proof) :: expr_touches value
+  | Push { held = _; value } -> expr_touches value @ [ Effect Pushes ]
+  | Expect { at = _; relation = _; actual; expected } -> arithmetic_touches actual @ arithmetic_touches expected
+  | If { condition; chosen; otherwise } ->
+      comparison_touches condition @ List.concat_map (step_touches returned) chosen
+      @ List.concat_map (step_touches returned) otherwise
+  | Run { func = _; arguments } -> List.concat_map argument_touches arguments @ [ Effect Calls ]
+  | Return r -> returned r
+
+let looped_touches returned = function
+  | Bind_each { local = _; init } -> expr_touches init
+  | Each s -> step_touches returned s
+
+let steady returned body =
+  let touches = List.concat_map (looped_touches returned) body in
+  match List.filter_map (function Effect e -> Some e | Indexes _ -> None) touches with
+  | _ :: _ -> []
+  | [] ->
+      List.fold_left
+        (fun found touch ->
+          match touch with
+          | Indexes held -> if List.mem held found then found else found @ [ held ]
+          | Effect (Pushes | Calls) -> found)
+        [] touches
+
+let most_steady statements =
+  List.fold_left
+    (fun most statement ->
+      match statement with
+      | Range { counter = _; limit = _; lo = _; hi = _; body = _; steady } -> max most (List.length steady)
+      | Bind _ | Step _ | While _ -> most)
+    0 statements
+
+let proof_of counter lo hi =
+  match (lo, hi) with
+  | Operand (Constant _ | Length _), Operand (Length held) -> Some (Proof.make counter held)
+  | Operand (Constant _ | Length _), Operand (Constant _ | Read _ | Read_global _ | Call _ | Index _ | Index_proved _)
+  | Operand (Constant _ | Length _), Binary _
+  | Operand (Read _ | Read_global _ | Call _ | Index _ | Index_proved _), (Operand _ | Binary _)
+  | Binary _, (Operand _ | Binary _) ->
+      None
+
 let statement scope returning local = function
   | Parse.Const b ->
       let* id, store = bind scope local b in
@@ -866,6 +1015,16 @@ let statement scope returning local = function
       let* condition = comparison scope condition in
       let* body, local = looped_body scope returning local body in
       Ok (scope, local, While { condition; body }, None)
+  | Parse.Range { counter = named; lo; hi; body } ->
+      if Option.is_some (lookup scope named) then Error (Bound_twice named)
+      else
+        let* lo, hi = paired scope lo hi in
+        let integer = arithmetic_integer lo in
+        let counter = Local.make local integer in
+        let limit = Local.make (local + 1) integer in
+        let bound = Bound_counter (match proof_of counter lo hi with Some proof -> Proved proof | None -> Unproved counter) in
+        let* body, local = looped_body ((named.Parse.spelling, bound) :: scope) returning (local + 2) body in
+        Ok (scope, local, Range { counter; limit; lo; hi; body; steady = steady returning.touches body }, None)
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> Error (Nested_function named)
 
 let block scope returning local body =
@@ -892,12 +1051,16 @@ let items scope element elements =
   go [] elements
 
 let outside =
-  { value = (fun _ at _ -> Error (Return_outside_function at)); nothing = (fun at -> Error (Return_outside_function at)) }
+  {
+    value = (fun _ at _ -> Error (Return_outside_function at));
+    nothing = (fun at -> Error (Return_outside_function at));
+    touches = (fun _ -> []);
+  }
 
 let callable (_, binding) =
   match binding with
   | Bound_function _ | Bound_void _ | Bound_print _ | Bound_global _ | Bound_array_global _ -> true
-  | Bound_let _ | Bound_const _ | Bound_array_parameter _ -> false
+  | Bound_let _ | Bound_const _ | Bound_counter _ | Bound_array_parameter _ -> false
 
 let rec bound_parameters scope = function
   | [] -> Ok scope
@@ -933,6 +1096,7 @@ let run program =
                 {
                   value = (fun scope _ value -> declared scope (Func.gives id) value);
                   nothing = (fun at -> Error (Return_without_value at));
+                  touches = expr_touches;
                 }
               in
               let* body = block inner returning (List.length locals) body in
@@ -944,7 +1108,7 @@ let run program =
               let scope = (named.Parse.spelling, Bound_void id) :: scope in
               let locals = Func.parameters id in
               let* inner = frame scope locals in
-              let returning = { value = (fun _ at _ -> Error (Return_value_in_void at)); nothing = (fun _ -> Ok ()) } in
+              let returning = { value = (fun _ at _ -> Error (Return_value_in_void at)); nothing = (fun _ -> Ok ()); touches = (fun () -> []) } in
               let* body = block inner returning (List.length locals) body in
               go scope local global array (func + 1) (Void { id; body } :: functions) main lets rest)
     | Parse.Const (Parse.Integer_binding { Parse.at = _; bound; typed; init }) :: rest ->
@@ -959,7 +1123,7 @@ let run program =
           let id = Array_global.make array element in
           go ((bound.Parse.spelling, Bound_array_global id) :: scope) local global (array + 1) func functions
             (Set_array_global { global = id; elements } :: main) lets rest
-    | (Parse.Let _ | Parse.Step _ | Parse.While _) as found :: rest ->
+    | (Parse.Let _ | Parse.Step _ | Parse.While _ | Parse.Range _) as found :: rest ->
         let* scope, local, found, bound = statement scope outside local found in
         go scope local global array func functions (Statement found :: main) (Option.to_list bound @ lets) rest
   in

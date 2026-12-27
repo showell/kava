@@ -21,6 +21,10 @@ decisions themselves live in WORKING.md.
   the type and JavaScript's for the literal, `.length` and `a[i]`. An index
   out of bounds traps, as in Rust, Go and Java; JavaScript's `undefined` has
   no place in kava.
+- **`for (const i of range(lo, hi))`**: JavaScript's `for...of` spelling,
+  Python's half-open `range(lo, hi)` (not JavaScript: JS has no `range`), and
+  Zig's `for (lo..hi)`, whose bounds are evaluated once and whose counter is
+  immutable.
 - **`print` beside `print_line`**: Rust's `print!` and `println!`, the
   newline in the name.
 - **`a.push(v)`**: Rust's `Vec::push` (Steve 12-26: "we basically went with

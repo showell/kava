@@ -80,12 +80,20 @@ type held = Local_held of Array_local.t | Global_held of Array_global.t
 
 val held_integer : held -> integer
 
+module Proof : sig
+  type t
+
+  val counter : t -> Local.t
+  val held : t -> held
+end
+
 type operand =
   | Constant of value
   | Read of Local.t
   | Read_global of Global.t
   | Call of { func : integer Func.t; arguments : argument list }
   | Index of { held : held; index : arithmetic }
+  | Index_proved of Proof.t
   | Length of held
 and argument = Integer_argument of expr | Array_argument of array_expr
 and array_expr = Held of held | Choose_held of { condition : comparison; chosen : array_expr; otherwise : array_expr }
@@ -103,6 +111,7 @@ type 'returns step =
   | Print of { ending : ending; value : expr }
   | Assign of { local : Local.t; value : expr }
   | Assign_index of { held : held; index : arithmetic; value : expr }
+  | Assign_proved of { proof : Proof.t; value : expr }
   | Push of { held : held; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
   | If of { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list }
@@ -118,6 +127,14 @@ type 'returns statement =
   | Bind of store
   | Step of 'returns step
   | While of { condition : comparison; body : 'returns looped list }
+  | Range of {
+      counter : Local.t;
+      limit : Local.t;
+      lo : arithmetic;
+      hi : arithmetic;
+      body : 'returns looped list;
+      steady : held list;
+    }
 
 type func =
   | Valued of { id : integer Func.t; body : expr statement list }
@@ -138,6 +155,8 @@ val depth_limit : int
 val arithmetic_integer : arithmetic -> integer
 val expr_integer : expr -> integer
 val as_constant : expr -> value option
+val most_steady : 'returns statement list -> int
+val looped_returns : 'returns looped list -> bool
 
 type kind = Integer_kind | Array_kind
 

@@ -53,7 +53,7 @@ end = struct
 end
 
 type type_word = U8_word | U32_word | I32_word | U64_word | I64_word
-type kind = Let | Const | Function | Return | While | If | Else | Expect | Void | Type of type_word | Name of string | Integer of Magnitude.t | Punctuation of punctuation
+type kind = Let | Const | Function | Return | While | For | Of | If | Else | Expect | Void | Type of type_word | Name of string | Integer of Magnitude.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
 type unbuilt = And | Or | Not
@@ -103,6 +103,8 @@ let text = function
   | Function -> "function"
   | Return -> "return"
   | While -> "while"
+  | For -> "for"
+  | Of -> "of"
   | If -> "if"
   | Else -> "else"
   | Expect -> "expect"
@@ -141,6 +143,8 @@ let word spelling at =
   | "function" -> Ok Function
   | "return" -> Ok Return
   | "while" -> Ok While
+  | "for" -> Ok For
+  | "of" -> Ok Of
   | "if" -> Ok If
   | "else" -> Ok Else
   | "and" -> Error (Unbuilt_word (And, at))
