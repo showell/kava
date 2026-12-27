@@ -394,7 +394,7 @@ let refusal_text = function
   | Array_binding name ->
       Parse.refused_at
         (Printf.sprintf
-           "`%s` is an array in a function or a loop; for now an array is a top-level const, since kava doesn't reclaim memory yet"
+           "`%s` is an array in a function or a loop; for now an array is a top-level const, since kava doesn't reclaim memory yet, so declare it at the top level and pass it in"
            name.Parse.spelling)
         name.Parse.at
   | Array_assigned name ->
