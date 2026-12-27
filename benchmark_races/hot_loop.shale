@@ -200,6 +200,7 @@ for c in fib_contestants(n, DIR) do
   if c.name == who then chosen = c end
 end
 if chosen == nil then hot_fail("who=" .. who .. ": one of kava-x86, kava-wasm and roc") end
+if chosen.listing == "jit" then hot_fail("who=" .. who .. ": V8 compiles while it runs, so there is no image for callgrind's addresses; time it with run_fib_race.shale or ab_time.shale host=v8") end
 local image = chosen.image
 local objdump_flags = {}
 local by_symbols = false

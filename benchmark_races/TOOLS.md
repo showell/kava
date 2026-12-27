@@ -22,7 +22,15 @@ all the caveats."
   ours to choose.
 - **wasm's real target is the browser** (Steve 12-27). V8 and SpiderMonkey
   compile it, not Cranelift. wasmtime here is a proxy: worth measuring,
-  never the final word.
+  never the final word. node is V8, so it is the nearer proxy.
+- **V8 has no on-stack replacement for wasm** (kava-compiler's docs/RACES.md).
+  Under node's defaults a function starts in Liftoff, V8's baseline compiler,
+  and TurboFan's code is used only from its next call, so a hot loop in a
+  function called once stays in Liftoff. `--no-liftoff` compiles every
+  function with TurboFan first: the two compilers' code at its best, the flag
+  that gave Roc a fair race there. The defaults are what a user runs. On
+  12-27 at F(300000) the two were within 3% for kava-wasm, as addInto is
+  called on every step; an A/A run under `--no-liftoff` gave 0.993.
 
 ## Ours (Shale)
 
@@ -49,6 +57,11 @@ all the caveats."
 - **`fib_contestants.shale`**, the library both use: the gate first, then the
   contestants built for an N.
 - **`verify_fibonacci.js`**, the oracle: F(N) by node's BigInt.
+- **`wasm_under_node.mjs`**, the V8 host: a kava .wasm run by node's WASI.
+  `fib_contestants.shale` races kava-wasm under it twice, as `kava-wasm-v8`
+  (`--no-liftoff`) and `kava-wasm-v8-defaults`, and `ab_time.shale host=v8`
+  (or `v8-defaults`) A/Bs under it. hot_loop.shale can't list V8's code,
+  which exists only while it runs.
 
 ## Third party
 

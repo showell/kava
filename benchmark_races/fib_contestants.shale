@@ -14,6 +14,7 @@ const FIB_STEPS = "steps(lo, hi, 999);"
 const FIB_ROC_SOURCE = "benchmark_races/fibonacci_bignum.roc"
 const FIB_ROC = "tools:roc-0.1.0_RC1/roc"
 const FIB_KAVA = "_build/default/command_line_tools/kava.exe"
+const FIB_NODE_HOST = "benchmark_races/wasm_under_node.mjs"
 
 function fib_fail(what)
   fail("fib_contestants.shale: " .. what)
@@ -25,11 +26,24 @@ function fib_kava_compiled(target, source, out)
   return out
 end
 
+-- How a .wasm runs, by host: "wasmtime" (Cranelift, compiled ahead of the
+-- run), "v8" (node, every function compiled by TurboFan first:
+-- --no-liftoff, the flag that gave Roc a fair race in kava-compiler's
+-- races), or "v8-defaults" (node as a user runs it: Liftoff first, TurboFan's
+-- code from a function's next call). TOOLS.md says why both.
+function fib_wasm_argv(host, wasm)
+  if host == "wasmtime" then return {"wasmtime", wasm} end
+  if host == "v8" then return {"node", "--no-liftoff", "--no-warnings", FIB_NODE_HOST, wasm} end
+  if host == "v8-defaults" then return {"node", "--no-warnings", FIB_NODE_HOST, wasm} end
+  fib_fail("host=" .. host .. ": one of wasmtime, v8 and v8-defaults")
+end
+
 -- The contestants for F(n), built in dir: each {name, argv, want, image,
 -- listing}, image the file its machine code or wasm is in. listing says how
 -- its code is read back: "raw" for kava's x86, an executable with no sections,
--- read as bytes at its load address; "cwasm" for kava's wasm, compiled ahead
--- by wasmtime into an ELF of Cranelift's code; "elf" for Roc's.
+-- read as bytes at its load address; "cwasm" for kava's wasm under wasmtime,
+-- compiled ahead into an ELF of Cranelift's code; "jit" for kava's wasm under
+-- V8, whose code exists only while it runs; "elf" for Roc's.
 function fib_contestants(n, dir)
   if n < 2 then fib_fail("n=" .. n .. ": the race needs n of at least 2") end
   local gate = run({"shale", "quality_assurance/gate.shale"}, {timeout_ms = 300000, tail = 20, want = "race: the gate builds kava and holds bignum_limbs at F(1000) first"})
@@ -50,7 +64,9 @@ function fib_contestants(n, dir)
   if rb.code ~= 0 then fib_fail("roc build: " .. rb.out) end
   return {
     {name = "kava-x86", argv = {"./" .. x86}, want = "race: kava's x86 contestant", image = x86, listing = "raw"},
-    {name = "kava-wasm", argv = {"wasmtime", wasm}, want = "race: kava's wasm contestant under wasmtime", image = wasm, listing = "cwasm"},
+    {name = "kava-wasm", argv = fib_wasm_argv("wasmtime", wasm), want = "race: kava's wasm contestant under wasmtime", image = wasm, listing = "cwasm"},
+    {name = "kava-wasm-v8", argv = fib_wasm_argv("v8", wasm), want = "race: kava's wasm contestant under V8, TurboFan first", image = wasm, listing = "jit"},
+    {name = "kava-wasm-v8-defaults", argv = fib_wasm_argv("v8-defaults", wasm), want = "race: kava's wasm contestant under V8's defaults", image = wasm, listing = "jit"},
     {name = "roc", argv = {roc, "" .. n}, want = "race: Roc's contestant", image = roc, listing = "elf"},
   }
 end

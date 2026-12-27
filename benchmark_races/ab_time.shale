@@ -3,10 +3,14 @@
 -- box's drift falls on both alike. From the repository's root:
 --
 --   shale benchmark_races/ab_time.shale a=_build/ab/old.wasm b=_build/ab/new.wasm rounds=5 given=300000
+--   shale benchmark_races/ab_time.shale a=_build/ab/old.wasm b=_build/ab/new.wasm host=v8
 --
--- A .wasm runs under wasmtime, anything else as an executable; given is the
+-- A .wasm runs under host= (wasmtime by default, or v8 or v8-defaults:
+-- fib_contestants.shale's fib_wasm_argv), anything else as an executable; given is the
 -- run's argument, if any. Each must print the same; it prints each round's
 -- times, then each side's median and the median of b's time over a's.
+
+use("./fib_contestants.shale")
 
 const WHO = "ab_time.shale"
 
@@ -14,9 +18,9 @@ function ab_fail(what)
   fail(WHO .. ": " .. what)
 end
 
-function argv_of(path, given)
+function argv_of(path, given, host)
   local argv = {}
-  if sub(path, #path - 4, #path) == ".wasm" then argv = {"wasmtime", path} else argv = {"./" .. path} end
+  if sub(path, #path - 4, #path) == ".wasm" then argv = fib_wasm_argv(host, path) else argv = {"./" .. path} end
   if given ~= "" then push(argv, given) end
   return argv
 end
@@ -38,6 +42,7 @@ local a = arg("a", "")
 local b = arg("b", "")
 local rounds = arg("rounds", 5)
 local given = arg("given", "")
+local host = arg("host", "wasmtime")
 if a == "" or b == "" then ab_fail("give a= and b=") end
 local times = {a = {}, b = {}}
 local ratios = {}
@@ -47,7 +52,7 @@ for round = 1, rounds do
   for side in {"a", "b"} do
     local path = a
     if side == "b" then path = b end
-    local r = run(argv_of(path, given), {timeout_ms = 600000, whole = 4000000, timing = true, want = "ab: a contestant's build, timed"})
+    local r = run(argv_of(path, given, host), {timeout_ms = 600000, whole = 4000000, timing = true, want = "ab: a contestant's build, timed"})
     if r.code ~= 0 then ab_fail(path .. " exited " .. r.code .. ": " .. sub(r.out, 1, 500)) end
     if first == nil then first = r.out elseif r.out ~= first then ab_fail(path .. " printed something else") end
     push(times[side], r.ms)
