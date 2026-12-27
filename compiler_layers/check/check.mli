@@ -78,6 +78,8 @@ val relations : relation list
 type position = { line : int; column : int }
 type held = Local_held of Array_local.t | Global_held of Array_global.t
 
+val held_integer : held -> integer
+
 type operand =
   | Constant of value
   | Read of Local.t
@@ -160,14 +162,16 @@ type refusal =
   | Return_value_in_void of Parse.position
   | Kind_mismatch of { at : Parse.position; wanted : kind }
   | Array_binding of Parse.name
-  | Array_gives of { at : Parse.name; wanted : integer }
+  | Array_gives of { at : Parse.name; wanted : integer; found : integer }
+  | Length_gives of { at : Parse.name; wanted : integer }
+  | Array_mismatch of { at : Parse.name; wanted : integer; found : integer }
 
 val refusal_text : refusal -> string
 
 val texts : checked -> string list
 val main_locals : checked -> int
 val main_globals : checked -> int
-val main_arrays : checked -> int list
+val main_arrays : checked -> (integer * int) list
 val function_index : func -> int
 val function_parameters : func -> parameter list
 val function_locals : func -> int

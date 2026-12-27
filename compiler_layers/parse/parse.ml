@@ -60,14 +60,14 @@ type step =
   | Return of { at : position; value : expr }
   | Return_nothing of { at : position }
 
-type typed = Integer_typed of annotation | I64_array_typed
+type typed = Integer_typed of annotation | Array_typed of annotation
 type parameter = { bound : name; takes : typed }
 type gives = Gives of annotation | Gives_nothing
 
 type binding_word = Const_word | Let_word
 type binding =
   | Integer_binding of { at : position; bound : name; typed : annotation; init : expr }
-  | Array_binding of { at : position; bound : name; first : expr; rest : expr list }
+  | Array_binding of { at : position; bound : name; element : annotation; first : expr; rest : expr list }
 type looped = Const_each of binding | Each of step
 
 type statement =
@@ -254,14 +254,11 @@ let annotation end_at tokens =
 
 let held_type end_at tokens =
   let* annotation, rest = annotation end_at tokens in
-  match annotation with
-  | I64 -> (
-      match expect (Lex.Punctuation Lex.Open_bracket) end_at rest with
-      | Ok after ->
-          let* after = expect (Lex.Punctuation Lex.Close_bracket) end_at after in
-          Ok (I64_array_typed, after)
-      | Error _ -> Ok (Integer_typed I64, rest))
-  | U8 | U32 | I32 | U64 -> Ok (Integer_typed annotation, rest)
+  match expect (Lex.Punctuation Lex.Open_bracket) end_at rest with
+  | Ok after ->
+      let* after = expect (Lex.Punctuation Lex.Close_bracket) end_at after in
+      Ok (Array_typed annotation, after)
+  | Error _ -> Ok (Integer_typed annotation, rest)
 
 let typed end_at untyped tokens =
   match tokens with
@@ -434,11 +431,11 @@ let binding end_at at tokens =
       let* init, rest = expr end_at rest in
       let* rest = semicolon end_at rest in
       Ok (Integer_binding { at; bound; typed = annotation; init }, rest)
-  | I64_array_typed ->
+  | Array_typed element ->
       let* rest = expect (Lex.Punctuation Lex.Open_bracket) end_at rest in
       let* first, others, rest = items end_at rest in
       let* rest = semicolon end_at rest in
-      Ok (Array_binding { at; bound; first; rest = others }, rest)
+      Ok (Array_binding { at; bound; element; first; rest = others }, rest)
 
 let rec looped end_at tokens acc =
   match tokens with

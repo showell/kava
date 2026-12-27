@@ -1,7 +1,8 @@
 type valtype = I32 | I64
 type import = Fd_write | Proc_exit
 type channel = Out of Check.ending | Diagnostic
-type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push
+type width = One | Four | Eight
+type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width
 type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
 
@@ -48,7 +49,12 @@ type instr =
   | I32_store of int
   | I32_store8
   | I64_load of int
+  | I64_load8_u of int
+  | I64_load32_s of int
+  | I64_load32_u of int
   | I64_store of int
+  | I64_store8 of int
+  | I64_store32 of int
   | Call of func
   | Drop
   | Select
@@ -70,11 +76,11 @@ let when_true body = If (body, [])
 type wasm_module = {
   main : body;
   globals : int;
-  arrays : int list;
+  arrays : (width * int) list;
   functions : (int * kava_function) list;
   digit_routines : ((Check.signedness * channel) * body) list;
   trap_routines : (Check.trap * body) list;
-  push_routine : body;
+  push_routines : (width * body) list;
   messages : string list;
 }
 
@@ -164,10 +170,26 @@ let length_at = 0
 let capacity_at = 8
 let elements_at = 16
 let header_bytes = 24
-let element_bytes = 8
 let page_bytes = 65536L
+
+let width = function Check.U8 -> One | Check.U32 | Check.I32 -> Four | Check.U64 | Check.I64 -> Eight
+let widths = Check.listed (function One -> Some Four | Four -> Some Eight | Eight -> None) One
+let width_bytes = function One -> 1 | Four -> 4 | Eight -> 8
+
+let loaded integer offset =
+  match integer with
+  | Check.U8 -> I64_load8_u offset
+  | Check.U32 -> I64_load32_u offset
+  | Check.I32 -> I64_load32_s offset
+  | Check.U64 | Check.I64 -> I64_load offset
+
+let copied w offset = match w with One -> I64_load8_u offset | Four -> I64_load32_u offset | Eight -> I64_load offset
+let stored w offset = match w with One -> I64_store8 offset | Four -> I64_store32 offset | Eight -> I64_store offset
+let held_width held = width (Check.held_integer held)
 let elements held = address held @ [ I64_load elements_at; I32_wrap_i64 ]
-let element held index = elements held @ [ Local_get index; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add ]
+
+let element held index =
+  elements held @ [ Local_get index; I32_wrap_i64; I32_const (Int32.of_int (width_bytes (held_width held))); I32_mul; I32_add ]
 
 let within held index =
   [ Local_get index ] @ address held @ [ I64_load length_at; I64_ge_u; when_true [ Call (Own (Trap Check.Index_out_of_bounds)) ] ]
@@ -177,7 +199,7 @@ let rec operand a = function
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
   | Check.Call { func; arguments } -> List.concat_map (argument a) arguments @ [ Call (Kava (Check.Func.index func)) ]
-  | Check.Index { held; index } -> arithmetic a index @ [ Local_set a ] @ within held a @ element held a @ [ I64_load 0 ]
+  | Check.Index { held; index } -> arithmetic a index @ [ Local_set a ] @ within held a @ element held a @ [ loaded (Check.held_integer held) 0 ]
   | Check.Length held -> address held @ [ I64_load length_at ]
 
 and argument a = function Check.Integer_argument e -> expr a e | Check.Array_argument held -> reference held
@@ -230,8 +252,8 @@ let rec step returning messages a = function
       arithmetic a index @ expr a value
       @ [ Local_set (a + 1); Local_set a ]
       @ within held a @ element held a
-      @ [ Local_get (a + 1); I64_store 0 ]
-  | Check.Push { held; value } -> expr a value @ reference held @ [ Call (Own Array_push) ]
+      @ [ Local_get (a + 1); stored (held_width held) 0 ]
+  | Check.Push { held; value } -> expr a value @ reference held @ [ Call (Own (Array_push (held_width held))) ]
   | Check.Expect { at; relation; actual; expected } ->
       let integer = Check.arithmetic_integer actual in
       let shown local = [ Local_get local; Call (Own (Digits (Check.signedness integer, Diagnostic))) ] in
@@ -308,7 +330,8 @@ let trap_routine messages trap =
       @ [ I32_const (Int32.of_int (Check.trap_status trap)); Call (Host Proc_exit) ];
   }
 
-let push_routine =
+let push_routine w =
+  let element_bytes = width_bytes w in
   let value = 0 in
   let header = 2 in
   let length = 3 in
@@ -327,8 +350,8 @@ let push_routine =
       Loop
         [ Local_get block; I32_wrap_i64; Local_get k; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add;
           Local_get header; I64_load elements_at; I32_wrap_i64; Local_get k; I32_wrap_i64;
-          I32_const (Int32.of_int element_bytes); I32_mul; I32_add; I64_load 0;
-          I64_store 0;
+          I32_const (Int32.of_int element_bytes); I32_mul; I32_add; copied w 0;
+          stored w 0;
           Local_get k; I64_const 1L; I64_add; Local_tee k; Local_get length; I64_lt_u; Br_if 0 ];
       Local_get header; Local_get block; I64_store elements_at;
       Local_get header; Local_get capacity; Local_get capacity; I64_add; I64_store capacity_at ]
@@ -342,7 +365,7 @@ let push_routine =
         Local_get length; Local_get capacity; I64_eq; when_true grow;
         Local_get header; I64_load elements_at; I32_wrap_i64;
         Local_get length; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add;
-        Local_get value; I64_store 0;
+        Local_get value; stored w 0;
         Local_get header; Local_get length; I64_const 1L; I64_add; I64_store length_at ];
   }
 
@@ -365,12 +388,13 @@ let top messages a = function
   | Check.Set_global { global; init } -> expr a init @ [ Global_set (Global (Check.Global.index global)) ]
   | Check.Set_array_global { global; first; rest } ->
       let held = Check.Global_held global in
+      let w = held_width held in
       let items = first :: rest in
       let count = [ I64_const (Int64.of_int (List.length items)) ] in
       address held @ count @ [ I64_store length_at ]
       @ address held @ count @ [ I64_store capacity_at ]
       @ address held @ reference held @ [ I64_const (Int64.of_int header_bytes); I64_add; I64_store elements_at ]
-      @ List.concat (List.mapi (fun k item -> address held @ expr a item @ [ I64_store (header_bytes + (element_bytes * k)) ]) items)
+      @ List.concat (List.mapi (fun k item -> address held @ expr a item @ [ stored w (header_bytes + (width_bytes w * k)) ]) items)
   | Check.Statement s -> statement never messages a s
 
 let lower ({ Check.functions; main } as checked) =
@@ -380,11 +404,11 @@ let lower ({ Check.functions; main } as checked) =
     main =
       { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (top messages a) main };
     globals = Check.main_globals checked;
-    arrays = Check.main_arrays checked;
+    arrays = List.map (fun (integer, length) -> (width integer, length)) (Check.main_arrays checked);
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
-    push_routine;
+    push_routines = List.map (fun w -> (w, push_routine w)) widths;
     messages;
   }
 
@@ -423,7 +447,7 @@ let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_ex
 let defined_signature functions = function
   | Start | Routine (Trap _) -> I64s { taking = 0; giving = 0 }
   | Routine (Digits _) -> I64s { taking = 1; giving = 0 }
-  | Routine Array_push -> I64s { taking = 2; giving = 0 }
+  | Routine (Array_push _) -> I64s { taking = 2; giving = 0 }
   | Kava_function i ->
       let { arguments; giving; body = _ } = List.assoc i functions in
       I64s { taking = arguments; giving }
@@ -504,9 +528,29 @@ let rec instr array_at index bytes =
       byte 0x29;
       unsigned bytes 3;
       unsigned bytes offset
+  | I64_load8_u offset ->
+      byte 0x31;
+      unsigned bytes 0;
+      unsigned bytes offset
+  | I64_load32_s offset ->
+      byte 0x34;
+      unsigned bytes 2;
+      unsigned bytes offset
+  | I64_load32_u offset ->
+      byte 0x35;
+      unsigned bytes 2;
+      unsigned bytes offset
   | I64_store offset ->
       byte 0x37;
       unsigned bytes 3;
+      unsigned bytes offset
+  | I64_store8 offset ->
+      byte 0x3c;
+      unsigned bytes 0;
+      unsigned bytes offset
+  | I64_store32 offset ->
+      byte 0x3e;
+      unsigned bytes 2;
       unsigned bytes offset
   | I32_store offset ->
       byte 0x36;
@@ -585,18 +629,20 @@ let array_places messages arrays =
   let messages_end = Int32.to_int message_at + String.length (String.concat "" messages) in
   let first = (messages_end + 7) / 8 * 8 in
   let places, data_end =
-    List.fold_left (fun (places, at) length -> (at :: places, at + header_bytes + (element_bytes * length))) ([], first) arrays
+    List.fold_left
+      (fun (places, at) (w, length) -> (at :: places, (at + header_bytes + (width_bytes w * length) + 7) / 8 * 8))
+      ([], first) arrays
   in
   (data_end, List.rev places)
 
-let encode { main; globals; arrays; functions; digit_routines; trap_routines; push_routine; messages } =
+let encode { main; globals; arrays; functions; digit_routines; trap_routines; push_routines; messages } =
   let data_end, places = array_places messages arrays in
   let array_at k = List.nth places k in
   let defined =
     [ Start ]
     @ List.map (fun (c, _) -> Routine (Digits c)) digit_routines
     @ List.map (fun (t, _) -> Routine (Trap t)) trap_routines
-    @ [ Routine Array_push ]
+    @ List.map (fun (w, _) -> Routine (Array_push w)) push_routines
     @ List.map (fun (i, _) -> Kava_function i) functions
   in
   let defined_index d = List.length imports + position d defined in
@@ -609,7 +655,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
     | Start -> main
     | Routine (Digits c) -> List.assoc c digit_routines
     | Routine (Trap t) -> List.assoc t trap_routines
-    | Routine Array_push -> push_routine
+    | Routine (Array_push w) -> List.assoc w push_routines
     | Kava_function i -> (List.assoc i functions).body
   in
   let signatures =

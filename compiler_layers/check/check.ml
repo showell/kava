@@ -115,20 +115,22 @@ end
 module Array_local : sig
   type t
 
-  val make : int -> t
+  val make : int -> integer -> t
   val index : t -> int
+  val integer : t -> integer
 end = struct
-  type t = int
+  type t = { index : int; integer : integer }
 
-  let make index = index
-  let index local = local
+  let make index integer = { index; integer }
+  let index { index; integer = _ } = index
+  let integer { index = _; integer } = integer
 end
 
 type parameter = Integer_parameter of Local.t | Array_parameter of Array_local.t
 
 let parameter_of index = function
   | Parse.Integer_typed annotation -> Integer_parameter (Local.make index (integer_of annotation))
-  | Parse.I64_array_typed -> Array_parameter (Array_local.make index)
+  | Parse.Array_typed annotation -> Array_parameter (Array_local.make index (integer_of annotation))
 
 module Func : sig
   type 'gives t
@@ -163,16 +165,22 @@ end
 module Array_global : sig
   type t
 
-  val make : int -> t
+  val make : int -> integer -> t
   val index : t -> int
+  val integer : t -> integer
 end = struct
-  type t = int
+  type t = { index : int; integer : integer }
 
-  let make index = index
-  let index global = global
+  let make index integer = { index; integer }
+  let index { index; integer = _ } = index
+  let integer { index = _; integer } = integer
 end
 
 type held = Local_held of Array_local.t | Global_held of Array_global.t
+
+let held_integer = function
+  | Local_held local -> Array_local.integer local
+  | Global_held global -> Array_global.integer global
 
 type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
@@ -299,7 +307,8 @@ let rec operand_integer = function
   | Read local -> Local.integer local
   | Read_global global -> Global.integer global
   | Call { func; arguments = _ } -> Func.gives func
-  | Index { held = _; index = _ } | Length _ -> I64
+  | Index { held; index = _ } -> held_integer held
+  | Length _ -> I64
 
 and arithmetic_integer = function
   | Operand o -> operand_integer o
@@ -334,7 +343,9 @@ type refusal =
   | Return_value_in_void of Parse.position
   | Kind_mismatch of { at : Parse.position; wanted : kind }
   | Array_binding of Parse.name
-  | Array_gives of { at : Parse.name; wanted : integer }
+  | Array_gives of { at : Parse.name; wanted : integer; found : integer }
+  | Length_gives of { at : Parse.name; wanted : integer }
+  | Array_mismatch of { at : Parse.name; wanted : integer; found : integer }
 
 let refusal_text = function
   | Unknown_name name -> Parse.refused_at (Printf.sprintf "`%s` is not bound" name.Parse.spelling) name.Parse.at
@@ -366,8 +377,18 @@ let refusal_text = function
   | Return_value_in_void at -> Parse.refused_at "this return gives a value, but its function is void" at
   | Kind_mismatch { at; wanted = Integer_kind } -> Parse.refused_at "an array is here where an integer is wanted" at
   | Kind_mismatch { at; wanted = Array_kind } -> Parse.refused_at "an integer is here where an array is wanted" at
-  | Array_gives { at = name; wanted } ->
-      Parse.refused_at (Printf.sprintf "`%s` holds i64 where %s is wanted" name.Parse.spelling (integer_text wanted)) name.Parse.at
+  | Array_gives { at = name; wanted; found } ->
+      Parse.refused_at
+        (Printf.sprintf "`%s` holds %s where %s is wanted" name.Parse.spelling (integer_text found) (integer_text wanted))
+        name.Parse.at
+  | Length_gives { at = name; wanted } ->
+      Parse.refused_at
+        (Printf.sprintf "`%s.length` is i64 where %s is wanted" name.Parse.spelling (integer_text wanted))
+        name.Parse.at
+  | Array_mismatch { at = name; wanted; found } ->
+      Parse.refused_at
+        (Printf.sprintf "`%s` is `%s[]` where `%s[]` is wanted" name.Parse.spelling (integer_text found) (integer_text wanted))
+        name.Parse.at
   | Array_binding name ->
       Parse.refused_at (Printf.sprintf "`%s` is an array; for now an array is a top-level const" name.Parse.spelling) name.Parse.at
   | Argument_count { at = name; wanted; found } ->
@@ -419,7 +440,7 @@ let main_globals { main; functions = _ } =
 let main_arrays { main; functions = _ } =
   List.filter_map
     (function
-      | Set_array_global { global = _; first = _; rest } -> Some (1 + List.length rest)
+      | Set_array_global { global; first = _; rest } -> Some (Array_global.integer global, 1 + List.length rest)
       | Set_global _ | Statement _ -> None)
     main
 
@@ -465,7 +486,12 @@ let rec operand_type scope = function
       | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_print _)
       | None ->
           None)
-  | Parse.Index { array = _; index = _ } | Parse.Length _ -> Some I64
+  | Parse.Index { array; index = _ } -> (
+      match lookup scope array with
+      | Some (Bound_array_global global) -> Some (Array_global.integer global)
+      | Some (Bound_array_parameter local) -> Some (Array_local.integer local)
+      | Some (Bound_let _ | Bound_const _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _) | None -> None)
+  | Parse.Length _ -> Some I64
 
 and arithmetic_type scope = function
   | Parse.Operand o -> operand_type scope o
@@ -517,7 +543,11 @@ let held scope name =
   | Some (Bound_function _ | Bound_void _ | Bound_print _) -> Error (Not_a_value name)
   | None -> Error (Unknown_name name)
 
-let gives_i64 array want = if want = I64 then Ok () else Error (Array_gives { at = array; wanted = want })
+let gives held array want =
+  let found = held_integer held in
+  if found = want then Ok () else Error (Array_gives { at = array; wanted = want; found })
+
+let length_gives array want = if want = I64 then Ok () else Error (Length_gives { at = array; wanted = want })
 
 let operand_at = function
   | Parse.Integer { value = _; at } -> at
@@ -561,12 +591,12 @@ let rec operand scope want = function
           Error (Unknown_function callee))
   | Parse.Index { array; index } ->
       let* held = held scope array in
-      let* () = gives_i64 array want in
+      let* () = gives held array want in
       let* index = declared_arithmetic scope I64 index in
       Ok (Index { held; index })
   | Parse.Length array ->
       let* held = held scope array in
-      let* () = gives_i64 array want in
+      let* () = length_gives array want in
       Ok (Length held)
 
 and arithmetic scope want = function
@@ -635,14 +665,17 @@ and passed scope callee parameters arguments =
       | (Integer_parameter local, argument) :: rest ->
           let* argument = declared scope (Local.integer local) argument in
           each (Integer_argument argument :: acc) rest
-      | (Array_parameter _, argument) :: rest ->
-          let* held = array_argument scope argument in
+      | (Array_parameter local, argument) :: rest ->
+          let* held = array_argument scope (Array_local.integer local) argument in
           each (Array_argument held :: acc) rest
     in
     each [] (List.combine parameters arguments)
 
-and array_argument scope = function
-  | Parse.Arithmetic (Parse.Operand (Parse.Variable name)) -> held scope name
+and array_argument scope wanted = function
+  | Parse.Arithmetic (Parse.Operand (Parse.Variable name)) ->
+      let* held = held scope name in
+      let found = held_integer held in
+      if found = wanted then Ok held else Error (Array_mismatch { at = name; wanted; found })
   | (Parse.Arithmetic (Parse.Operand (Parse.Integer _ | Parse.Call _ | Parse.Index _ | Parse.Length _)) | Parse.Arithmetic (Parse.Binary _) | Parse.Choose _) as e ->
       Error (Kind_mismatch { at = expr_at e; wanted = Array_kind })
 
@@ -672,11 +705,11 @@ let step_at = function
 
 let binding_at = function
   | Parse.Integer_binding { at; bound = _; typed = _; init = _ } -> at
-  | Parse.Array_binding { at; bound = _; first = _; rest = _ } -> at
+  | Parse.Array_binding { at; bound = _; element = _; first = _; rest = _ } -> at
 
 let binding_name = function
   | Parse.Integer_binding { at = _; bound; typed = _; init = _ } -> bound
-  | Parse.Array_binding { at = _; bound; first = _; rest = _ } -> bound
+  | Parse.Array_binding { at = _; bound; element = _; first = _; rest = _ } -> bound
 
 let statement_at = function
   | Parse.Bind (_, b) -> binding_at b
@@ -732,11 +765,11 @@ let rec step scope returning = function
   | Parse.Assign_index { array; index; value } ->
       let* held = held scope array in
       let* index = declared_arithmetic scope I64 index in
-      let* value = declared scope I64 value in
+      let* value = declared scope (held_integer held) value in
       Ok (Assign_index { held; index; value })
   | Parse.Push { array; value } ->
       let* held = held scope array in
-      let* value = declared scope I64 value in
+      let* value = declared scope (held_integer held) value in
       Ok (Push { held; value })
 
 and steps scope returning acc = function
@@ -777,7 +810,7 @@ let bind scope local = function
   | Parse.Integer_binding { at = _; bound; typed; init } ->
       let* id, init = bound_once scope (Local.make local) Local.integer bound typed init in
       Ok (id, { local = id; init })
-  | Parse.Array_binding { at = _; bound; first = _; rest = _ } -> Error (Array_binding bound)
+  | Parse.Array_binding { at = _; bound; element = _; first = _; rest = _ } -> Error (Array_binding bound)
 
 let looped_at = function Parse.Const_each b -> binding_at b | Parse.Each s -> step_at s
 
@@ -828,14 +861,14 @@ let block scope returning local body =
   let* () = assigned lets (List.fold_left statement_assigns [] body) in
   Ok body
 
-let items scope first others =
+let items scope element first others =
   let rec go acc = function
     | [] -> Ok (List.rev acc)
     | item :: rest ->
-        let* item = declared scope I64 item in
+        let* item = declared scope element item in
         go (item :: acc) rest
   in
-  let* first = declared scope I64 first in
+  let* first = declared scope element first in
   let* others = go [] others in
   Ok (first, others)
 
@@ -899,11 +932,12 @@ let run program =
         let* id, init = bound_once scope (Global.make global) Global.integer bound typed init in
         go ((bound.Parse.spelling, Bound_global id) :: scope) local (global + 1) array func functions
           (Set_global { global = id; init } :: main) lets rest
-    | Parse.Bind (Parse.Const_word, Parse.Array_binding { at = _; bound; first; rest = others }) :: rest ->
+    | Parse.Bind (Parse.Const_word, Parse.Array_binding { at = _; bound; element; first; rest = others }) :: rest ->
         if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
         else
-          let* first, others = items scope first others in
-          let id = Array_global.make array in
+          let element = integer_of element in
+          let* first, others = items scope element first others in
+          let id = Array_global.make array element in
           go ((bound.Parse.spelling, Bound_array_global id) :: scope) local global (array + 1) func functions
             (Set_array_global { global = id; first; rest = others } :: main) lets rest
     | (Parse.Bind (Parse.Let_word, _) | Parse.Step _ | Parse.While _) as found :: rest ->

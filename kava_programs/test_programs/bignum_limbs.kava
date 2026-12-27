@@ -2,21 +2,21 @@
 // base-10^7 limbs, least significant first, then printNumber printing it in
 // decimal, each lower limb padded to 7 digits with print (Steve 12-27: "For
 // the race let's print the final string in both programs").
-const BASE: i64 = 10000000;
+const BASE: u32 = 10000000;
 
-function addInto(a: i64[], b: i64[]): void {
+function addInto(a: u32[], b: u32[]): void {
   const aLength: i64 = a.length;
   const bLength: i64 = b.length;
-  let carry: i64 = 0;
+  let carry: u32 = 0;
   let i: i64 = 0;
   while (i < aLength) {
-    const s: i64 = a[i] + b[i] + carry;
+    const s: u32 = a[i] + b[i] + carry;
     carry = s >= BASE ? 1 : 0;
     a[i] = s - carry * BASE;
     i = i + 1;
   }
   while (i < bLength) {
-    const s: i64 = b[i] + carry;
+    const s: u32 = b[i] + carry;
     carry = s >= BASE ? 1 : 0;
     a.push(s - carry * BASE);
     i = i + 1;
@@ -26,7 +26,7 @@ function addInto(a: i64[], b: i64[]): void {
   }
 }
 
-function steps(lo: i64[], hi: i64[], k: i64): void {
+function steps(lo: u32[], hi: u32[], k: i64): void {
   let j: i64 = 0;
   while (j + 1 < k) {
     addInto(lo, hi);
@@ -38,12 +38,12 @@ function steps(lo: i64[], hi: i64[], k: i64): void {
   }
 }
 
-const TOP_PLACE: i64 = 1000000;
-const TEN: i64 = 10;
-const ZERO: i64 = 0;
+const TOP_PLACE: u32 = 1000000;
+const TEN: u32 = 10;
+const ZERO: u32 = 0;
 
-function zeros(limb: i64): void {
-  let place: i64 = TOP_PLACE;
+function zeros(limb: u32): void {
+  let place: u32 = TOP_PLACE;
   while (place > 1) {
     if (limb < place) {
       print(ZERO);
@@ -52,7 +52,7 @@ function zeros(limb: i64): void {
   }
 }
 
-function printNumber(limbs: i64[]): void {
+function printNumber(limbs: u32[]): void {
   let i: i64 = limbs.length - 1;
   while (i > 0) {
     if (i < limbs.length - 1) {
@@ -67,11 +67,11 @@ function printNumber(limbs: i64[]): void {
   print_line(limbs[0]);
 }
 
-const lo: i64[] = [0];
-const hi: i64[] = [1];
+const lo: u32[] = [0];
+const hi: u32[] = [1];
 steps(lo, hi, 99);
 printNumber(lo);
-const padded: i64[] = [0, 42, 5];
+const padded: u32[] = [0, 42, 5];
 printNumber(padded);
-const single: i64[] = [7];
+const single: u32[] = [7];
 printNumber(single);
