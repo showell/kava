@@ -71,6 +71,7 @@ type condition =
   | Parity
 type equality = Ordered_equal | Unordered_or_unequal
 type xmm = Xmm0 | Xmm1
+type load = Zero_extended_byte | Zero_extended_four | Sign_extended_four | Eight_bytes
 type slot = Slot of int
 type global_slot = Global of int
 type memory = Length_at of reg | Capacity_at of reg | Elements_at of reg
@@ -88,7 +89,7 @@ type instr =
   | Load_memory of reg * memory
   | Store_memory of memory * reg
   | Cmp_memory of reg * memory
-  | Load_element of { into : reg; elements : elements; pointer : reg; index : reg; integer : Check.integer }
+  | Load_element of { into : reg; elements : elements; pointer : reg; index : reg; load : load }
   | Store_element of { elements : elements; pointer : reg; index : reg; from : reg; width : width }
   | Copy_elements of { header : reg; block : reg; pointer : reg; counter : reg; value : reg; width : width }
   | Add of reg * reg
@@ -181,7 +182,22 @@ let width = function Check.U8 -> One | Check.U32 | Check.I32 -> Four | Check.U64
 let widths = Check.listed (function One -> Some Four | Four -> Some Eight | Eight -> None) One
 let width_bytes = function One -> 1 | Four -> 4 | Eight -> 8
 let scale = function One -> 0b00 | Four -> 0b10 | Eight -> 0b11
-let loaded_as = function One -> Check.U8 | Four -> Check.U32 | Eight -> Check.U64
+let width_load = function One -> Zero_extended_byte | Four -> Zero_extended_four | Eight -> Eight_bytes
+let load_width = function Zero_extended_byte -> One | Zero_extended_four | Sign_extended_four -> Four | Eight_bytes -> Eight
+
+let integer_load = function
+  | Check.U8 -> Zero_extended_byte
+  | Check.U32 -> Zero_extended_four
+  | Check.I32 -> Sign_extended_four
+  | Check.U64 | Check.I64 -> Eight_bytes
+
+let scalar_width : type k. k Check.scalar -> width = function
+  | Check.Integer_scalar integer -> width integer
+  | Check.F64_scalar -> Eight
+
+let scalar_load : type k. k Check.scalar -> load = function
+  | Check.Integer_scalar integer -> integer_load integer
+  | Check.F64_scalar -> Eight_bytes
 
 let slot local = Slot (Check.Local.index local)
 
@@ -190,13 +206,11 @@ let reference reg = function
   | Check.Global_held global -> Lea_array (reg, Check.Array_global.index global)
 
 let held_width : type k. k Check.held -> width =
- fun held -> match Check.held_scalar held with Check.Integer_scalar integer -> width integer | Check.F64_scalar -> Eight
+ fun held -> scalar_width (Check.held_scalar held)
 
 let load_element : type k. reg -> elements -> reg -> k Check.held -> instr =
  fun into elements index held ->
-  match Check.held_scalar held with
-  | Check.Integer_scalar integer -> Load_element { into; elements; pointer = Rdx; index; integer }
-  | Check.F64_scalar -> Load_element { into; elements; pointer = Rdx; index; integer = loaded_as Eight }
+  Load_element { into; elements; pointer = Rdx; index; load = scalar_load (Check.held_scalar held) }
 
 let hoisted h held = List.find_map (fun (found, s) -> if Check.same_array found (Check.Some_held held) then Some s else None) h
 
@@ -870,9 +884,7 @@ let lower ({ Check.functions; main } as checked) =
     globals = Check.main_globals checked;
     arrays =
       List.map
-        (function
-          | Check.Some_scalar (Check.Integer_scalar integer), length -> { width = width integer; slots = reserved length }
-          | Check.Some_scalar Check.F64_scalar, length -> { width = Eight; slots = reserved length })
+        (function Check.Some_scalar scalar, length -> { width = scalar_width scalar; slots = reserved length })
         (Check.main_arrays checked);
   }
 
@@ -946,20 +958,20 @@ let rec instruction i =
     byte 0
   in
   let encoded i = Buffer.add_string b (fst (instruction i)) in
-  let load_element into base index integer =
-    (match integer with
-    | Check.U8 ->
+  let load_element into base index load =
+    (match load with
+    | Zero_extended_byte ->
         byte rex_w;
         byte 0x0f;
         byte 0xb6
-    | Check.U32 -> byte 0x8b
-    | Check.I32 ->
+    | Zero_extended_four -> byte 0x8b
+    | Sign_extended_four ->
         byte rex_w;
         byte 0x63
-    | Check.U64 | Check.I64 ->
+    | Eight_bytes ->
         byte rex_w;
         byte 0x8b);
-    element_operand into base index (width integer)
+    element_operand into base index (load_width load)
   in
   let store_element from base index w =
     (match w with
@@ -1165,9 +1177,9 @@ let rec instruction i =
     | Cmp_memory (reg, memory) ->
         addressed 0x3b reg memory;
         None
-    | Load_element { into; elements; pointer; index; integer } ->
+    | Load_element { into; elements; pointer; index; load } ->
         encoded (loaded pointer elements);
-        load_element into pointer index integer;
+        load_element into pointer index load;
         None
     | Store_element { elements; pointer; index; from; width = w } ->
         encoded (loaded pointer elements);
@@ -1177,7 +1189,7 @@ let rec instruction i =
         encoded (Load_memory (pointer, Elements_at header));
         encoded (Zero counter);
         let top = Buffer.length b in
-        load_element value pointer counter (loaded_as w);
+        load_element value pointer counter (width_load w);
         store_element value block counter w;
         encoded (Inc counter);
         encoded (Cmp_memory (counter, Length_at header));

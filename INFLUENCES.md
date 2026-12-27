@@ -35,10 +35,10 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   refused, where Rust would default to `i32`.
 - **Integer overflow and integer division by zero trap**: Rust's debug
   builds, Zig's safe modes and Roc. Integer arithmetic never wraps silently.
-- **Arrays, `T[]` for each integer type `T`**: TypeScript's spelling for
-  the type and JavaScript's for the literal, `.length` and `a[i]`. An index
-  out of bounds traps, as in Rust, Go and Java; JavaScript's `undefined` has
-  no place in kava.
+- **Arrays, `T[]` for each scalar type `T`, the integers and `f64`**:
+  TypeScript's spelling for the type and JavaScript's for the literal,
+  `.length` and `a[i]`. An index out of bounds traps, as in Rust, Go and
+  Java; JavaScript's `undefined` has no place in kava.
 - **`for (const i of range(lo, hi))`**: JavaScript's `for...of` spelling
   and Python's half-open `range(lo, hi)` (not JavaScript, which has no
   `range`), with Rust's `for i in lo..hi` meaning: the bounds are evaluated

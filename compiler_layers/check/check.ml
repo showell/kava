@@ -937,9 +937,8 @@ and arithmetic : type k. (string * binding) list -> k scalar -> Parse.arithmetic
       let* o = operand scope want o in
       Ok (Operand o)
   | Parse.Binary (operator, left, right) ->
-      let at = arithmetic_at left in
+      let* checked_operator = operator_of want (arithmetic_at left) operator in
       let* left = arithmetic scope want left in
-      let* checked_operator = operator_of want at operator in
       let* () = match want with Integer_scalar _ -> divisor operator right | F64_scalar -> Ok () in
       let* right = arithmetic scope want right in
       Ok (Binary (checked_operator, left, right))
@@ -1446,16 +1445,19 @@ let statement scope returning local = function
   | Parse.Range { counter = named; lo = low; hi = high; body } -> (
       if Option.is_some (lookup scope named) then Error (Bound_twice named)
       else
-        let* found = paired scope low high in
-        match found with
-        | Paired (F64_scalar, _, _) -> Error (Range_f64_bounds (arithmetic_at low))
-        | Paired ((Integer_scalar _ as scalar), lo, hi) ->
-            let counter = Local.make local scalar in
-            let limit = Local.make (local + 1) scalar in
-            let range_proof = proof_of counter lo hi in
-            let* body, local = looped_body ((named.Parse.spelling, Bound_counter range_proof) :: scope) returning (local + 2) body in
-            let guard = match range_proof with Proved proof -> Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof.walk proof body | Unproved _ -> Unguarded in
-            Ok (scope, local, Range { counter; limit; lo; hi; body; lengths = Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change.walk returning.values body; guard }, None))
+        match (match arithmetic_type scope low with Some found -> Some found | None -> arithmetic_type scope high) with
+        | Some (Some_scalar F64_scalar) -> Error (Range_f64_bounds (arithmetic_at low))
+        | Some (Some_scalar (Integer_scalar _)) | None -> (
+            let* found = paired scope low high in
+            match found with
+            | Paired (F64_scalar, _, _) -> Error (Range_f64_bounds (arithmetic_at low))
+            | Paired ((Integer_scalar _ as scalar), lo, hi) ->
+                let counter = Local.make local scalar in
+                let limit = Local.make (local + 1) scalar in
+                let range_proof = proof_of counter lo hi in
+                let* body, local = looped_body ((named.Parse.spelling, Bound_counter range_proof) :: scope) returning (local + 2) body in
+                let guard = match range_proof with Proved proof -> Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof.walk proof body | Unproved _ -> Unguarded in
+                Ok (scope, local, Range { counter; limit; lo; hi; body; lengths = Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change.walk returning.values body; guard }, None)))
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> Error (Nested_function named)
 
 let block scope returning local body =

@@ -1,1 +1,1 @@
-kava: refused: an array of arrays: for now an array holds integers (line 2, column 16)
+kava: refused: an array of arrays: for now an array holds integers or f64s (line 2, column 16)

@@ -114,7 +114,7 @@ let refusal_text = function
   | Ended_early at -> refused_at "the program ends before it is complete" at
   | Untyped name -> refused_at (Printf.sprintf "`%s` has no type; for now kava requires one" name.spelling) name.at
   | Untyped_return name -> refused_at (Printf.sprintf "`%s` has no return type; for now kava requires one" name.spelling) name.at
-  | Array_of_arrays at -> refused_at "an array of arrays: for now an array holds integers" at
+  | Array_of_arrays at -> refused_at "an array of arrays: for now an array holds integers or f64s" at
   | Array_return name ->
       refused_at (Printf.sprintf "`%s` returns an array; for now a function returns an integer, an f64 or nothing" name.spelling) name.at
   | Array_alias name -> refused_at (Printf.sprintf "`%s` is an array; for now an array is bound only to a literal" name.spelling) name.at
@@ -314,11 +314,8 @@ let held_type end_at tokens =
   let* annotation, rest = annotation end_at tokens in
   match expect (Lex.Punctuation Lex.Open_bracket) end_at rest with
   | Ok after -> (
-      match annotation with
-      | F64 -> ( match tokens with token :: _ -> Error (Unexpected token) | [] -> Error (Ended_early end_at))
-      | U8 | U32 | I32 | U64 | I64 -> (
-          let* after = expect (Lex.Punctuation Lex.Close_bracket) end_at after in
-          match bracket_at after with Some at -> Error (Array_of_arrays at) | None -> Ok (Array_typed annotation, after)))
+      let* after = expect (Lex.Punctuation Lex.Close_bracket) end_at after in
+      match bracket_at after with Some at -> Error (Array_of_arrays at) | None -> Ok (Array_typed annotation, after))
   | Error _ -> Ok (Scalar_typed annotation, rest)
 
 let typed end_at untyped tokens =

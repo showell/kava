@@ -225,8 +225,11 @@ let loaded : type k. k Check.held -> int -> instr =
 
 let copied w offset = match w with One -> I64_load8_u offset | Four -> I64_load32_u offset | Eight -> I64_load offset
 let stored w offset = match w with One -> I64_store8 offset | Four -> I64_store32 offset | Eight -> I64_store offset
-let held_width : type k. k Check.held -> width =
- fun held -> match Check.held_scalar held with Check.Integer_scalar integer -> width integer | Check.F64_scalar -> Eight
+let scalar_width : type k. k Check.scalar -> width = function
+  | Check.Integer_scalar integer -> width integer
+  | Check.F64_scalar -> Eight
+
+let held_width held = scalar_width (Check.held_scalar held)
 
 let hoisted h held = List.find_map (fun (found, pointer) -> if Check.same_array found (Check.Some_held held) then Some pointer else None) h
 
@@ -686,9 +689,7 @@ let lower ({ Check.functions; main } as checked) =
     globals = Check.main_globals checked;
     arrays =
       List.map
-        (function
-          | Check.Some_scalar (Check.Integer_scalar integer), length -> { width = width integer; slots = reserved length }
-          | Check.Some_scalar Check.F64_scalar, length -> { width = Eight; slots = reserved length })
+        (function Check.Some_scalar scalar, length -> { width = scalar_width scalar; slots = reserved length })
         (Check.main_arrays checked);
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
