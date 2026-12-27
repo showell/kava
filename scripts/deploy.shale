@@ -5,8 +5,7 @@
 --
 -- It ships the page the gate assembles, _build/playground_site/, and
 -- installs ops/kava.lynrummy.com.caddy, on the prod droplet that serves
--- lynrummy.com. Its ways and its checks are roc-apps' site/deploy.shale's,
--- which deploys roc.lynrummy.com to the same droplet:
+-- lynrummy.com:
 --
 -- - The droplet's ssh destination, `<user>@<IPv4>`, is the secret
 --   keys:prod-ssh. The script never sees it: every ssh, rsync and scp gets it
