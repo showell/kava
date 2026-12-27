@@ -84,6 +84,14 @@ with 8 as a caution"; Steve added the tenth later that day):
   need" stops new facts; it never narrows a new way of building types to
   fewer types than already exist. Narrowing one is a special case, and a
   special case is Steve's call.
+- **Arrays are defined on three axes** (12-27): read-only vs. push/growth;
+  "value vs. reference elements is pretty fair"; and "yes, where an array
+  lives is a third axis". Steve's bar: "I would say arrays were properly
+  defined if you refused arrays of arrays very clearly but got everything
+  else right." On reassigning and returning arrays: "just clearly refuse
+  them for now." So in every position a type can take, `T[]` works as any
+  type does there or is refused by a message that says why; the refusals
+  are parse's and check's refusal variants and their test programs.
 - **The layer rule, enforced by dune** (12-26: "yes, carry the layer rule
   over with dune enforcing it"). Steve, 12-22: "Each layer transforms
   values of one OCaml type into values of the next layer's input type.

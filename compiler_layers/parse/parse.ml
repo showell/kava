@@ -64,14 +64,15 @@ type typed = Integer_typed of annotation | Array_typed of annotation
 type parameter = { bound : name; takes : typed }
 type gives = Gives of annotation | Gives_nothing
 
-type binding_word = Const_word | Let_word
+type integer_binding = { at : position; bound : name; typed : annotation; init : expr }
 type binding =
-  | Integer_binding of { at : position; bound : name; typed : annotation; init : expr }
-  | Array_binding of { at : position; bound : name; element : annotation; first : expr; rest : expr list }
+  | Integer_binding of integer_binding
+  | Array_binding of { at : position; bound : name; element : annotation; elements : expr list }
 type looped = Const_each of binding | Each of step
 
 type statement =
-  | Bind of binding_word * binding
+  | Const of binding
+  | Let of integer_binding
   | Function of { named : name; parameters : parameter list; gives : gives; body : statement list }
   | Step of step
   | While of { at : position; condition : comparison; body : looped list }
@@ -82,12 +83,24 @@ type refusal =
   | Ended_early of position
   | Untyped of name
   | Untyped_return of name
+  | Array_of_arrays of position
+  | Array_return of name
+  | Array_alias of name
+  | Array_literal_here of position
+  | Array_let of name
 
 let refusal_text = function
   | Unexpected token -> refused_at (Printf.sprintf "`%s` is not expected here" (Lex.text token.Lex.kind)) token.Lex.at
   | Ended_early at -> refused_at "the program ends before it is complete" at
   | Untyped name -> refused_at (Printf.sprintf "`%s` has no type; for now kava requires one" name.spelling) name.at
   | Untyped_return name -> refused_at (Printf.sprintf "`%s` has no return type; for now kava requires one" name.spelling) name.at
+  | Array_of_arrays at -> refused_at "an array of arrays: for now an array holds integers" at
+  | Array_return name ->
+      refused_at (Printf.sprintf "`%s` returns an array; for now a function returns an integer or nothing" name.spelling) name.at
+  | Array_alias name -> refused_at (Printf.sprintf "`%s` is an array; for now an array is bound only to a literal" name.spelling) name.at
+  | Array_literal_here at -> refused_at "an array literal is only a const's value, for now" at
+  | Array_let name ->
+      refused_at (Printf.sprintf "`%s` is an array, which is never assigned again, so it is a const" name.spelling) name.at
 
 let ( let* ) = Result.bind
 
@@ -133,6 +146,13 @@ let continuation = function
           (Lex.Question | Lex.Colon | Lex.Semicolon | Lex.Comma | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace | Lex.Close_bracket)
       | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Void | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Name _ | Lex.Integer _ ->
           Ends)
+
+let bracket_at = function
+  | [] -> None
+  | token :: _ -> (
+      match continuation [ token ] with
+      | Opens_index _ -> Some token.Lex.at
+      | Opens_call | Selects _ | Operates _ | Compares _ | Assigns _ | Ends -> None)
 
 let name end_at tokens =
   let* token, rest = next end_at tokens in
@@ -194,7 +214,13 @@ let rec operand end_at tokens =
           | Lex.Integer _ | Lex.Punctuation _ ->
               Error (Unexpected member))
       | Operates _ | Compares _ | Assigns _ | Ends -> Ok (Variable named, rest))
-  | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Void | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) | Lex.Punctuation _ -> Error (Unexpected token)
+  | Lex.Punctuation Lex.Open_bracket -> Error (Array_literal_here token.Lex.at)
+  | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Void | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word)
+  | Lex.Punctuation
+      ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal | Lex.Greater
+      | Lex.Greater_equal | Lex.Double_equal | Lex.Not_equal | Lex.Question | Lex.Colon | Lex.Semicolon | Lex.Comma
+      | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace | Lex.Close_bracket | Lex.Dot ) ->
+      Error (Unexpected token)
 
 and call end_at callee tokens =
   let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at tokens in
@@ -255,9 +281,9 @@ let annotation end_at tokens =
 let held_type end_at tokens =
   let* annotation, rest = annotation end_at tokens in
   match expect (Lex.Punctuation Lex.Open_bracket) end_at rest with
-  | Ok after ->
+  | Ok after -> (
       let* after = expect (Lex.Punctuation Lex.Close_bracket) end_at after in
-      Ok (Array_typed annotation, after)
+      match bracket_at after with Some at -> Error (Array_of_arrays at) | None -> Ok (Array_typed annotation, after))
   | Error _ -> Ok (Integer_typed annotation, rest)
 
 let typed end_at untyped tokens =
@@ -285,7 +311,8 @@ let given end_at named tokens =
       | Lex.Punctuation Lex.Colon -> (
           let* found, rest = next end_at rest in
           match found.Lex.kind with
-          | Lex.Type word -> Ok (Gives (annotation_of word), rest)
+          | Lex.Type word -> (
+              match bracket_at rest with Some _ -> Error (Array_return named) | None -> Ok (Gives (annotation_of word), rest))
           | Lex.Void -> Ok (Gives_nothing, rest)
           | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Name _ | Lex.Integer _
           | Lex.Punctuation _ ->
@@ -418,24 +445,51 @@ let items end_at tokens =
     | Lex.Name _ | Lex.Integer _ ->
         Error (Unexpected token)
   in
-  let* first, rest = expr end_at tokens in
-  let* others, rest = more [] rest in
-  Ok (first, others, rest)
+  match tokens with
+  | [] -> Error (Ended_early end_at)
+  | token :: after -> (
+      match token.Lex.kind with
+      | Lex.Punctuation Lex.Close_bracket -> Ok ([], after)
+      | Lex.Punctuation
+          ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal | Lex.Greater
+          | Lex.Greater_equal | Lex.Double_equal | Lex.Not_equal | Lex.Question | Lex.Colon | Lex.Semicolon | Lex.Comma
+          | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace | Lex.Open_bracket | Lex.Dot )
+      | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Void
+          | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word)
+          | Lex.Name _ | Lex.Integer _ ->
+          let* first, rest = expr end_at tokens in
+          let* others, rest = more [] rest in
+          Ok (first :: others, rest))
+
+let integer_binding end_at at bound annotation tokens =
+  let* rest = expect (Lex.Punctuation Lex.Equals) end_at tokens in
+  let* init, rest = expr end_at rest in
+  let* rest = semicolon end_at rest in
+  Ok ({ at; bound; typed = annotation; init }, rest)
 
 let binding end_at at tokens =
   let* bound, rest = name end_at tokens in
   let* typed, rest = typed end_at (Untyped bound) rest in
-  let* rest = expect (Lex.Punctuation Lex.Equals) end_at rest in
   match typed with
   | Integer_typed annotation ->
-      let* init, rest = expr end_at rest in
-      let* rest = semicolon end_at rest in
-      Ok (Integer_binding { at; bound; typed = annotation; init }, rest)
-  | Array_typed element ->
-      let* rest = expect (Lex.Punctuation Lex.Open_bracket) end_at rest in
-      let* first, others, rest = items end_at rest in
-      let* rest = semicolon end_at rest in
-      Ok (Array_binding { at; bound; element; first; rest = others }, rest)
+      let* found, rest = integer_binding end_at at bound annotation rest in
+      Ok (Integer_binding found, rest)
+  | Array_typed element -> (
+      let* rest = expect (Lex.Punctuation Lex.Equals) end_at rest in
+      match bracket_at rest with
+      | None -> Error (Array_alias bound)
+      | Some _ ->
+          let* rest = expect (Lex.Punctuation Lex.Open_bracket) end_at rest in
+          let* elements, rest = items end_at rest in
+          let* rest = semicolon end_at rest in
+          Ok (Array_binding { at; bound; element; elements }, rest))
+
+let let_binding end_at at tokens =
+  let* bound, rest = name end_at tokens in
+  let* typed, rest = typed end_at (Untyped bound) rest in
+  match typed with
+  | Integer_typed annotation -> integer_binding end_at at bound annotation rest
+  | Array_typed _ -> Error (Array_let bound)
 
 let rec looped end_at tokens acc =
   match tokens with
@@ -461,11 +515,11 @@ let rec statement end_at tokens =
   let* token, rest = next end_at tokens in
   match token.Lex.kind with
   | Lex.Let ->
-      let* found, rest = binding end_at token.Lex.at rest in
-      Ok (Bind (Let_word, found), rest)
+      let* found, rest = let_binding end_at token.Lex.at rest in
+      Ok (Let found, rest)
   | Lex.Const ->
       let* found, rest = binding end_at token.Lex.at rest in
-      Ok (Bind (Const_word, found), rest)
+      Ok (Const found, rest)
   | Lex.Function ->
       let* named, rest = name end_at rest in
       let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in

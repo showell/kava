@@ -193,7 +193,8 @@ type operand =
   | Call of { func : integer Func.t; arguments : argument list }
   | Index of { held : held; index : arithmetic }
   | Length of held
-and argument = Integer_argument of expr | Array_argument of held
+and argument = Integer_argument of expr | Array_argument of array_expr
+and array_expr = Held of held | Choose_held of { condition : comparison; chosen : array_expr; otherwise : array_expr }
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
@@ -229,7 +230,7 @@ type func =
   | Void of { id : unit Func.t; body : unit statement list }
 type top =
   | Set_global of { global : Global.t; init : expr }
-  | Set_array_global of { global : Array_global.t; first : expr; rest : expr list }
+  | Set_array_global of { global : Array_global.t; elements : expr list }
   | Statement of nothing statement
 type checked = { functions : func list; main : top list }
 type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory
@@ -346,6 +347,7 @@ type refusal =
   | Array_gives of { at : Parse.name; wanted : integer; found : integer }
   | Length_gives of { at : Parse.name; wanted : integer }
   | Array_mismatch of { at : Parse.name; wanted : integer; found : integer }
+  | Array_assigned of Parse.name
 
 let refusal_text = function
   | Unknown_name name -> Parse.refused_at (Printf.sprintf "`%s` is not bound" name.Parse.spelling) name.Parse.at
@@ -390,7 +392,13 @@ let refusal_text = function
         (Printf.sprintf "`%s` is `%s[]` where `%s[]` is wanted" name.Parse.spelling (integer_text found) (integer_text wanted))
         name.Parse.at
   | Array_binding name ->
-      Parse.refused_at (Printf.sprintf "`%s` is an array; for now an array is a top-level const" name.Parse.spelling) name.Parse.at
+      Parse.refused_at
+        (Printf.sprintf
+           "`%s` is an array in a function or a loop; for now an array is a top-level const, since kava doesn't reclaim memory yet"
+           name.Parse.spelling)
+        name.Parse.at
+  | Array_assigned name ->
+      Parse.refused_at (Printf.sprintf "`%s` is an array; for now an array is never assigned again" name.Parse.spelling) name.Parse.at
   | Argument_count { at = name; wanted; found } ->
       let counted n = Printf.sprintf "%d argument%s" n (if n = 1 then "" else "s") in
       Parse.refused_at (Printf.sprintf "`%s` takes %s; this call passes %s" name.Parse.spelling (counted wanted) (counted found)) name.Parse.at
@@ -440,7 +448,7 @@ let main_globals { main; functions = _ } =
 let main_arrays { main; functions = _ } =
   List.filter_map
     (function
-      | Set_array_global { global; first = _; rest } -> Some (Array_global.integer global, 1 + List.length rest)
+      | Set_array_global { global; elements } -> Some (Array_global.integer global, List.length elements)
       | Set_global _ | Statement _ -> None)
     main
 
@@ -675,8 +683,13 @@ and array_argument scope wanted = function
   | Parse.Arithmetic (Parse.Operand (Parse.Variable name)) ->
       let* held = held scope name in
       let found = held_integer held in
-      if found = wanted then Ok held else Error (Array_mismatch { at = name; wanted; found })
-  | (Parse.Arithmetic (Parse.Operand (Parse.Integer _ | Parse.Call _ | Parse.Index _ | Parse.Length _)) | Parse.Arithmetic (Parse.Binary _) | Parse.Choose _) as e ->
+      if found = wanted then Ok (Held held) else Error (Array_mismatch { at = name; wanted; found })
+  | Parse.Choose { condition; chosen; otherwise } ->
+      let* condition = comparison scope condition in
+      let* chosen = array_argument scope wanted chosen in
+      let* otherwise = array_argument scope wanted otherwise in
+      Ok (Choose_held { condition; chosen; otherwise })
+  | (Parse.Arithmetic (Parse.Operand (Parse.Integer _ | Parse.Call _ | Parse.Index _ | Parse.Length _)) | Parse.Arithmetic (Parse.Binary _)) as e ->
       Error (Kind_mismatch { at = expr_at e; wanted = Array_kind })
 
 let printed scope e =
@@ -704,15 +717,16 @@ let step_at = function
   | Parse.Return_nothing { at } -> at
 
 let binding_at = function
-  | Parse.Integer_binding { at; bound = _; typed = _; init = _ } -> at
-  | Parse.Array_binding { at; bound = _; element = _; first = _; rest = _ } -> at
+  | Parse.Integer_binding { Parse.at; bound = _; typed = _; init = _ } -> at
+  | Parse.Array_binding { at; bound = _; element = _; elements = _ } -> at
 
 let binding_name = function
-  | Parse.Integer_binding { at = _; bound; typed = _; init = _ } -> bound
-  | Parse.Array_binding { at = _; bound; element = _; first = _; rest = _ } -> bound
+  | Parse.Integer_binding { Parse.at = _; bound; typed = _; init = _ } -> bound
+  | Parse.Array_binding { at = _; bound; element = _; elements = _ } -> bound
 
 let statement_at = function
-  | Parse.Bind (_, b) -> binding_at b
+  | Parse.Const b -> binding_at b
+  | Parse.Let { Parse.at; bound = _; typed = _; init = _ } -> at
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> named.Parse.at
   | Parse.Step s -> step_at s
   | Parse.While { at; condition = _; body = _ } -> at
@@ -757,10 +771,8 @@ let rec step scope returning = function
       | Some (Bound_let local) ->
           let* value = declared scope (Local.integer local) value in
           Ok (Assign { local; value })
-      | Some
-          ( Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _
-          | Bound_print _ ) ->
-          Error (Not_assignable target)
+      | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Array_assigned target)
+      | Some (Bound_const _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _) -> Error (Not_assignable target)
       | None -> Error (Unknown_name target))
   | Parse.Assign_index { array; index; value } ->
       let* held = held scope array in
@@ -806,11 +818,13 @@ let bound_once scope make integer bound typed init =
     let* init = declared scope (integer id) init in
     Ok (id, init)
 
+let bind_integer scope local { Parse.at = _; bound; typed; init } =
+  let* id, init = bound_once scope (Local.make local) Local.integer bound typed init in
+  Ok (id, { local = id; init })
+
 let bind scope local = function
-  | Parse.Integer_binding { at = _; bound; typed; init } ->
-      let* id, init = bound_once scope (Local.make local) Local.integer bound typed init in
-      Ok (id, { local = id; init })
-  | Parse.Array_binding { at = _; bound; element = _; first = _; rest = _ } -> Error (Array_binding bound)
+  | Parse.Integer_binding found -> bind_integer scope local found
+  | Parse.Array_binding { at = _; bound; element = _; elements = _ } -> Error (Array_binding bound)
 
 let looped_at = function Parse.Const_each b -> binding_at b | Parse.Each s -> step_at s
 
@@ -832,12 +846,12 @@ let looped_body scope returning local body =
   go scope local [] body
 
 let statement scope returning local = function
-  | Parse.Bind (word, b) ->
+  | Parse.Const b ->
       let* id, store = bind scope local b in
-      let binding, lets =
-        match word with Parse.Let_word -> (Bound_let id, Some (binding_name b, id)) | Parse.Const_word -> (Bound_const id, None)
-      in
-      Ok (((binding_name b).Parse.spelling, binding) :: scope, local + 1, Bind store, lets)
+      Ok (((binding_name b).Parse.spelling, Bound_const id) :: scope, local + 1, Bind store, None)
+  | Parse.Let ({ Parse.at = _; bound; typed = _; init = _ } as found) ->
+      let* id, store = bind_integer scope local found in
+      Ok ((bound.Parse.spelling, Bound_let id) :: scope, local + 1, Bind store, Some (bound, id))
   | Parse.Step found ->
       let* found = step scope returning found in
       Ok (scope, local, Step found, None)
@@ -861,16 +875,14 @@ let block scope returning local body =
   let* () = assigned lets (List.fold_left statement_assigns [] body) in
   Ok body
 
-let items scope element first others =
+let items scope element elements =
   let rec go acc = function
     | [] -> Ok (List.rev acc)
     | item :: rest ->
         let* item = declared scope element item in
         go (item :: acc) rest
   in
-  let* first = declared scope element first in
-  let* others = go [] others in
-  Ok (first, others)
+  go [] elements
 
 let outside =
   { value = (fun _ at _ -> Error (Return_outside_function at)); nothing = (fun at -> Error (Return_outside_function at)) }
@@ -928,19 +940,19 @@ let run program =
               let returning = { value = (fun _ at _ -> Error (Return_value_in_void at)); nothing = (fun _ -> Ok ()) } in
               let* body = block inner returning (List.length locals) body in
               go scope local global array (func + 1) (Void { id; body } :: functions) main lets rest)
-    | Parse.Bind (Parse.Const_word, Parse.Integer_binding { at = _; bound; typed; init }) :: rest ->
+    | Parse.Const (Parse.Integer_binding { Parse.at = _; bound; typed; init }) :: rest ->
         let* id, init = bound_once scope (Global.make global) Global.integer bound typed init in
         go ((bound.Parse.spelling, Bound_global id) :: scope) local (global + 1) array func functions
           (Set_global { global = id; init } :: main) lets rest
-    | Parse.Bind (Parse.Const_word, Parse.Array_binding { at = _; bound; element; first; rest = others }) :: rest ->
+    | Parse.Const (Parse.Array_binding { at = _; bound; element; elements }) :: rest ->
         if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
         else
           let element = integer_of element in
-          let* first, others = items scope element first others in
+          let* elements = items scope element elements in
           let id = Array_global.make array element in
           go ((bound.Parse.spelling, Bound_array_global id) :: scope) local global (array + 1) func functions
-            (Set_array_global { global = id; first; rest = others } :: main) lets rest
-    | (Parse.Bind (Parse.Let_word, _) | Parse.Step _ | Parse.While _) as found :: rest ->
+            (Set_array_global { global = id; elements } :: main) lets rest
+    | (Parse.Let _ | Parse.Step _ | Parse.While _) as found :: rest ->
         let* scope, local, found, bound = statement scope outside local found in
         go scope local global array func functions (Statement found :: main) (Option.to_list bound @ lets) rest
   in

@@ -1,6 +1,7 @@
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
 type channel = Out of Check.ending | Diagnostic
 type width = One | Four | Eight
+type room = { width : width; slots : int }
 type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width
 type callee = Routine of routine | Defined of int
 type label =
@@ -80,7 +81,7 @@ type instr =
   | Syscall
 
 type entry = Main | Entry of callee
-type program = { blocks : (entry * instr list) list; messages : string list; globals : int; arrays : (width * int) list }
+type program = { blocks : (entry * instr list) list; messages : string list; globals : int; arrays : room list }
 type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot | Array_place of int
 
 let buffer_bytes = 32
@@ -90,6 +91,7 @@ let elements_at = 16
 let header_bytes = 24
 let brk = 12L
 
+let reserved length = max 1 length
 let width = function Check.U8 -> One | Check.U32 | Check.I32 -> Four | Check.U64 | Check.I64 -> Eight
 let widths = Check.listed (function One -> Some Four | Four -> Some Eight | Eight -> None) One
 let width_bytes = function One -> 1 | Four -> 4 | Eight -> 8
@@ -122,7 +124,16 @@ let rec operand next = function
 
 and argument next = function
   | Check.Integer_argument e -> expr next e
-  | Check.Array_argument held -> ([ reference Rax held ], next)
+  | Check.Array_argument chosen -> array_expr next chosen
+
+and array_expr next = function
+  | Check.Held held -> ([ reference Rax held ], next)
+  | Check.Choose_held { condition; chosen; otherwise } ->
+      let k = next in
+      let test, next = unless (next + 1) condition (Otherwise k) in
+      let chosen, next = array_expr next chosen in
+      let otherwise, next = array_expr next otherwise in
+      (branch k test chosen otherwise, next)
 
 and invoke next index arguments =
   let pushed (code, next) given =
@@ -289,10 +300,10 @@ let top next = function
   | Check.Set_global { global; init } ->
       let code, next = expr next init in
       (code @ [ Store_global (Global (Check.Global.index global), Rax) ], next)
-  | Check.Set_array_global { global; first; rest } ->
+  | Check.Set_array_global { global; elements = items } ->
       let k = Check.Array_global.index global in
       let integer = Check.held_integer (Check.Global_held global) in
-      let items = first :: rest in
+      let length = List.length items in
       let stored, next =
         in_order
           (fun next (j, item) ->
@@ -304,8 +315,8 @@ let top next = function
           next
           (List.mapi (fun j item -> (j, item)) items)
       in
-      ( [ Lea_array (Rdx, k); Mov_imm (Rax, Int64.of_int (List.length items)); Store_memory (Length_at Rdx, Rax);
-          Store_memory (Capacity_at Rdx, Rax); Mov (Rax, Rdx); Add_imm (Rax, header_bytes); Store_memory (Elements_at Rdx, Rax) ]
+      ( [ Lea_array (Rdx, k); Mov_imm (Rax, Int64.of_int length); Store_memory (Length_at Rdx, Rax);
+          Mov_imm (Rax, Int64.of_int (reserved length)); Store_memory (Capacity_at Rdx, Rax); Mov (Rax, Rdx); Add_imm (Rax, header_bytes); Store_memory (Elements_at Rdx, Rax) ]
         @ stored,
         next )
   | Check.Statement s -> statement never next s
@@ -400,7 +411,7 @@ let lower ({ Check.functions; main } as checked) =
       @ List.map (fun f -> (Entry (Defined (Check.function_index f)), kava_function f)) functions;
     messages;
     globals = Check.main_globals checked;
-    arrays = List.map (fun (integer, length) -> (width integer, length)) (Check.main_arrays checked);
+    arrays = List.map (fun (integer, length) -> { width = width integer; slots = reserved length }) (Check.main_arrays checked);
   }
 
 let number = function Rax -> 0 | Rcx -> 1 | Rdx -> 2 | Rbx -> 3 | Rsp -> 4 | Rbp -> 5 | Rsi -> 6 | Rdi -> 7
@@ -665,7 +676,7 @@ let page = 0x1000
 let encode { blocks; messages; globals; arrays } =
   let array_starts, memory =
     List.fold_left
-      (fun (starts, at) (w, length) -> (at :: starts, (at + header_bytes + (width_bytes w * length) + 7) / 8 * 8))
+      (fun (starts, at) { width = w; slots } -> (at :: starts, (at + header_bytes + (width_bytes w * slots) + 7) / 8 * 8))
       ([], 8 * globals) arrays
   in
   let array_starts = List.rev array_starts in

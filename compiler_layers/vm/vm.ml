@@ -72,7 +72,13 @@ let rec operand = function
   | Check.Index { held; index } -> reference held @ arithmetic index @ [ Index_array ]
   | Check.Length held -> reference held @ [ Array_length ]
 
-and argument = function Check.Integer_argument e -> expr e | Check.Array_argument held -> reference held
+and argument = function Check.Integer_argument e -> expr e | Check.Array_argument chosen -> array_expr chosen
+
+and array_expr = function
+  | Check.Held held -> reference held
+  | Check.Choose_held { condition; chosen; otherwise } ->
+      let integer, relation, test = comparison condition in
+      test @ [ Choose { integer; relation; chosen = array_expr chosen; otherwise = array_expr otherwise } ]
 
 and arithmetic = function
   | Check.Operand o -> operand o
@@ -127,9 +133,8 @@ let never (n : Check.nothing) = match n with _ -> .
 
 let top = function
   | Check.Set_global { global; init } -> expr init @ [ Store_global (Check.Global.index global) ]
-  | Check.Set_array_global { global; first; rest } ->
-      List.concat_map expr (first :: rest)
-      @ [ New_array { index = Check.Array_global.index global; count = 1 + List.length rest } ]
+  | Check.Set_array_global { global; elements } ->
+      List.concat_map expr elements @ [ New_array { index = Check.Array_global.index global; count = List.length elements } ]
   | Check.Statement s -> statement never s
 
 let lower ({ Check.functions; main } as checked) =
@@ -251,7 +256,7 @@ exception Trap of Check.trap
 module Growable : sig
   type t
 
-  val make : Int64.t -> Int64.t list -> t
+  val make : Int64.t list -> t
   val length : t -> int
   val get : t -> Int64.t -> Int64.t
   val set : t -> Int64.t -> Int64.t -> unit
@@ -259,9 +264,11 @@ module Growable : sig
 end = struct
   type t = { mutable length : int; mutable elements : Int64.t array }
 
-  let make first rest =
-    let elements = Array.of_list (first :: rest) in
-    { length = Array.length elements; elements }
+  let make items =
+    let length = List.length items in
+    let elements = Array.make (max 1 length) 0L in
+    List.iteri (fun k item -> elements.(k) <- item) items;
+    { length; elements }
 
   let length grown = grown.length
 
@@ -303,7 +310,7 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
         | Load_global g -> if g < globals then Some (Falls (depth + 1)) else None
         | Store_global g -> if g < globals && depth >= 1 then Some (Falls (depth - 1)) else None
         | New_array { index; count } ->
-            if index < arrays && count >= 1 && depth >= count then Some (Falls (depth - count)) else None
+            if index < arrays && depth >= count then Some (Falls (depth - count)) else None
         | Index_array -> if depth >= 2 then Some (Falls (depth - 1)) else None
         | Store_index -> if depth >= 3 then Some (Falls (depth - 3)) else None
         | Array_length -> if depth >= 1 then Some (Falls depth) else None
@@ -595,11 +602,8 @@ let execute { functions; main; globals; arrays } =
           else match stack with value :: stack -> take (left - 1) (value :: items) stack | [] -> stuck ()
         in
         let items, stack = take count [] stack in
-        match items with
-        | first :: rest ->
-            heap.(index) <- Some (Growable.make first rest);
-            stack
-        | [] -> failwith "kava_vm: an array literal with no items")
+        heap.(index) <- Some (Growable.make items);
+        stack)
     | Index_array -> (
         match stack with
         | index :: reference :: stack ->

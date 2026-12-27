@@ -87,7 +87,8 @@ type operand =
   | Call of { func : integer Func.t; arguments : argument list }
   | Index of { held : held; index : arithmetic }
   | Length of held
-and argument = Integer_argument of expr | Array_argument of held
+and argument = Integer_argument of expr | Array_argument of array_expr
+and array_expr = Held of held | Choose_held of { condition : comparison; chosen : array_expr; otherwise : array_expr }
 and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
@@ -123,7 +124,7 @@ type func =
   | Void of { id : unit Func.t; body : unit statement list }
 type top =
   | Set_global of { global : Global.t; init : expr }
-  | Set_array_global of { global : Array_global.t; first : expr; rest : expr list }
+  | Set_array_global of { global : Array_global.t; elements : expr list }
   | Statement of nothing statement
 type checked = { functions : func list; main : top list }
 type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory
@@ -165,6 +166,7 @@ type refusal =
   | Array_gives of { at : Parse.name; wanted : integer; found : integer }
   | Length_gives of { at : Parse.name; wanted : integer }
   | Array_mismatch of { at : Parse.name; wanted : integer; found : integer }
+  | Array_assigned of Parse.name
 
 val refusal_text : refusal -> string
 

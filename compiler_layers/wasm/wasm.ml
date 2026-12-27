@@ -2,6 +2,7 @@ type valtype = I32 | I64
 type import = Fd_write | Proc_exit
 type channel = Out of Check.ending | Diagnostic
 type width = One | Four | Eight
+type room = { width : width; slots : int }
 type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width
 type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
@@ -76,7 +77,7 @@ let when_true body = If (body, [])
 type wasm_module = {
   main : body;
   globals : int;
-  arrays : (width * int) list;
+  arrays : room list;
   functions : (int * kava_function) list;
   digit_routines : ((Check.signedness * channel) * body) list;
   trap_routines : (Check.trap * body) list;
@@ -172,6 +173,7 @@ let elements_at = 16
 let header_bytes = 24
 let page_bytes = 65536L
 
+let reserved length = max 1 length
 let width = function Check.U8 -> One | Check.U32 | Check.I32 -> Four | Check.U64 | Check.I64 -> Eight
 let widths = Check.listed (function One -> Some Four | Four -> Some Eight | Eight -> None) One
 let width_bytes = function One -> 1 | Four -> 4 | Eight -> 8
@@ -202,7 +204,12 @@ let rec operand a = function
   | Check.Index { held; index } -> arithmetic a index @ [ Local_set a ] @ within held a @ element held a @ [ loaded (Check.held_integer held) 0 ]
   | Check.Length held -> address held @ [ I64_load length_at ]
 
-and argument a = function Check.Integer_argument e -> expr a e | Check.Array_argument held -> reference held
+and argument a = function Check.Integer_argument e -> expr a e | Check.Array_argument chosen -> array_expr a chosen
+
+and array_expr a = function
+  | Check.Held held -> reference held
+  | Check.Choose_held { condition; chosen; otherwise } ->
+      comparison a condition @ [ If_i64 (array_expr a chosen, array_expr a otherwise) ]
 
 and arithmetic a = function
   | Check.Operand o -> operand a o
@@ -386,13 +393,12 @@ let kava_function messages f =
 
 let top messages a = function
   | Check.Set_global { global; init } -> expr a init @ [ Global_set (Global (Check.Global.index global)) ]
-  | Check.Set_array_global { global; first; rest } ->
+  | Check.Set_array_global { global; elements = items } ->
       let held = Check.Global_held global in
       let w = held_width held in
-      let items = first :: rest in
-      let count = [ I64_const (Int64.of_int (List.length items)) ] in
-      address held @ count @ [ I64_store length_at ]
-      @ address held @ count @ [ I64_store capacity_at ]
+      let length = List.length items in
+      address held @ [ I64_const (Int64.of_int length); I64_store length_at ]
+      @ address held @ [ I64_const (Int64.of_int (reserved length)); I64_store capacity_at ]
       @ address held @ reference held @ [ I64_const (Int64.of_int header_bytes); I64_add; I64_store elements_at ]
       @ List.concat (List.mapi (fun k item -> address held @ expr a item @ [ stored w (header_bytes + (width_bytes w * k)) ]) items)
   | Check.Statement s -> statement never messages a s
@@ -404,7 +410,7 @@ let lower ({ Check.functions; main } as checked) =
     main =
       { locals = List.init a (fun _ -> I64) @ scratch; code = List.concat_map (top messages a) main };
     globals = Check.main_globals checked;
-    arrays = List.map (fun (integer, length) -> (width integer, length)) (Check.main_arrays checked);
+    arrays = List.map (fun (integer, length) -> { width = width integer; slots = reserved length }) (Check.main_arrays checked);
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
@@ -630,7 +636,7 @@ let array_places messages arrays =
   let first = (messages_end + 7) / 8 * 8 in
   let places, data_end =
     List.fold_left
-      (fun (places, at) (w, length) -> (at :: places, (at + header_bytes + (width_bytes w * length) + 7) / 8 * 8))
+      (fun (places, at) { width = w; slots } -> (at :: places, (at + header_bytes + (width_bytes w * slots) + 7) / 8 * 8))
       ([], first) arrays
   in
   (data_end, List.rev places)
