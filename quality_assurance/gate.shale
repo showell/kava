@@ -4,8 +4,12 @@
 --
 --   shale quality_assurance/gate.shale
 --
--- Shale's run merges a program's stdout and stderr, so a trapping
--- program's .trap is held as the line after its .out.
+-- A kava program writes its output to stdout and its diagnostics to stderr,
+-- and Shale's run combines the two into one stream in the order they were
+-- written (Steve 12-27: "I do think it's good for our kava programs to write
+-- to the separate streams to be good unix citizens. So I am arguing that
+-- shale itself should combine the streams."), so a trapping program's .trap
+-- is held as the line after its .out.
 
 const WHO = "gate.shale"
 const OUT = "_build/gate"
