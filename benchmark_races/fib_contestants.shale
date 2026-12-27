@@ -25,8 +25,8 @@ function fib_kava_compiled(target, source, out)
   return out
 end
 
--- The contestants for F(n), built in dir: each {name, argv, want}; the x86
--- ones carry objdump, the flags that disassemble their executable.
+-- The contestants for F(n), built in dir: each {name, argv, want, image},
+-- image the file its machine code or wasm is in.
 function fib_contestants(n, dir)
   if n < 2 then fib_fail("n=" .. n .. ": the race needs n of at least 2") end
   local gate = run({"shale", "quality_assurance/gate.shale"}, {timeout_ms = 300000, tail = 20, want = "race: the gate builds kava and holds bignum_limbs at F(1000) first"})
@@ -46,8 +46,8 @@ function fib_contestants(n, dir)
   local rb = run({real(FIB_ROC), "build", "--opt=speed", "--output=" .. roc, FIB_ROC_SOURCE}, {timeout_ms = 600000, tail = 40, want = "race: the pinned Roc builds the Roc twin"})
   if rb.code ~= 0 then fib_fail("roc build: " .. rb.out) end
   return {
-    {name = "kava-x86", argv = {"./" .. x86}, want = "race: kava's x86 contestant", objdump = {"-b", "binary", "-m", "i386:x86-64", "--adjust-vma=0x400000"}},
-    {name = "kava-wasm", argv = {"wasmtime", wasm}, want = "race: kava's wasm contestant under wasmtime"},
-    {name = "roc", argv = {roc, "" .. n}, want = "race: Roc's contestant", objdump = {}},
+    {name = "kava-x86", argv = {"./" .. x86}, want = "race: kava's x86 contestant", image = x86},
+    {name = "kava-wasm", argv = {"wasmtime", wasm}, want = "race: kava's wasm contestant under wasmtime", image = wasm},
+    {name = "roc", argv = {roc, "" .. n}, want = "race: Roc's contestant", image = roc},
   }
 end

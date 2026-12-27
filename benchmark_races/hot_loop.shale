@@ -1,9 +1,10 @@
--- budget: steps=400000000
--- benchmark_races/hot_loop.shale: where an x86 contestant of the fib race
--- spends its instructions, exactly. From the repository's root:
+-- budget: steps=400000000 arena_bytes=268435456
+-- benchmark_races/hot_loop.shale: where a contestant of the fib race spends
+-- its instructions, exactly. From the repository's root:
 --
 --   shale benchmark_races/hot_loop.shale                 -- kava-x86 at F(20000)
 --   shale benchmark_races/hot_loop.shale who=roc         -- Roc's
+--   shale benchmark_races/hot_loop.shale who=kava-wasm   -- kava's wasm, as Cranelift compiles it
 --   shale benchmark_races/hot_loop.shale n=5000 share=10 -- a smaller F(N); instructions run at least a tenth as often as the hottest
 --
 -- It runs the contestant under valgrind's callgrind (--dump-instr=yes
@@ -13,6 +14,14 @@
 -- hottest count; per pass figures are the hot code's sums over it. Counts are
 -- exact and repeat run to run; mispredicts are valgrind's model of a
 -- predictor, not this CPU's.
+--
+-- kava-wasm is compiled ahead by `wasmtime compile` to a .cwasm, an ELF of
+-- Cranelift's code with a symbol a wasm function, and run from it, so the
+-- code valgrind counts is the code objdump reads. It lies at an mmap'd
+-- address: the offset is the one, page-aligned, that puts the most of
+-- callgrind's unnamed function entries on the .cwasm's symbols. An
+-- executable's offset is its entry's. Either way the totals include
+-- wasmtime's own start, so the hot loop's share says how much is the race.
 
 use("./fib_contestants.shale")
 
@@ -54,49 +63,57 @@ function tenths(n, d)
   return (t // 10) .. "." .. (t % 10)
 end
 
--- callgrind's per-instruction self costs: {addresses, cost, entry}, cost[a]
--- = {ir, bc, bcm}, keyed by the address as a string. A line after calls= is a call's inclusive cost, not the
--- instruction's own.
+-- callgrind's per-instruction self costs: {addresses, cost, entry, entries},
+-- cost[a] = {ir, bc, bcm} keyed by the address as a string, entries the
+-- unnamed functions' first addresses. A line after calls= is a call's
+-- inclusive cost, not the instruction's own. A profile of wasmtime holds
+-- about 130,000 lines, so each is read with find and sub, not a pattern.
 function self_costs(path)
   local cost = {}
   local addresses = {}
+  local entries = {}
   local addr = 0
   local entry = nil
   local after_call = false
   for l in lines(read(path)) do
-    if entry == nil then
-      local f = re_find(l, "^fn=\\(0\\) (0x[0-9a-f]+)")
-      if f ~= nil then entry = hex_value(f.groups[1]) end
-    end
-    if sub(l, 1, 6) == "calls=" then
-      after_call = true
-    else
-      local m = re_find(l, "^(0x[0-9a-f]+|[+-][0-9]+|\\*) [0-9]+(.*)$")
-      if m ~= nil then
-        local p = m.groups[1]
-        if sub(p, 1, 2) == "0x" then
-          addr = hex_value(p)
-        elseif p ~= "*" then
-          if sub(p, 1, 1) == "+" then addr = addr + tonumber(sub(p, 2, #p)) else addr = addr + tonumber(p) end
+    local first = sub(l, 1, 1)
+    if first == "f" then
+      if sub(l, 1, 3) == "fn=" then
+        local f = re_find(l, "^fn=\\(\\d+\\) (0x[0-9a-f]+)$")
+        if f ~= nil then
+          local at = hex_value(f.groups[1])
+          if entry == nil then entry = at end
+          push(entries, at)
         end
-        if after_call then
-          after_call = false
-        else
-          local ev = split(trim(m.groups[2]), " ")
-          local key = "" .. addr
-          if not has_key(cost, key) then
-            cost[key] = {0, 0, 0}
-            push(addresses, {at = addr, key = key})
-          end
-          for i = 1, 3 do
-            if i <= #ev and ev[i] ~= "" then cost[key][i] = cost[key][i] + tonumber(ev[i]) end
-          end
+      end
+    elseif first == "c" then
+      if sub(l, 1, 6) == "calls=" then after_call = true end
+    elseif first == "0" or first == "+" or first == "-" or first == "*" then
+      local fields = split(l, " ")
+      local p = fields[1]
+      if first == "0" then
+        addr = hex_value(p)
+      elseif first == "+" then
+        addr = addr + tonumber(sub(p, 2, #p))
+      elseif first == "-" then
+        addr = addr - tonumber(sub(p, 2, #p))
+      end
+      if after_call then
+        after_call = false
+      else
+        local key = "" .. addr
+        if not has_key(cost, key) then
+          cost[key] = {0, 0, 0}
+          push(addresses, {at = addr, key = key})
+        end
+        for i = 1, 3 do
+          if i + 2 <= #fields and fields[i + 2] ~= "" then cost[key][i] = cost[key][i] + tonumber(fields[i + 2]) end
         end
       end
     end
   end
   if entry == nil then hot_fail(path .. " names no first function") end
-  return {addresses = addresses, cost = cost, entry = entry}
+  return {addresses = addresses, cost = cost, entry = entry, entries = entries}
 end
 
 function elf_entry(path)
@@ -106,6 +123,64 @@ function elf_entry(path)
   return hex_value(m.groups[1])
 end
 
+-- An image's symbols from nm, {at, name} sorted by at; kava's x86 has none.
+function image_symbols(path)
+  local found = {}
+  local r = run({"nm", path}, {timeout_ms = 10000, whole = 400000})
+  if r.code ~= 0 then return found end
+  for l in lines(r.out) do
+    local m = re_find(l, "^([0-9a-f]+) [A-Za-z] (.+)$")
+    if m ~= nil then push(found, {at = hex_value(m.groups[1]), name = m.groups[2]}) end
+  end
+  sort(found, "at")
+  return found
+end
+
+function symbol_at(symbols, at)
+  local name = "code with no symbol"
+  for s in symbols do
+    if s.at <= at then name = s.name .. " + 0x" .. hex_text(at - s.at) end
+  end
+  return name
+end
+
+-- The page-aligned offset that puts the most unnamed function entries in
+-- the profile on symbols; it must win clearly, by at least 3 and alone.
+function symbol_bias(entries, symbols)
+  local votes = {}
+  local offsets = {}
+  for entry in entries do
+    do
+      for s in symbols do
+        local offset = entry - s.at
+        if offset > 0 and offset % 4096 == 0 then
+          local key = "" .. offset
+          if not has_key(votes, key) then
+            votes[key] = 0
+            push(offsets, offset)
+          end
+          votes[key] = votes[key] + 1
+        end
+      end
+    end
+  end
+  local best = 0
+  local most = 0
+  local tied = false
+  for o in offsets do
+    local v = votes["" .. o]
+    if v > most then
+      best = o
+      most = v
+      tied = false
+    elseif v == most then
+      tied = true
+    end
+  end
+  if most < 3 or tied then hot_fail("no clear offset for the .cwasm's code: " .. most .. " entries on symbols, tied " .. tostring(tied)) end
+  return best
+end
+
 local n = arg("n", 20000)
 local who = arg("who", "kava-x86")
 local share = arg("share", 2)
@@ -113,16 +188,30 @@ local chosen = nil
 for c in fib_contestants(n, "_build/hot_loop") do
   if c.name == who then chosen = c end
 end
-if chosen == nil or not has_key(chosen, "objdump") then hot_fail("who=" .. who .. ": one of kava-x86 and roc") end
+if chosen == nil then hot_fail("who=" .. who .. ": one of kava-x86, kava-wasm and roc") end
+local image = chosen.image
+local objdump_flags = {}
+local by_symbols = false
+local run_argv = chosen.argv
+if who == "kava-x86" then objdump_flags = {"-b", "binary", "-m", "i386:x86-64", "--adjust-vma=0x400000"} end
+if who == "kava-wasm" then
+  image = "_build/hot_loop/fibonacci_bignum.cwasm"
+  local wc = run({"wasmtime", "compile", "-o", image, chosen.image}, {timeout_ms = 60000, tail = 20})
+  if wc.code ~= 0 then hot_fail("wasmtime compile: " .. wc.out) end
+  run_argv = {"wasmtime", "run", "--allow-precompiled", image}
+  by_symbols = true
+end
 
 local profile = "_build/hot_loop/" .. who .. ".callgrind"
 local argv = {"valgrind", "--tool=callgrind", "--dump-instr=yes", "--branch-sim=yes", "--callgrind-out-file=" .. profile}
-for a in chosen.argv do push(argv, a) end
+for a in run_argv do push(argv, a) end
 local vg = run(argv, {timeout_ms = 600000, tail = 4, want = "hot_loop: valgrind runs " .. chosen.want})
 if vg.code ~= 0 then hot_fail("valgrind: " .. vg.out) end
 
 local costs = self_costs(profile)
-local bias = costs.entry - elf_entry(chosen.argv[#chosen.argv - (who == "roc" and 1 or 0)])
+local symbols = image_symbols(image)
+local bias = 0
+if by_symbols then bias = symbol_bias(costs.entries, symbols) else bias = costs.entry - elf_entry(image) end
 local total = {0, 0, 0}
 local hottest = 0
 for a in costs.addresses do
@@ -154,17 +243,17 @@ for a in hot do
     push(ranges, {start = a.at, stop = a.at})
   end
 end
-local image = chosen.argv[#chosen.argv - (who == "roc" and 1 or 0)]
 for r in ranges do
   local da = {"objdump", "-d", "-M", "intel", "--no-show-raw-insn", "--start-address=0x" .. hex_text(r.start - bias), "--stop-address=0x" .. hex_text(r.stop - bias + 16)}
-  if #chosen.objdump > 0 then
+  if #objdump_flags > 0 then
     da = {"objdump", "-D", "-M", "intel", "--no-show-raw-insn", "--start-address=0x" .. hex_text(r.start - bias), "--stop-address=0x" .. hex_text(r.stop - bias + 16)}
-    for f in chosen.objdump do push(da, f) end
+    for f in objdump_flags do push(da, f) end
   end
   push(da, image)
   local d = run(da, {timeout_ms = 10000, whole = 400000})
   if d.code ~= 0 then hot_fail("objdump: " .. d.out) end
   print("")
+  print("in " .. symbol_at(symbols, r.start - bias))
   for l in lines(d.out) do
     local m = re_find(l, "^\\s*([0-9a-f]+):\\s+(.*)$")
     if m ~= nil then
