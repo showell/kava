@@ -28,6 +28,20 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   converts implicitly or by default: a conversion with no function is refused.
 - **`sqrt(x)`**: C's and GLSL's name, a first-class builtin, not
   JavaScript's `Math.sqrt`.
+- **`sin(x)` and `cos(x)`**: C's names, beside `sqrt` in every program's
+  scope, not JavaScript's `Math.sin`. They are kava source, in kava's
+  library, compiled with each program that names them.
+- **`PI`**: the value of C's `M_PI` (POSIX's, not standard C's, which has
+  no π), the f64 nearest π, in kava's library beside `sin` and `cos`.
+- **`sin` and `cos`'s algorithm**: FreeBSD msun's, fdlibm's maintained
+  descendant: its kernels `__kernel_sin` and `__kernel_cos`, on an argument
+  reduced by Cody–Waite rounds from its `e_rem_pio2.c`. kava takes rounds 1
+  and 2 always and round 3 only where it is exact, when round 2 leaves less
+  than 2^-50 of x. Past 2^20·π/2, about msun's medium bound, they give NaN,
+  as for the infinities, where C's would reduce further.
+- **A library name starting with `_` is the library's own**: Dart's
+  library-private names. A program can't see it, and may bind the same
+  name for itself.
 - **The printer**: C's `%.16e`, 17 digits that read back as the same f64,
   except that NaN prints `nan` whatever its sign, where glibc's `%.16e`
   would print `-nan`.

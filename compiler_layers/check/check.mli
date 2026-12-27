@@ -249,5 +249,11 @@ val function_index : func -> int
 val function_parameters : func -> parameter list
 val function_locals : func -> int
 val function_most_indexed : func -> int
-val run : Parse.program -> (checked, refusal) result
+type parsed = { library : Parse.program; program : Parse.program }
+type library_refusal = Library_statement of Parse.position | Library_item of refusal
+type refused = Program_refused of refusal | Library_refused of library_refusal
+
+val library_refusal_text : library_refusal -> string
+
+val run : parsed -> (checked, refused) result
 val guarded_loop : limit:integer_valued Local.t -> Guard.t -> 'returns looped list -> comparison * 'returns looped list

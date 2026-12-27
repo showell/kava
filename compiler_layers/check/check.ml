@@ -1637,65 +1637,174 @@ let rec bound_parameters scope = function
         in
         bound_parameters ((bound.Parse.spelling, binding) :: scope) rest
 
-let run program =
-  let rec go scope local global array func functions main lets = function
-    | [] ->
-        if main = [] then Error Nothing_runs
-        else
-          let main = List.rev main in
-          let* () = assigned (List.rev lets) (Walk_block_to_list_every_local_it_assigns.walk (main_statements main)) in
-          Ok { functions = List.rev functions; main }
-    | Parse.Function { named; parameters; gives; body } :: rest -> (
-        if Option.is_some (lookup scope named) then Error (Bound_twice named)
-        else
-          let takes = List.map (fun { Parse.bound = _; takes } -> takes) parameters in
-          let frame scope locals = bound_parameters (List.filter callable scope) (List.combine parameters locals) in
-          match gives with
-          | Parse.Gives annotation -> (
-              match scalar_of annotation with
-              | Some_scalar scalar ->
-              let id = Func.make func takes scalar in
-              let scope = (named.Parse.spelling, Bound_function id) :: scope in
-              let locals = Func.parameters id in
-              let* inner = frame scope locals in
-              let returning =
-                {
-                  value = (fun scope _ value -> declared scope scalar value);
-                  nothing = (fun at -> Error (Return_without_value at));
-                  values = (fun value -> [ value ]);
-                }
-              in
-              let* body = block inner returning (List.length locals) body in
-              if latest_statement_returns (List.rev body) then go scope local global array (func + 1) (Valued { id; body } :: functions) main lets rest
-              else Error (Missing_return named))
-          | Parse.Gives_nothing ->
-              let id = Func.make func takes () in
-              let scope = (named.Parse.spelling, Bound_void id) :: scope in
-              let locals = Func.parameters id in
-              let* inner = frame scope locals in
-              let returning = { value = (fun _ at _ -> Error (Return_value_in_void at)); nothing = (fun _ -> Ok ()); values = (fun () -> []) } in
-              let* body = block inner returning (List.length locals) body in
-              go scope local global array (func + 1) (Void { id; body } :: functions) main lets rest)
-    | Parse.Const (Parse.Scalar_binding { Parse.at = _; bound; typed; init }) :: rest -> (
-        let* found = bound_once scope bound typed init in
-        match found with
-        | Initialized (scalar, init) ->
-            let id = Global.make global scalar in
-            go ((bound.Parse.spelling, Bound_global id) :: scope) local (global + 1) array func functions
-              (Set_global { global = id; init } :: main) lets rest)
-    | Parse.Const (Parse.Array_binding { at = _; bound; element; elements }) :: rest -> (
-        if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
-        else
-          match scalar_of element with
-          | Some_scalar element ->
-              let* elements = items scope element elements in
-              let id = Array_global.make array element in
-              go ((bound.Parse.spelling, Bound_array_global id) :: scope) local global (array + 1) func functions
-                (Set_array_global { global = id; elements } :: main) lets rest)
-    | (Parse.Let _ | Parse.Step _ | Parse.While _ | Parse.Range _) as found :: rest ->
-        let* scope, local, found, bound = statement scope outside local found in
-        go scope local global array func functions (Statement found :: main) (Option.to_list bound @ lets) rest
-  in
-  go [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line); ("sqrt", Bound_builtin Takes_sqrt); ("to_f64", Bound_builtin Converts_to_f64);
-      ("to_u32", Bound_builtin (Widens_to U32)); ("to_u64", Bound_builtin (Widens_to U64)); ("to_i32", Bound_builtin (Widens_to I32));
-      ("to_i64", Bound_builtin (Widens_to I64)); ("round_to_i64", Bound_builtin Rounds_to_i64) ] 0 0 0 0 [] [] [] program
+type parsed = { library : Parse.program; program : Parse.program }
+type library_refusal = Library_statement of Parse.position | Library_item of refusal
+type refused = Program_refused of refusal | Library_refused of library_refusal
+
+let library_refusal_text = function
+  | Library_statement at -> Parse.refused_at "this is a statement; kava's library holds only consts and functions" at
+  | Library_item refusal -> refusal_text refusal
+
+let library_private spelling = String.starts_with ~prefix:"_" spelling
+
+module Walk_parsed_program_to_list_the_library_functions_and_globals_it_reaches = struct
+  let rec operand = function
+    | Parse.Integer _ | Parse.F64_literal _ -> []
+    | Parse.Negated { at = _; operand = negated } -> operand negated
+    | Parse.Variable name -> [ name.Parse.spelling ]
+    | Parse.Call { callee; arguments } -> callee.Parse.spelling :: List.concat_map expr arguments
+    | Parse.Index { array; index } -> array.Parse.spelling :: arithmetic index
+    | Parse.Length name -> [ name.Parse.spelling ]
+
+  and arithmetic = function
+    | Parse.Operand o -> operand o
+    | Parse.Binary { operator = _; at = _; left; right } -> arithmetic left @ arithmetic right
+
+  and expr = function
+    | Parse.Arithmetic a -> arithmetic a
+    | Parse.Choose { condition; chosen; otherwise } -> comparison condition @ expr chosen @ expr otherwise
+
+  and comparison (Parse.Compare (_, left, right)) = arithmetic left @ arithmetic right
+
+  let rec step = function
+    | Parse.Assign { target; value } -> target.Parse.spelling :: expr value
+    | Parse.Assign_index { array; index; value } -> (array.Parse.spelling :: arithmetic index) @ expr value
+    | Parse.Push { array; value } -> array.Parse.spelling :: expr value
+    | Parse.Invoke { callee; arguments } -> callee.Parse.spelling :: List.concat_map expr arguments
+    | Parse.Expect { at = _; relation = _; actual; expected } -> arithmetic actual @ arithmetic expected
+    | Parse.If { at = _; condition; chosen; otherwise } -> comparison condition @ List.concat_map step chosen @ List.concat_map step otherwise
+    | Parse.Return { at = _; value } -> expr value
+    | Parse.Return_nothing { at = _ } -> []
+
+  let rec looped = function Parse.Const_each b -> statement (Parse.Const b) | Parse.Each s -> step s
+
+  and statement = function
+    | Parse.Const (Parse.Scalar_binding { Parse.at = _; bound; typed = _; init }) -> bound.Parse.spelling :: expr init
+    | Parse.Const (Parse.Array_binding { at = _; bound; element = _; elements }) -> bound.Parse.spelling :: List.concat_map expr elements
+    | Parse.Let { Parse.at = _; bound; typed = _; init } -> bound.Parse.spelling :: expr init
+    | Parse.Function { named; parameters; gives = _; body } ->
+        (named.Parse.spelling :: List.map (fun { Parse.bound; takes = _ } -> bound.Parse.spelling) parameters) @ List.concat_map statement body
+    | Parse.Step s -> step s
+    | Parse.While { at = _; condition; body } -> comparison condition @ List.concat_map looped body
+    | Parse.Range { counter; lo; hi; body } -> (counter.Parse.spelling :: arithmetic lo) @ arithmetic hi @ List.concat_map looped body
+
+  let top = function
+    | Parse.Function { named; parameters = _; gives = _; body = _ } -> Some named.Parse.spelling
+    | Parse.Const b -> Some (binding_name b).Parse.spelling
+    | Parse.Let _ | Parse.Step _ | Parse.While _ | Parse.Range _ -> None
+
+  let walk ~library program =
+    let defined = List.filter_map (fun item -> Option.map (fun spelling -> (spelling, item)) (top item)) library in
+    let rec reach reached = function
+      | [] -> reached
+      | spelling :: rest -> (
+          if List.mem spelling reached then reach reached rest
+          else
+            match List.assoc_opt spelling defined with
+            | Some item -> reach (spelling :: reached) (statement item @ rest)
+            | None -> reach reached rest)
+    in
+    let reached = reach [] (List.filter (fun spelling -> not (library_private spelling)) (List.concat_map statement program)) in
+    List.filter (fun item -> match top item with Some spelling -> List.mem spelling reached | None -> false) library
+end
+
+type checking = {
+  scope : (string * binding) list;
+  local : int;
+  global : int;
+  array : int;
+  func : int;
+  functions : func list;
+  main : top list;
+  lets : (Parse.name * some_local) list;
+}
+
+let rec checked_items ({ scope; local; global; array; func; functions; main; lets } as checking) = function
+  | [] -> Ok checking
+  | Parse.Function { named; parameters; gives; body } :: rest -> (
+      if Option.is_some (lookup scope named) then Error (Bound_twice named)
+      else
+        let takes = List.map (fun { Parse.bound = _; takes } -> takes) parameters in
+        let frame scope locals = bound_parameters (List.filter callable scope) (List.combine parameters locals) in
+        match gives with
+        | Parse.Gives annotation -> (
+            match scalar_of annotation with
+            | Some_scalar scalar ->
+            let id = Func.make func takes scalar in
+            let scope = (named.Parse.spelling, Bound_function id) :: scope in
+            let locals = Func.parameters id in
+            let* inner = frame scope locals in
+            let returning =
+              {
+                value = (fun scope _ value -> declared scope scalar value);
+                nothing = (fun at -> Error (Return_without_value at));
+                values = (fun value -> [ value ]);
+              }
+            in
+            let* body = block inner returning (List.length locals) body in
+            if latest_statement_returns (List.rev body) then
+              checked_items { checking with scope; func = func + 1; functions = Valued { id; body } :: functions } rest
+            else Error (Missing_return named))
+        | Parse.Gives_nothing ->
+            let id = Func.make func takes () in
+            let scope = (named.Parse.spelling, Bound_void id) :: scope in
+            let locals = Func.parameters id in
+            let* inner = frame scope locals in
+            let returning = { value = (fun _ at _ -> Error (Return_value_in_void at)); nothing = (fun _ -> Ok ()); values = (fun () -> []) } in
+            let* body = block inner returning (List.length locals) body in
+            checked_items { checking with scope; func = func + 1; functions = Void { id; body } :: functions } rest)
+  | Parse.Const (Parse.Scalar_binding { Parse.at = _; bound; typed; init }) :: rest -> (
+      let* found = bound_once scope bound typed init in
+      match found with
+      | Initialized (scalar, init) ->
+          let id = Global.make global scalar in
+          checked_items
+            { checking with scope = (bound.Parse.spelling, Bound_global id) :: scope; global = global + 1; main = Set_global { global = id; init } :: main }
+            rest)
+  | Parse.Const (Parse.Array_binding { at = _; bound; element; elements }) :: rest -> (
+      if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
+      else
+        match scalar_of element with
+        | Some_scalar element ->
+            let* elements = items scope element elements in
+            let id = Array_global.make array element in
+            checked_items
+              {
+                checking with
+                scope = (bound.Parse.spelling, Bound_array_global id) :: scope;
+                array = array + 1;
+                main = Set_array_global { global = id; elements } :: main;
+              }
+              rest)
+  | (Parse.Let _ | Parse.Step _ | Parse.While _ | Parse.Range _) as found :: rest ->
+      let* scope, local, found, bound = statement scope outside local found in
+      checked_items { checking with scope; local; main = Statement found :: main; lets = Option.to_list bound @ lets } rest
+
+let builtins =
+  [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line); ("sqrt", Bound_builtin Takes_sqrt); ("to_f64", Bound_builtin Converts_to_f64);
+    ("to_u32", Bound_builtin (Widens_to U32)); ("to_u64", Bound_builtin (Widens_to U64)); ("to_i32", Bound_builtin (Widens_to I32));
+    ("to_i64", Bound_builtin (Widens_to I64)); ("round_to_i64", Bound_builtin Rounds_to_i64) ]
+
+let library_statement = function
+  | Parse.Function _ | Parse.Const _ -> None
+  | (Parse.Let _ | Parse.Step _ | Parse.While _ | Parse.Range _) as found -> Some (Library_statement (statement_at found))
+
+let program_checked from_library = function
+  | { scope = _; local = _; global = _; array = _; func = _; functions = _; main = []; lets = _ } -> Error Nothing_runs
+  | { scope = _; local = _; global = _; array = _; func = _; functions; main; lets } ->
+      let main = List.rev main in
+      let* () = assigned (List.rev lets) (Walk_block_to_list_every_local_it_assigns.walk (main_statements main)) in
+      Ok ({ functions = List.rev functions; main = List.rev from_library.main @ main } : checked)
+
+let run { library; program } =
+  match List.find_map library_statement library with
+  | Some refusal -> Error (Library_refused refusal)
+  | None -> (
+      let reached = Walk_parsed_program_to_list_the_library_functions_and_globals_it_reaches.walk ~library program in
+      let start = { scope = builtins; local = 0; global = 0; array = 0; func = 0; functions = []; main = []; lets = [] } in
+      match checked_items start reached with
+      | Error refusal -> Error (Library_refused (Library_item refusal))
+      | Ok from_library ->
+          let exported = List.filter (fun (spelling, _) -> not (library_private spelling)) from_library.scope in
+          let checked = Result.bind (checked_items { from_library with scope = exported; main = [] } program) (program_checked from_library) in
+          Result.map_error (fun refusal -> Program_refused refusal) checked)

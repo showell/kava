@@ -22,6 +22,8 @@ targets: x86-64 executables, wasm, and kava's own VM.
   as text) and `.x86.code` (its executable disassembled), which the gate
   holds the compiler's output to, and its Roc twin, a `.roc` of the same
   name, when it races Roc. The gate refuses any other file there.
+- `kava_library/`: kava's library, kava source compiled with each program
+  that names it, and only what that program reaches.
 - `browser_based_playground/`: the playground page, which compiles the edited
   program in the browser and runs it on the VM: `playground.ml` (the layers
   linked for the page, built to wasm by wasm_of_ocaml), `index.html` and

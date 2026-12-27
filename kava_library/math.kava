@@ -1,0 +1,216 @@
+// kava's math library: PI, sin and cos, compiled with each program that
+// names them. A name starting with _ is the library's own, invisible to
+// programs.
+//
+// sin and cos are FreeBSD msun's (fdlibm's maintained descendant). Its
+// kernels, __kernel_sin and __kernel_cos (k_sin.c, k_cos.c), are msun's
+// operations in msun's order, with __kernel_sin's iy flag split into two
+// kernels, one for an unreduced x and one taking a tail. The checks at entry
+// are kava's own: one cutoff at the f64 nearest pi/4, where msun compares
+// high words, and one at 2^-27 for both, below fdlibm's 2^-26 for sin and
+// 2^-27 sqrt 2 for cos.
+//
+// The reduction is e_rem_pio2.c's medium path: n is x 2/pi rounded to
+// nearest, ties to even, and x - n pi/2 is taken off in rounds, each round
+// subtracting n times the next 33 bits of pi/2, so each product is exact.
+// Rounds 1 and 2 are always taken (round 1's tail is overwritten before
+// anything reads it, so it is left out), leaving y0, good to about 118 bits.
+// Round 3 runs only when y0 is below |x| 2^-50, where msun's exponent test
+// (i > 49) runs it: so much of x has cancelled there that round 2's
+// subtraction was exact, and round 3 carries the cancellation on. Taking
+// round 3 always would lose round 2's rounding error whenever that
+// subtraction is inexact. Past 2^20 pi/2 the products are no longer exact,
+// so sin and cos give NaN there, as for the infinities.
+//
+// Each constant is the shortest decimal that reads back as msun's value,
+// whose bits are given beside it. kava has no grouping parentheses, so each
+// of msun's parenthesized terms is a const of its own, computed in msun's
+// order: every operation, and the order of every operation, is msun's.
+
+// M_PI's value, the f64 nearest pi, 0x400921FB54442D18.
+const PI: f64 = 3.141592653589793;
+
+// The f64 nearest pi/4, 0x3FE921FB54442D18: no reduction at or below it.
+const _PIO4: f64 = 0.7853981633974483;
+// 2^-27, 0x3E40000000000000: below it sin(x) is x and cos(x) is 1.
+const _TINY: f64 = 0.000000007450580596923828;
+// 2^20 times the f64 nearest pi/2, 0x413921FB54442D18: 2^20 pi/2, about
+// msun's medium bound.
+const _MEDIUM: f64 = 1647099.3291652855;
+// 2^-50, 0x3CD0000000000000: round 3 runs when y0 is below |x| times this.
+const _ROUND_3_BELOW: f64 = 0.0000000000000008881784197001252;
+const _NAN: f64 = 0.0 / 0.0;
+const _HALF: f64 = 0.5;
+const _QUADRANTS: i64 = 4;
+
+// e_rem_pio2.c: invpio2, 0x3FE45F306DC9C883, 53 bits of 2/pi.
+const _INVPIO2: f64 = 0.6366197723675814;
+// pio2_1, 0x3FF921FB54400000, the first 33 bits of pi/2.
+const _PIO2_1: f64 = 1.5707963267341256;
+// pio2_2, 0x3DD0B4611A600000, the second 33 bits of pi/2.
+const _PIO2_2: f64 = 0.00000000006077100506303966;
+// pio2_2t, 0x3BA3198A2E037073, pi/2 - (pio2_1 + pio2_2).
+const _PIO2_2T: f64 = 0.0000000000000000000020222662487959506;
+// pio2_3, 0x3BA3198A2E000000, the third 33 bits of pi/2.
+const _PIO2_3: f64 = 0.0000000000000000000020222662487111665;
+// pio2_3t, 0x397B839A252049C1, pi/2 - (pio2_1 + pio2_2 + pio2_3).
+const _PIO2_3T: f64 = 0.000000000000000000000000000000084784276603689;
+
+// k_sin.c: S1 to S6, sin on [-pi/4, pi/4].
+// 0xBFC5555555555549
+const _S1: f64 = -0.16666666666666632;
+// 0x3F8111111110F8A6
+const _S2: f64 = 0.00833333333332249;
+// 0xBF2A01A019C161D5
+const _S3: f64 = -0.0001984126982985795;
+// 0x3EC71DE357B1FE7D
+const _S4: f64 = 0.0000027557313707070068;
+// 0xBE5AE5E68A2B9CEB
+const _S5: f64 = -0.000000025050760253406863;
+// 0x3DE5D93A5ACFD57C
+const _S6: f64 = 0.000000000158969099521155;
+
+// k_cos.c: C1 to C6, cos on [-pi/4, pi/4].
+// 0x3FA555555555554C
+const _C1: f64 = 0.0416666666666666;
+// 0xBF56C16C16C15177
+const _C2: f64 = -0.001388888888887411;
+// 0x3EFA01A019CB1590
+const _C3: f64 = 0.00002480158728947673;
+// 0xBE927E4F809C52AD
+const _C4: f64 = -0.00000027557314351390663;
+// 0x3E21EE9EBDB4B1C4
+const _C5: f64 = 0.000000002087572321298175;
+// 0xBDA8FAE9BE8838D4
+const _C6: f64 = -0.000000000011359647557788195;
+
+// __kernel_sin's r, from z = x x: S2 + z (S3 + z S4) + z w (S5 + z S6).
+function _k_sin_r(z: f64): f64 {
+  const w: f64 = z * z;
+  const s34: f64 = _S3 + z * _S4;
+  const s56: f64 = _S5 + z * _S6;
+  return _S2 + z * s34 + z * w * s56;
+}
+
+// __kernel_sin(x, 0, 0): sin(x) for |x| <= pi/4.
+function _k_sin(x: f64): f64 {
+  const z: f64 = x * x;
+  const r: f64 = _k_sin_r(z);
+  const v: f64 = z * x;
+  const s1r: f64 = _S1 + z * r;
+  return x + v * s1r;
+}
+
+// __kernel_sin(x, y, 1): sin(x + y) for |x + y| <= pi/4, y the tail of x.
+function _k_sin_tail(x: f64, y: f64): f64 {
+  const z: f64 = x * x;
+  const r: f64 = _k_sin_r(z);
+  const v: f64 = z * x;
+  const hyvr: f64 = _HALF * y - v * r;
+  const zy: f64 = z * hyvr - y;
+  const tail: f64 = zy - v * _S1;
+  return x - tail;
+}
+
+// __kernel_cos(x, y): cos(x + y) for |x + y| <= pi/4, y the tail of x.
+function _k_cos(x: f64, y: f64): f64 {
+  const z: f64 = x * x;
+  let w: f64 = z * z;
+  const c23: f64 = _C2 + z * _C3;
+  const c123: f64 = _C1 + z * c23;
+  const c56: f64 = _C5 + z * _C6;
+  const c456: f64 = _C4 + z * c56;
+  const r: f64 = z * c123 + w * w * c456;
+  const hz: f64 = _HALF * z;
+  w = 1.0 - hz;
+  const lost: f64 = 1.0 - w - hz;
+  const product: f64 = z * r - x * y;
+  const tail: f64 = lost + product;
+  return w + tail;
+}
+
+// sin's quadrant table: sin(y0 + y1 + q pi/2).
+function _quadrant(y0: f64, y1: f64, q: i64): f64 {
+  if (q == 0) {
+    return _k_sin_tail(y0, y1);
+  }
+  if (q == 1) {
+    return _k_cos(y0, y1);
+  }
+  if (q == 2) {
+    return -_k_sin_tail(y0, y1);
+  }
+  return -_k_cos(y0, y1);
+}
+
+// Round 3, on round 2's r, then the quadrant table.
+function _round_3(t: f64, fn: f64, q: i64): f64 {
+  const w3: f64 = fn * _PIO2_3;
+  const r: f64 = t - w3;
+  const lost: f64 = t - r - w3;
+  const w: f64 = fn * _PIO2_3T - lost;
+  const y0: f64 = r - w;
+  return _quadrant(y0, r - y0 - w, q);
+}
+
+// x, of size a = |x|, reduced to y0 + y1 = x - n pi/2, then sin's quadrant
+// table at n + shift: sin(x) is shift 0, and cos(x), since
+// cos(x) = sin(x + pi/2), is shift 1.
+function _reduced(x: f64, a: f64, shift: i64): f64 {
+  const n: i64 = round_to_i64(x * _INVPIO2);
+  const fn: f64 = to_f64(n);
+  const t: f64 = x - fn * _PIO2_1;
+  const w2: f64 = fn * _PIO2_2;
+  const r: f64 = t - w2;
+  const lost: f64 = t - r - w2;
+  const w: f64 = fn * _PIO2_2T - lost;
+  const y0: f64 = r - w;
+  const turned: i64 = n + shift;
+  const above: i64 = turned % _QUADRANTS + _QUADRANTS;
+  const q: i64 = above % _QUADRANTS;
+  const size: f64 = y0 < 0.0 ? -y0 : y0;
+  if (size < a * _ROUND_3_BELOW) {
+    return _round_3(r, fn, q);
+  }
+  return _quadrant(y0, r - y0 - w, q);
+}
+
+// s_sin.c's cases, with kava's own cutoffs: x - x is NaN exactly when x is
+// NaN or an infinity; below 2^-27 sin(x) is x; at or below pi/4, no
+// reduction.
+function sin(x: f64): f64 {
+  const d: f64 = x - x;
+  if (d != d) {
+    return d;
+  }
+  const a: f64 = x < 0.0 ? -x : x;
+  if (a < _TINY) {
+    return x;
+  }
+  if (a <= _PIO4) {
+    return _k_sin(x);
+  }
+  if (a >= _MEDIUM) {
+    return _NAN;
+  }
+  return _reduced(x, a, 0);
+}
+
+// s_cos.c's cases, with sin's cutoffs: below 2^-27 cos(x) is 1.
+function cos(x: f64): f64 {
+  const d: f64 = x - x;
+  if (d != d) {
+    return d;
+  }
+  const a: f64 = x < 0.0 ? -x : x;
+  if (a < _TINY) {
+    return 1.0;
+  }
+  if (a <= _PIO4) {
+    return _k_cos(x, 0.0);
+  }
+  if (a >= _MEDIUM) {
+    return _NAN;
+  }
+  return _reduced(x, a, 1);
+}

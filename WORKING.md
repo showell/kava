@@ -97,7 +97,7 @@ what other OCaml compilers learned (Steve 12-26):
   actually redundant walks"; "I would use quite long names for tree walking
   functions. Their name should indicate that they're kind of expensive and
   doing real work"; and of the first such name, "almost absurdly long, but it
-  could not be more clear"). Each walk of the checked tree is a module
+  could not be more clear"). Each walk of a tree, the checked one or the parsed one, is a module
   `Walk_<root>_to_<what it does and returns>`, written as a sentence. It has one
   entry point, `walk`, and its levels in this order, those it reaches:
   operand, argument, array_expr, arithmetic, expr, comparison, step, looped,

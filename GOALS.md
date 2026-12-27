@@ -13,8 +13,7 @@ the VM's opcodes). Steve, 12-26:
   expected outcome beside it: today a refusal at the first thing kava
   doesn't recognize, and its output
   once the columns it needs land. The playground stays flat. ticking_clock and fractal_tree need
-  kava's math library; how a program gets a library is designed when their
-  column needs it. They wait in `kava_programs/playground_targets/` and move to
+  kava's math library, `kava_library/math.kava`. They wait in `kava_programs/playground_targets/` and move to
   `kava_programs/playground/` as they run (Steve 12-26: "yes, move them to
   playground_targets").
 - **Benchmarks.** "We will eventually run benchmarks against Roc. Do not
