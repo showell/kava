@@ -3,6 +3,12 @@
 -- ceremony"), run from the repository's root before every commit and push:
 --
 --   shale quality_assurance/gate.shale
+--   shale quality_assurance/gate.shale refreeze=fibonacci_bignum
+--
+-- The second form writes a benchmark's frozen code,
+-- kava_programs/benchmarks/<name>.wasm.code and .x86.code, from this build,
+-- where the gate otherwise holds the build to them: a change in a benchmark's
+-- code is meant, and its commit says what it measured.
 --
 -- A kava program writes its output to stdout and its diagnostics to stderr,
 -- and Shale's run combines the two into one stream in the order they were
@@ -13,6 +19,18 @@
 
 const WHO = "gate.shale"
 const OUT = "_build/gate"
+const BENCHMARKS = "kava_programs/benchmarks"
+
+-- refreeze=<name>,<name>: the benchmarks whose frozen code this run writes.
+function named(text)
+  local names = {}
+  for name in split(text, ",") do
+    if trim(name) ~= "" then names[trim(name)] = true end
+  end
+  return names
+end
+
+const REFREEZE = named(arg("refreeze", ""))
 
 function gate_fail(what)
   fail(WHO .. ": " .. what)
@@ -75,8 +93,8 @@ end
 ok("each layer depends on one library")
 
 for p in glob("kava_programs/*") do
-  if re_find(p, "^kava_programs/(test_programs|playground|playground_targets)$") == nil then
-    gate_fail(p .. ": kava_programs holds test_programs, playground and playground_targets alone")
+  if re_find(p, "^kava_programs/(test_programs|playground|playground_targets|benchmarks)$") == nil then
+    gate_fail(p .. ": kava_programs holds test_programs, playground, playground_targets and benchmarks alone")
   end
 end
 
@@ -99,9 +117,31 @@ for p in glob("kava_programs/*/*") do
     end
   elseif ext == "out" or ext == "trap" or ext == "refused" or ext == "tokens" then
     if not has_key(have, stem .. ".kava") then gate_fail(p .. " is an oracle without its program") end
+  elseif ext == "code" or ext == "roc" then
+    local program = stem
+    if ext == "code" then
+      local c = re_find(stem, "^(.*)\\.(wasm|x86)$")
+      if c == nil then gate_fail(p .. ": frozen code is a .wasm.code or a .x86.code") end
+      program = c.groups[1]
+    end
+    if not starts_with(p, BENCHMARKS .. "/") then gate_fail(p .. ": frozen code and Roc twins belong in " .. BENCHMARKS .. " alone") end
+    if not has_key(have, program .. ".kava") then gate_fail(p .. " belongs to no program of its name") end
   else
     gate_fail(p .. ": kava_programs holds programs and their oracles alone")
   end
+end
+for stem in programs do
+  if starts_with(stem, BENCHMARKS .. "/") then
+    if not has_key(have, stem .. ".out") then gate_fail(stem .. ".kava is a benchmark with no .out: a benchmark runs") end
+    for t in {"wasm", "x86"} do
+      if not has_key(have, stem .. "." .. t .. ".code") and not has_key(REFREEZE, re_find(stem, "[^/]+$").text) then
+        gate_fail(stem .. ".kava is a benchmark with no ." .. t .. ".code: shale quality_assurance/gate.shale refreeze=" .. re_find(stem, "[^/]+$").text .. " writes it")
+      end
+    end
+  end
+end
+for name in keys(REFREEZE) do
+  if not has_key(have, BENCHMARKS .. "/" .. name .. ".kava") then gate_fail("refreeze=" .. name .. ": no benchmark of that name") end
 end
 ok("each program beside its oracles")
 
@@ -123,6 +163,53 @@ function held_on_page(source, name, code, wanted)
   if status ~= tostring(code) or text ~= wanted then
     print("wanted status " .. code .. ":\n" .. wanted .. "got status " .. status .. ":\n" .. text)
     gate_fail(source .. " on the playground page")
+  end
+  return nil
+end
+
+-- A benchmark's wasm module as binaryen's wasm-dis prints it.
+function wasm_text(wasm)
+  local r = run({real("opam:bin") .. "/wasm-dis", wasm}, {timeout_ms = 60000, whole = 8000000, env = {PATH = real("opam:bin") .. ":/usr/bin:/bin"}, want = "gate: binaryen's wasm-dis, the frozen wasm's text"})
+  if r.ended ~= "exit" or r.code ~= 0 then gate_fail("wasm-dis " .. wasm .. ": " .. r.out) end
+  return r.out
+end
+
+-- A benchmark's executable as objdump disassembles it, from its entry to its
+-- end, at its load address (it has no sections), after a line with its
+-- sha256: the messages at its end disassemble as junk, so the hash holds
+-- every byte where the listing can't.
+function x86_text(x86)
+  local h = run({"readelf", "-h", x86}, {timeout_ms = 10000, whole = 20000})
+  local l = run({"readelf", "-l", x86}, {timeout_ms = 10000, whole = 20000})
+  if h.code ~= 0 or l.code ~= 0 then gate_fail("readelf " .. x86 .. ": " .. h.out .. l.out) end
+  local e = re_find(h.out, "Entry point address:\\s+(0x[0-9a-f]+)")
+  local v = re_find(l.out, "LOAD\\s+0x0+\\s+(0x[0-9a-f]+)")
+  if e == nil or v == nil then gate_fail("readelf names no entry or load address for " .. x86) end
+  local s = run({"sha256sum", x86}, {timeout_ms = 10000, whole = 2000})
+  if s.code ~= 0 then gate_fail("sha256sum " .. x86 .. ": " .. s.out) end
+  local r = run({"objdump", "-D", "-M", "intel", "--no-show-raw-insn", "-b", "binary", "-m", "i386:x86-64", "--adjust-vma=" .. v.groups[1], "--start-address=" .. e.groups[1], x86}, {timeout_ms = 60000, whole = 8000000})
+  if r.ended ~= "exit" or r.code ~= 0 then gate_fail("objdump " .. x86 .. ": " .. r.out) end
+  local kept = {"sha256 " .. split(s.out, " ")[1] .. ", every byte of the executable; objdump reads its messages as instructions too"}
+  for line in lines(r.out) do
+    if re_find(line, "^\\s*[0-9a-f]+:") ~= nil then push(kept, line) end
+  end
+  return join(kept, "\n") .. "\n"
+end
+
+-- A benchmark's code held to its frozen text, or written when refreeze= names it.
+function frozen_held(stem, name, target, text)
+  local frozen = stem .. "." .. target .. ".code"
+  if has_key(REFREEZE, name) then
+    replace(frozen, text)
+    print("refroze " .. frozen)
+    return nil
+  end
+  if read(frozen) ~= text then
+    local now = OUT .. "/" .. name .. "." .. target .. ".code"
+    replace(now, text)
+    local d = run({"diff", "-u", frozen, now}, {timeout_ms = 30000, head = 60})
+    print(d.out)
+    gate_fail(stem .. ".kava's " .. target .. " code is not its frozen " .. frozen .. " (the diff's start is above; " .. now .. " is all of it): refreeze=" .. name .. " writes it, and the commit says why, with what the change measured")
   end
   return nil
 end
@@ -164,9 +251,14 @@ for stem in programs do
     held(source .. " on the vm", run({"_build/default/command_line_tools/kava_vm.exe", vm}, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava VM the build just made"}), code, wanted)
     held(source .. " on wasm", whole_run({"wasmtime", wasm}), code, wanted)
     held(source .. " on x86", run({"./" .. x86}, {timeout_ms = 60000, whole = 1000000, want = "gate: the x86 executable kava just wrote"}), code, wanted)
+    if starts_with(stem, BENCHMARKS .. "/") then
+      frozen_held(stem, name, "wasm", wasm_text(wasm))
+      frozen_held(stem, name, "x86", x86_text(x86))
+    end
   end
 end
 ok("every program held to its oracles on vm, wasm, x86 and the playground page")
+if #keys(REFREEZE) == 0 then ok("each benchmark's wasm and x86 held to its frozen code") end
 
 local site = run({"shale", "browser_based_playground/build.shale"}, {timeout_ms = 60000, tail = 20, want = "gate: the playground page's assembly"})
 if site.ended ~= "exit" or site.code ~= 0 then

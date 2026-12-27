@@ -1,16 +1,16 @@
--- benchmark_races/run_fib_race.shale: the fib race, kava against Roc, from
+-- benchmark_tools/run_fib_race.shale: the fib race, kava against Roc, from
 -- the repository's root:
 --
---   shale benchmark_races/run_fib_race.shale              -- F(740000), the full size
---   shale benchmark_races/run_fib_race.shale n=20000      -- a quick check
---   shale benchmark_races/run_fib_race.shale runs=3       -- three rounds
+--   shale benchmark_tools/run_fib_race.shale              -- F(740000), the full size
+--   shale benchmark_tools/run_fib_race.shale n=20000      -- a quick check
+--   shale benchmark_tools/run_fib_race.shale runs=3       -- three rounds
 --
--- The contestants are fib_contestants.shale's. Each is timed on CPU 1 under
+-- The contestants are contestants.shale's. Each is timed on CPU 1 under
 -- the timing lock, one after the other, and its F(N) line held to node
 -- BigInt's (verify_fibonacci.js, untimed). Wall time on this box is a sanity
 -- check, not a measure: TOOLS.md says what to trust.
 
-use("./fib_contestants.shale")
+use("./contestants.shale")
 use("./perf_record.shale")
 
 const WHO = "run_fib_race.shale"
@@ -30,7 +30,7 @@ local n = arg("n", 740000)
 local runs = arg("runs", 1)
 local contestants = fib_contestants(n, "_build/race")
 
-local oracle = run({"node", "benchmark_races/verify_fibonacci.js", "" .. n}, {timeout_ms = TIMEOUT_MS, whole = 4000000, nice = 19, want = "race: node BigInt's F(N), the oracle"})
+local oracle = run({"node", "benchmark_tools/verify_fibonacci.js", "" .. n}, {timeout_ms = TIMEOUT_MS, whole = 4000000, nice = 19, want = "race: node BigInt's F(N), the oracle"})
 if oracle.code ~= 0 then race_fail("verify_fibonacci.js: " .. oracle.out) end
 local wanted = first_line(oracle.out)
 print("race: F(" .. n .. "), " .. #wanted .. " digits, " .. runs .. " round(s)")

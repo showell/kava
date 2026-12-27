@@ -1,6 +1,9 @@
-# The fib race's tools
+# The benchmark tools
 
-What each tool answers, and how to run it, from the repository's root.
+What each tool answers, and how to run it, from the repository's root. The
+programs they race and measure are in `kava_programs/benchmarks/`, each at the
+size the gate runs it, beside its oracles, its frozen code and its Roc twin
+when it has one; each tool sets the size it times.
 Steve 12-27: "I would mostly distrust wall time for any real precision on
 this box." So the numbers to trust are exact counts; wall time is a sanity check.
 And: "With the exception of dedicated machines (not quite ready for that yet),
@@ -34,12 +37,12 @@ all the caveats."
 
 - **`run_fib_race.shale`**, which is faster: each contestant's wall and CPU
   time on CPU 1 under the timing lock, and its F(N) held to node BigInt's.
-  Run it as `shale benchmark_races/run_fib_race.shale n=20000`; with no `n` it
+  Run it as `shale benchmark_tools/run_fib_race.shale n=20000`; with no `n` it
   runs the full size, 740000. It prints each contestant's median.
 - **`hot_loop.shale`**, where the instructions go: a contestant under
   callgrind, its totals, its instructions a pass of the hot loop, and the hot
   code disassembled with each instruction's count and simulated
-  mispredicts. Run it as `shale benchmark_races/hot_loop.shale who=kava-x86|kava-wasm|kava-wasm-v8|kava-wasm-v8-defaults|roc n=5000`.
+  mispredicts. Run it as `shale benchmark_tools/hot_loop.shale who=kava-x86|kava-wasm|kava-wasm-v8|kava-wasm-v8-defaults|roc n=5000`.
   kava-wasm runs from Cranelift's code compiled ahead, so the counted code
   is the code it prints, by wasm function. Its totals include wasmtime's own
   start, which varies a little run to run (about 0.05% at F(5000)), and its
@@ -64,7 +67,7 @@ all the caveats."
   - **TurboFan's loop checks the stack on every pass** (`cmp rsp,[r13-0x60]`),
     V8's interrupt check, which Cranelift's code has no counterpart for.
 - **`loop_cycles.shale`**, what the hot loop costs a pass on this CPU, by
-  uiCA's model: `shale benchmark_races/loop_cycles.shale who=kava-x86|kava-wasm|kava-wasm-v8|roc`.
+  uiCA's model: `shale benchmark_tools/loop_cycles.shale who=kava-x86|kava-wasm|kava-wasm-v8|roc`.
   It lays the hot loop out as one straight block, as a pass runs it (each
   taken jump followed, a check's jump inverted to fall through), then prints
   uiCA's throughput and bottlenecks and its cycles a pass at the alignments
@@ -85,11 +88,27 @@ all the caveats."
   on both sides: they come out near 1.00, single rounds within about 6%.
   Steve 12-27: race each backend against its past self between the first and
   the final race, not against Roc.
-- **`fib_contestants.shale`**, the library every tool uses: the gate first, then
+- **`range_loop_two_arrays.shale`**, a range loop over one array that reads a
+  second, the shape a range loop's guard serves:
+  `kava_programs/benchmarks/range_loop_two_arrays.kava` at each size its SIZES
+  names, timed on wasmtime, V8 and x86, its sum held to the one the program
+  means: `shale benchmark_tools/range_loop_two_arrays.shale runs=3`.
+- **The gate's frozen code.** The gate holds each benchmark's wasm module, as
+  binaryen's `wasm-dis` prints it, and its x86 executable, as objdump
+  disassembles it from its entry, to the program's `.wasm.code` and
+  `.x86.code` (Steve 12-27: "Mostly we want to notice when code generation
+  changes for any program that we have successfully benchmarked. We don't
+  want to regress performance improvements. We certainly can't trust wall
+  time in gates."). The whole binary is frozen, shared runtime routines too,
+  so a change to one is a reminder of every benchmark. A change fails the gate
+  with the diff's start; `shale quality_assurance/gate.shale
+  refreeze=<name>` writes the new code, and its commit says what the change
+  measured with the tools here. Roc and wall time stay out of the gate.
+- **`contestants.shale`**, the library every tool uses: the gate first, then
   the contestants built for an N, and how a .wasm runs on each host.
 - **`verify_fibonacci.js`**, the oracle: F(N) by node's BigInt.
 - **`wasm_under_node.mjs`**, the V8 host: a kava .wasm run by node's WASI.
-  `fib_contestants.shale` races kava-wasm under it twice, as `kava-wasm-v8`
+  `contestants.shale` races kava-wasm under it twice, as `kava-wasm-v8`
   (`--no-liftoff`) and `kava-wasm-v8-defaults`, and `ab_time.shale host=v8`
   (or `v8-defaults`) A/Bs under it.
 

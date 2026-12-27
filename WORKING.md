@@ -134,11 +134,11 @@ what other OCaml compilers learned (Steve 12-26):
   instructions that Roc does", then win from fewer constraints; no SIMD or
   "fancy math tricks" for fib. "Instructions" are what a backend emits (wasm
   instructions, x86 machine instructions, VM opcodes). How a change is
-  measured, and what to trust, is benchmark_races/TOOLS.md.
+  measured, and what to trust, is benchmark_tools/TOOLS.md.
 - **Where we lead is the bar; the repo keeps no benchmark history** (12-27:
   "I don't want copious amounts of history in our repo. Especially for
   benchmarks. Especially for x86, which we're winning now, I want us to just
-  say that's our bar now. We don't want to regress."). benchmark_races/perf_bar.tsv
+  say that's our bar now. We don't want to regress."). benchmark_tools/perf_bar.tsv
   holds each figure's current value, replaced in place; a change that makes
   one worse says so in its commit, and git keeps what it was.
 - **Cruft costs more than building; nothing is pending** (12-26: "Resist

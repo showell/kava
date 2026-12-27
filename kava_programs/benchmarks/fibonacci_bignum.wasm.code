@@ -1,0 +1,2472 @@
+(module
+ (type $0 (func))
+ (type $1 (func (param i64)))
+ (type $2 (func (param i64 i64)))
+ (type $3 (func (param i32 i32 i32 i32) (result i32)))
+ (type $4 (func (param i32)))
+ (type $5 (func (param i64 i64 i64)))
+ (import "wasi_snapshot_preview1" "fd_write" (func $fimport$0 (param i32 i32 i32 i32) (result i32)))
+ (import "wasi_snapshot_preview1" "proc_exit" (func $fimport$1 (param i32)))
+ (global $global$0 (mut i32) (i32.const 0))
+ (global $global$1 (mut i64) (i64.const 0))
+ (global $global$2 (mut i64) (i64.const 0))
+ (global $global$3 (mut i64) (i64.const 0))
+ (global $global$4 (mut i64) (i64.const 0))
+ (memory $0 1)
+ (data $0 (i32.const 48) "kava: u8 overflow\nkava: u32 overflow\nkava: i32 overflow\nkava: u64 overflow\nkava: i64 overflow\nkava: division by zero\nkava: call stack too deep\nkava: index out of bounds\nkava: out of memory\n")
+ (export "_start" (func $0))
+ (export "memory" (memory $0))
+ (func $0
+  (local $0 i64)
+  (local $1 i64)
+  (local $2 i64)
+  (block $block
+   (global.set $global$1
+    (i64.const 10000000)
+   )
+   (global.set $global$2
+    (i64.const 1000000)
+   )
+   (global.set $global$3
+    (i64.const 10)
+   )
+   (global.set $global$4
+    (i64.const 0)
+   )
+   (i64.store
+    (i32.wrap_i64
+     (i64.const 240)
+    )
+    (i64.const 1)
+   )
+   (i64.store offset=8
+    (i32.wrap_i64
+     (i64.const 240)
+    )
+    (i64.const 1)
+   )
+   (i64.store offset=16
+    (i32.wrap_i64
+     (i64.const 240)
+    )
+    (i64.add
+     (i64.const 240)
+     (i64.const 24)
+    )
+   )
+   (local.set $1
+    (i64.const 0)
+   )
+   (local.set $0
+    (i64.const 0)
+   )
+   (i64.store32
+    (i32.add
+     (i32.wrap_i64
+      (i64.load offset=16
+       (i32.wrap_i64
+        (i64.const 240)
+       )
+      )
+     )
+     (i32.mul
+      (i32.wrap_i64
+       (local.get $0)
+      )
+      (i32.const 4)
+     )
+    )
+    (local.get $1)
+   )
+   (i64.store
+    (i32.wrap_i64
+     (i64.const 272)
+    )
+    (i64.const 1)
+   )
+   (i64.store offset=8
+    (i32.wrap_i64
+     (i64.const 272)
+    )
+    (i64.const 1)
+   )
+   (i64.store offset=16
+    (i32.wrap_i64
+     (i64.const 272)
+    )
+    (i64.add
+     (i64.const 272)
+     (i64.const 24)
+    )
+   )
+   (local.set $1
+    (i64.const 1)
+   )
+   (local.set $0
+    (i64.const 0)
+   )
+   (i64.store32
+    (i32.add
+     (i32.wrap_i64
+      (i64.load offset=16
+       (i32.wrap_i64
+        (i64.const 272)
+       )
+      )
+     )
+     (i32.mul
+      (i32.wrap_i64
+       (local.get $0)
+      )
+      (i32.const 4)
+     )
+    )
+    (local.get $1)
+   )
+   (call $20
+    (i64.const 240)
+    (i64.const 272)
+    (i64.const 999)
+   )
+   (call $22
+    (i64.const 240)
+   )
+   (i64.store
+    (i32.wrap_i64
+     (i64.const 304)
+    )
+    (i64.const 3)
+   )
+   (i64.store offset=8
+    (i32.wrap_i64
+     (i64.const 304)
+    )
+    (i64.const 3)
+   )
+   (i64.store offset=16
+    (i32.wrap_i64
+     (i64.const 304)
+    )
+    (i64.add
+     (i64.const 304)
+     (i64.const 24)
+    )
+   )
+   (local.set $1
+    (i64.const 0)
+   )
+   (local.set $0
+    (i64.const 0)
+   )
+   (i64.store32
+    (i32.add
+     (i32.wrap_i64
+      (i64.load offset=16
+       (i32.wrap_i64
+        (i64.const 304)
+       )
+      )
+     )
+     (i32.mul
+      (i32.wrap_i64
+       (local.get $0)
+      )
+      (i32.const 4)
+     )
+    )
+    (local.get $1)
+   )
+   (local.set $1
+    (i64.const 42)
+   )
+   (local.set $0
+    (i64.const 1)
+   )
+   (i64.store32
+    (i32.add
+     (i32.wrap_i64
+      (i64.load offset=16
+       (i32.wrap_i64
+        (i64.const 304)
+       )
+      )
+     )
+     (i32.mul
+      (i32.wrap_i64
+       (local.get $0)
+      )
+      (i32.const 4)
+     )
+    )
+    (local.get $1)
+   )
+   (local.set $1
+    (i64.const 5)
+   )
+   (local.set $0
+    (i64.const 2)
+   )
+   (i64.store32
+    (i32.add
+     (i32.wrap_i64
+      (i64.load offset=16
+       (i32.wrap_i64
+        (i64.const 304)
+       )
+      )
+     )
+     (i32.mul
+      (i32.wrap_i64
+       (local.get $0)
+      )
+      (i32.const 4)
+     )
+    )
+    (local.get $1)
+   )
+   (call $22
+    (i64.const 304)
+   )
+   (i64.store
+    (i32.wrap_i64
+     (i64.const 344)
+    )
+    (i64.const 1)
+   )
+   (i64.store offset=8
+    (i32.wrap_i64
+     (i64.const 344)
+    )
+    (i64.const 1)
+   )
+   (i64.store offset=16
+    (i32.wrap_i64
+     (i64.const 344)
+    )
+    (i64.add
+     (i64.const 344)
+     (i64.const 24)
+    )
+   )
+   (local.set $1
+    (i64.const 7)
+   )
+   (local.set $0
+    (i64.const 0)
+   )
+   (i64.store32
+    (i32.add
+     (i32.wrap_i64
+      (i64.load offset=16
+       (i32.wrap_i64
+        (i64.const 344)
+       )
+      )
+     )
+     (i32.mul
+      (i32.wrap_i64
+       (local.get $0)
+      )
+      (i32.const 4)
+     )
+    )
+    (local.get $1)
+   )
+   (call $22
+    (i64.const 344)
+   )
+   (br $block)
+  )
+ )
+ (func $1 (param $0 i64)
+  (local $1 i32)
+  (local $2 i32)
+  (local $3 i64)
+  (local $scratch i32)
+  (local.set $2
+   (i64.lt_s
+    (local.get $0)
+    (i64.const 0)
+   )
+  )
+  (i32.store8
+   (local.tee $1
+    (i32.const 47)
+   )
+   (i32.const 10)
+  )
+  (loop $label
+   (i32.store8
+    (block (result i32)
+     (local.set $scratch
+      (local.tee $1
+       (i32.sub
+        (local.get $1)
+        (i32.const 1)
+       )
+      )
+     )
+     (local.set $3
+      (i64.rem_s
+       (local.get $0)
+       (i64.const 10)
+      )
+     )
+     (local.get $scratch)
+    )
+    (i32.wrap_i64
+     (i64.add
+      (select
+       (i64.sub
+        (i64.const 0)
+        (local.get $3)
+       )
+       (local.get $3)
+       (local.get $2)
+      )
+      (i64.const 48)
+     )
+    )
+   )
+   (br_if $label
+    (i64.ne
+     (local.tee $0
+      (i64.div_s
+       (local.get $0)
+       (i64.const 10)
+      )
+     )
+     (i64.const 0)
+    )
+   )
+  )
+  (if
+   (local.get $2)
+   (then
+    (i32.store8
+     (local.tee $1
+      (i32.sub
+       (local.get $1)
+       (i32.const 1)
+      )
+     )
+     (i32.const 45)
+    )
+   )
+  )
+  (i32.store
+   (i32.const 0)
+   (local.get $1)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.sub
+    (i32.const 48)
+    (local.get $1)
+   )
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 1)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+ )
+ (func $2 (param $0 i64)
+  (local $1 i32)
+  (i32.store8
+   (local.tee $1
+    (i32.const 47)
+   )
+   (i32.const 10)
+  )
+  (loop $label
+   (i32.store8
+    (local.tee $1
+     (i32.sub
+      (local.get $1)
+      (i32.const 1)
+     )
+    )
+    (i32.wrap_i64
+     (i64.add
+      (i64.rem_u
+       (local.get $0)
+       (i64.const 10)
+      )
+      (i64.const 48)
+     )
+    )
+   )
+   (br_if $label
+    (i64.ne
+     (local.tee $0
+      (i64.div_u
+       (local.get $0)
+       (i64.const 10)
+      )
+     )
+     (i64.const 0)
+    )
+   )
+  )
+  (i32.store
+   (i32.const 0)
+   (local.get $1)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.sub
+    (i32.const 48)
+    (local.get $1)
+   )
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 1)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+ )
+ (func $3 (param $0 i64)
+  (local $1 i32)
+  (local $2 i32)
+  (local $3 i64)
+  (local $scratch i32)
+  (local.set $2
+   (i64.lt_s
+    (local.get $0)
+    (i64.const 0)
+   )
+  )
+  (local.set $1
+   (i32.const 48)
+  )
+  (loop $label
+   (i32.store8
+    (block (result i32)
+     (local.set $scratch
+      (local.tee $1
+       (i32.sub
+        (local.get $1)
+        (i32.const 1)
+       )
+      )
+     )
+     (local.set $3
+      (i64.rem_s
+       (local.get $0)
+       (i64.const 10)
+      )
+     )
+     (local.get $scratch)
+    )
+    (i32.wrap_i64
+     (i64.add
+      (select
+       (i64.sub
+        (i64.const 0)
+        (local.get $3)
+       )
+       (local.get $3)
+       (local.get $2)
+      )
+      (i64.const 48)
+     )
+    )
+   )
+   (br_if $label
+    (i64.ne
+     (local.tee $0
+      (i64.div_s
+       (local.get $0)
+       (i64.const 10)
+      )
+     )
+     (i64.const 0)
+    )
+   )
+  )
+  (if
+   (local.get $2)
+   (then
+    (i32.store8
+     (local.tee $1
+      (i32.sub
+       (local.get $1)
+       (i32.const 1)
+      )
+     )
+     (i32.const 45)
+    )
+   )
+  )
+  (i32.store
+   (i32.const 0)
+   (local.get $1)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.sub
+    (i32.const 48)
+    (local.get $1)
+   )
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 1)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+ )
+ (func $4 (param $0 i64)
+  (local $1 i32)
+  (local.set $1
+   (i32.const 48)
+  )
+  (loop $label
+   (i32.store8
+    (local.tee $1
+     (i32.sub
+      (local.get $1)
+      (i32.const 1)
+     )
+    )
+    (i32.wrap_i64
+     (i64.add
+      (i64.rem_u
+       (local.get $0)
+       (i64.const 10)
+      )
+      (i64.const 48)
+     )
+    )
+   )
+   (br_if $label
+    (i64.ne
+     (local.tee $0
+      (i64.div_u
+       (local.get $0)
+       (i64.const 10)
+      )
+     )
+     (i64.const 0)
+    )
+   )
+  )
+  (i32.store
+   (i32.const 0)
+   (local.get $1)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.sub
+    (i32.const 48)
+    (local.get $1)
+   )
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 1)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+ )
+ (func $5 (param $0 i64)
+  (local $1 i32)
+  (local $2 i32)
+  (local $3 i64)
+  (local $scratch i32)
+  (local.set $2
+   (i64.lt_s
+    (local.get $0)
+    (i64.const 0)
+   )
+  )
+  (local.set $1
+   (i32.const 48)
+  )
+  (loop $label
+   (i32.store8
+    (block (result i32)
+     (local.set $scratch
+      (local.tee $1
+       (i32.sub
+        (local.get $1)
+        (i32.const 1)
+       )
+      )
+     )
+     (local.set $3
+      (i64.rem_s
+       (local.get $0)
+       (i64.const 10)
+      )
+     )
+     (local.get $scratch)
+    )
+    (i32.wrap_i64
+     (i64.add
+      (select
+       (i64.sub
+        (i64.const 0)
+        (local.get $3)
+       )
+       (local.get $3)
+       (local.get $2)
+      )
+      (i64.const 48)
+     )
+    )
+   )
+   (br_if $label
+    (i64.ne
+     (local.tee $0
+      (i64.div_s
+       (local.get $0)
+       (i64.const 10)
+      )
+     )
+     (i64.const 0)
+    )
+   )
+  )
+  (if
+   (local.get $2)
+   (then
+    (i32.store8
+     (local.tee $1
+      (i32.sub
+       (local.get $1)
+       (i32.const 1)
+      )
+     )
+     (i32.const 45)
+    )
+   )
+  )
+  (i32.store
+   (i32.const 0)
+   (local.get $1)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.sub
+    (i32.const 48)
+    (local.get $1)
+   )
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+ )
+ (func $6 (param $0 i64)
+  (local $1 i32)
+  (local.set $1
+   (i32.const 48)
+  )
+  (loop $label
+   (i32.store8
+    (local.tee $1
+     (i32.sub
+      (local.get $1)
+      (i32.const 1)
+     )
+    )
+    (i32.wrap_i64
+     (i64.add
+      (i64.rem_u
+       (local.get $0)
+       (i64.const 10)
+      )
+      (i64.const 48)
+     )
+    )
+   )
+   (br_if $label
+    (i64.ne
+     (local.tee $0
+      (i64.div_u
+       (local.get $0)
+       (i64.const 10)
+      )
+     )
+     (i64.const 0)
+    )
+   )
+  )
+  (i32.store
+   (i32.const 0)
+   (local.get $1)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.sub
+    (i32.const 48)
+    (local.get $1)
+   )
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+ )
+ (func $7
+  (i32.store
+   (i32.const 0)
+   (i32.const 48)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.const 18)
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+  (call $fimport$1
+   (i32.const 1)
+  )
+ )
+ (func $8
+  (i32.store
+   (i32.const 0)
+   (i32.const 66)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.const 19)
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+  (call $fimport$1
+   (i32.const 1)
+  )
+ )
+ (func $9
+  (i32.store
+   (i32.const 0)
+   (i32.const 85)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.const 19)
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+  (call $fimport$1
+   (i32.const 1)
+  )
+ )
+ (func $10
+  (i32.store
+   (i32.const 0)
+   (i32.const 104)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.const 19)
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+  (call $fimport$1
+   (i32.const 1)
+  )
+ )
+ (func $11
+  (i32.store
+   (i32.const 0)
+   (i32.const 123)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.const 19)
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+  (call $fimport$1
+   (i32.const 1)
+  )
+ )
+ (func $12
+  (i32.store
+   (i32.const 0)
+   (i32.const 142)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.const 23)
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+  (call $fimport$1
+   (i32.const 1)
+  )
+ )
+ (func $13
+  (i32.store
+   (i32.const 0)
+   (i32.const 165)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.const 26)
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+  (call $fimport$1
+   (i32.const 1)
+  )
+ )
+ (func $14
+  (i32.store
+   (i32.const 0)
+   (i32.const 191)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.const 26)
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+  (call $fimport$1
+   (i32.const 1)
+  )
+ )
+ (func $15
+  (i32.store
+   (i32.const 0)
+   (i32.const 217)
+  )
+  (i32.store offset=4
+   (i32.const 0)
+   (i32.const 20)
+  )
+  (drop
+   (call $fimport$0
+    (i32.const 2)
+    (i32.const 0)
+    (i32.const 1)
+    (i32.const 8)
+   )
+  )
+  (call $fimport$1
+   (i32.const 1)
+  )
+ )
+ (func $16 (param $0 i64) (param $1 i64)
+  (local $2 i32)
+  (local $3 i64)
+  (local $4 i64)
+  (local $5 i64)
+  (local $6 i32)
+  (local $7 i64)
+  (local $8 i64)
+  (local.set $2
+   (i32.wrap_i64
+    (local.get $1)
+   )
+  )
+  (local.set $3
+   (i64.load
+    (local.get $2)
+   )
+  )
+  (local.set $4
+   (i64.load offset=8
+    (local.get $2)
+   )
+  )
+  (if
+   (i64.eq
+    (local.get $3)
+    (local.get $4)
+   )
+   (then
+    (local.set $5
+     (i64.div_u
+      (i64.add
+       (i64.mul
+        (local.get $4)
+        (i64.const 2)
+       )
+       (i64.const 65535)
+      )
+      (i64.const 65536)
+     )
+    )
+    (if
+     (i32.eq
+      (local.tee $6
+       (memory.grow
+        (i32.wrap_i64
+         (local.get $5)
+        )
+       )
+      )
+      (i32.const -1)
+     )
+     (then
+      (call $15)
+     )
+    )
+    (local.set $7
+     (i64.mul
+      (i64.extend_i32_u
+       (local.get $6)
+      )
+      (i64.const 65536)
+     )
+    )
+    (local.set $8
+     (i64.const 0)
+    )
+    (loop $label
+     (i64.store8
+      (i32.add
+       (i32.wrap_i64
+        (local.get $7)
+       )
+       (i32.mul
+        (i32.wrap_i64
+         (local.get $8)
+        )
+        (i32.const 1)
+       )
+      )
+      (i64.load8_u
+       (i32.add
+        (i32.wrap_i64
+         (i64.load offset=16
+          (local.get $2)
+         )
+        )
+        (i32.mul
+         (i32.wrap_i64
+          (local.get $8)
+         )
+         (i32.const 1)
+        )
+       )
+      )
+     )
+     (br_if $label
+      (i64.lt_u
+       (local.tee $8
+        (i64.add
+         (local.get $8)
+         (i64.const 1)
+        )
+       )
+       (local.get $3)
+      )
+     )
+    )
+    (i64.store offset=16
+     (local.get $2)
+     (local.get $7)
+    )
+    (i64.store offset=8
+     (local.get $2)
+     (i64.add
+      (local.get $4)
+      (local.get $4)
+     )
+    )
+   )
+  )
+  (i64.store8
+   (i32.add
+    (i32.wrap_i64
+     (i64.load offset=16
+      (local.get $2)
+     )
+    )
+    (i32.mul
+     (i32.wrap_i64
+      (local.get $3)
+     )
+     (i32.const 1)
+    )
+   )
+   (local.get $0)
+  )
+  (i64.store
+   (local.get $2)
+   (i64.add
+    (local.get $3)
+    (i64.const 1)
+   )
+  )
+ )
+ (func $17 (param $0 i64) (param $1 i64)
+  (local $2 i32)
+  (local $3 i64)
+  (local $4 i64)
+  (local $5 i64)
+  (local $6 i32)
+  (local $7 i64)
+  (local $8 i64)
+  (local.set $2
+   (i32.wrap_i64
+    (local.get $1)
+   )
+  )
+  (local.set $3
+   (i64.load
+    (local.get $2)
+   )
+  )
+  (local.set $4
+   (i64.load offset=8
+    (local.get $2)
+   )
+  )
+  (if
+   (i64.eq
+    (local.get $3)
+    (local.get $4)
+   )
+   (then
+    (local.set $5
+     (i64.div_u
+      (i64.add
+       (i64.mul
+        (local.get $4)
+        (i64.const 8)
+       )
+       (i64.const 65535)
+      )
+      (i64.const 65536)
+     )
+    )
+    (if
+     (i32.eq
+      (local.tee $6
+       (memory.grow
+        (i32.wrap_i64
+         (local.get $5)
+        )
+       )
+      )
+      (i32.const -1)
+     )
+     (then
+      (call $15)
+     )
+    )
+    (local.set $7
+     (i64.mul
+      (i64.extend_i32_u
+       (local.get $6)
+      )
+      (i64.const 65536)
+     )
+    )
+    (local.set $8
+     (i64.const 0)
+    )
+    (loop $label
+     (i64.store32
+      (i32.add
+       (i32.wrap_i64
+        (local.get $7)
+       )
+       (i32.mul
+        (i32.wrap_i64
+         (local.get $8)
+        )
+        (i32.const 4)
+       )
+      )
+      (i64.load32_u
+       (i32.add
+        (i32.wrap_i64
+         (i64.load offset=16
+          (local.get $2)
+         )
+        )
+        (i32.mul
+         (i32.wrap_i64
+          (local.get $8)
+         )
+         (i32.const 4)
+        )
+       )
+      )
+     )
+     (br_if $label
+      (i64.lt_u
+       (local.tee $8
+        (i64.add
+         (local.get $8)
+         (i64.const 1)
+        )
+       )
+       (local.get $3)
+      )
+     )
+    )
+    (i64.store offset=16
+     (local.get $2)
+     (local.get $7)
+    )
+    (i64.store offset=8
+     (local.get $2)
+     (i64.add
+      (local.get $4)
+      (local.get $4)
+     )
+    )
+   )
+  )
+  (i64.store32
+   (i32.add
+    (i32.wrap_i64
+     (i64.load offset=16
+      (local.get $2)
+     )
+    )
+    (i32.mul
+     (i32.wrap_i64
+      (local.get $3)
+     )
+     (i32.const 4)
+    )
+   )
+   (local.get $0)
+  )
+  (i64.store
+   (local.get $2)
+   (i64.add
+    (local.get $3)
+    (i64.const 1)
+   )
+  )
+ )
+ (func $18 (param $0 i64) (param $1 i64)
+  (local $2 i32)
+  (local $3 i64)
+  (local $4 i64)
+  (local $5 i64)
+  (local $6 i32)
+  (local $7 i64)
+  (local $8 i64)
+  (local.set $2
+   (i32.wrap_i64
+    (local.get $1)
+   )
+  )
+  (local.set $3
+   (i64.load
+    (local.get $2)
+   )
+  )
+  (local.set $4
+   (i64.load offset=8
+    (local.get $2)
+   )
+  )
+  (if
+   (i64.eq
+    (local.get $3)
+    (local.get $4)
+   )
+   (then
+    (local.set $5
+     (i64.div_u
+      (i64.add
+       (i64.mul
+        (local.get $4)
+        (i64.const 16)
+       )
+       (i64.const 65535)
+      )
+      (i64.const 65536)
+     )
+    )
+    (if
+     (i32.eq
+      (local.tee $6
+       (memory.grow
+        (i32.wrap_i64
+         (local.get $5)
+        )
+       )
+      )
+      (i32.const -1)
+     )
+     (then
+      (call $15)
+     )
+    )
+    (local.set $7
+     (i64.mul
+      (i64.extend_i32_u
+       (local.get $6)
+      )
+      (i64.const 65536)
+     )
+    )
+    (local.set $8
+     (i64.const 0)
+    )
+    (loop $label
+     (i64.store
+      (i32.add
+       (i32.wrap_i64
+        (local.get $7)
+       )
+       (i32.mul
+        (i32.wrap_i64
+         (local.get $8)
+        )
+        (i32.const 8)
+       )
+      )
+      (i64.load
+       (i32.add
+        (i32.wrap_i64
+         (i64.load offset=16
+          (local.get $2)
+         )
+        )
+        (i32.mul
+         (i32.wrap_i64
+          (local.get $8)
+         )
+         (i32.const 8)
+        )
+       )
+      )
+     )
+     (br_if $label
+      (i64.lt_u
+       (local.tee $8
+        (i64.add
+         (local.get $8)
+         (i64.const 1)
+        )
+       )
+       (local.get $3)
+      )
+     )
+    )
+    (i64.store offset=16
+     (local.get $2)
+     (local.get $7)
+    )
+    (i64.store offset=8
+     (local.get $2)
+     (i64.add
+      (local.get $4)
+      (local.get $4)
+     )
+    )
+   )
+  )
+  (i64.store
+   (i32.add
+    (i32.wrap_i64
+     (i64.load offset=16
+      (local.get $2)
+     )
+    )
+    (i32.mul
+     (i32.wrap_i64
+      (local.get $3)
+     )
+     (i32.const 8)
+    )
+   )
+   (local.get $0)
+  )
+  (i64.store
+   (local.get $2)
+   (i64.add
+    (local.get $3)
+    (i64.const 1)
+   )
+  )
+ )
+ (func $19 (param $0 i64) (param $1 i64)
+  (local $2 i64)
+  (local $3 i64)
+  (local $4 i64)
+  (local $5 i64)
+  (local $6 i64)
+  (local $7 i64)
+  (local $8 i64)
+  (local $9 i64)
+  (local $10 i64)
+  (local $11 i64)
+  (local $12 i32)
+  (local $13 i32)
+  (local $scratch i64)
+  (local $scratch_15 i64)
+  (local $scratch_16 i64)
+  (local $scratch_17 i64)
+  (local $scratch_18 i64)
+  (local $scratch_19 i64)
+  (local $scratch_20 i64)
+  (local $scratch_21 i64)
+  (local $scratch_22 i64)
+  (local $scratch_23 i64)
+  (local $scratch_24 i64)
+  (block $block3
+   (block $block2
+    (block $block
+     (block $block1
+      (global.set $global$0
+       (i32.add
+        (global.get $global$0)
+        (i32.const 1)
+       )
+      )
+      (br_if $block
+       (i32.gt_s
+        (global.get $global$0)
+        (i32.const 1000)
+       )
+      )
+      (local.set $2
+       (i64.const 0)
+      )
+      (local.set $3
+       (i64.const 0)
+      )
+      (local.set $4
+       (i64.load
+        (i32.wrap_i64
+         (local.get $0)
+        )
+       )
+      )
+      (local.set $12
+       (i32.wrap_i64
+        (i64.load offset=16
+         (i32.wrap_i64
+          (local.get $0)
+         )
+        )
+       )
+      )
+      (local.set $13
+       (i32.wrap_i64
+        (i64.load offset=16
+         (i32.wrap_i64
+          (local.get $1)
+         )
+        )
+       )
+      )
+      (if
+       (i64.ge_s
+        (i64.load
+         (i32.wrap_i64
+          (local.get $1)
+         )
+        )
+        (local.get $4)
+       )
+       (then
+        (loop $label
+         (if
+          (i64.lt_s
+           (local.get $3)
+           (local.get $4)
+          )
+          (then
+           (local.set $9
+            (block (result i64)
+             (local.set $scratch
+              (i64.load32_u
+               (i32.add
+                (local.get $12)
+                (i32.mul
+                 (i32.wrap_i64
+                  (local.get $3)
+                 )
+                 (i32.const 4)
+                )
+               )
+              )
+             )
+             (local.set $10
+              (i64.load32_u
+               (i32.add
+                (local.get $13)
+                (i32.mul
+                 (i32.wrap_i64
+                  (local.get $3)
+                 )
+                 (i32.const 4)
+                )
+               )
+              )
+             )
+             (local.get $scratch)
+            )
+           )
+           (local.set $11
+            (i64.add
+             (local.get $9)
+             (local.get $10)
+            )
+           )
+           (br_if $block1
+            (i64.gt_u
+             (local.get $11)
+             (i64.const 4294967295)
+            )
+           )
+           (local.set $9
+            (block (result i64)
+             (local.set $scratch_15
+              (local.get $11)
+             )
+             (local.set $10
+              (local.get $2)
+             )
+             (local.get $scratch_15)
+            )
+           )
+           (local.set $11
+            (i64.add
+             (local.get $9)
+             (local.get $10)
+            )
+           )
+           (br_if $block1
+            (i64.gt_u
+             (local.get $11)
+             (i64.const 4294967295)
+            )
+           )
+           (local.set $5
+            (local.get $11)
+           )
+           (local.set $2
+            (select
+             (i64.const 1)
+             (i64.const 0)
+             (i64.ge_u
+              (local.get $5)
+              (global.get $global$1)
+             )
+            )
+           )
+           (local.set $9
+            (block (result i64)
+             (local.set $scratch_17
+              (local.get $5)
+             )
+             (local.set $9
+              (block (result i64)
+               (local.set $scratch_16
+                (local.get $2)
+               )
+               (local.set $10
+                (global.get $global$1)
+               )
+               (local.get $scratch_16)
+              )
+             )
+             (local.set $11
+              (i64.mul
+               (local.get $9)
+               (local.get $10)
+              )
+             )
+             (br_if $block1
+              (i64.gt_u
+               (local.get $11)
+               (i64.const 4294967295)
+              )
+             )
+             (local.set $10
+              (local.get $11)
+             )
+             (local.get $scratch_17)
+            )
+           )
+           (local.set $11
+            (i64.sub
+             (local.get $9)
+             (local.get $10)
+            )
+           )
+           (br_if $block1
+            (i64.gt_u
+             (local.get $11)
+             (i64.const 4294967295)
+            )
+           )
+           (local.set $10
+            (local.get $11)
+           )
+           (i64.store32
+            (i32.add
+             (local.get $12)
+             (i32.mul
+              (i32.wrap_i64
+               (local.get $3)
+              )
+              (i32.const 4)
+             )
+            )
+            (local.get $10)
+           )
+           (local.set $3
+            (i64.add
+             (local.get $3)
+             (i64.const 1)
+            )
+           )
+           (br $label)
+          )
+         )
+        )
+       )
+       (else
+        (loop $label1
+         (if
+          (i64.lt_s
+           (local.get $3)
+           (local.get $4)
+          )
+          (then
+           (local.set $9
+            (block (result i64)
+             (local.set $scratch_18
+              (i64.load32_u
+               (i32.add
+                (local.get $12)
+                (i32.mul
+                 (i32.wrap_i64
+                  (local.get $3)
+                 )
+                 (i32.const 4)
+                )
+               )
+              )
+             )
+             (local.set $9
+              (local.get $3)
+             )
+             (br_if $block2
+              (i64.ge_u
+               (local.get $9)
+               (i64.load
+                (i32.wrap_i64
+                 (local.get $1)
+                )
+               )
+              )
+             )
+             (local.set $10
+              (i64.load32_u
+               (i32.add
+                (local.get $13)
+                (i32.mul
+                 (i32.wrap_i64
+                  (local.get $9)
+                 )
+                 (i32.const 4)
+                )
+               )
+              )
+             )
+             (local.get $scratch_18)
+            )
+           )
+           (local.set $11
+            (i64.add
+             (local.get $9)
+             (local.get $10)
+            )
+           )
+           (br_if $block1
+            (i64.gt_u
+             (local.get $11)
+             (i64.const 4294967295)
+            )
+           )
+           (local.set $9
+            (block (result i64)
+             (local.set $scratch_19
+              (local.get $11)
+             )
+             (local.set $10
+              (local.get $2)
+             )
+             (local.get $scratch_19)
+            )
+           )
+           (local.set $11
+            (i64.add
+             (local.get $9)
+             (local.get $10)
+            )
+           )
+           (br_if $block1
+            (i64.gt_u
+             (local.get $11)
+             (i64.const 4294967295)
+            )
+           )
+           (local.set $5
+            (local.get $11)
+           )
+           (local.set $2
+            (select
+             (i64.const 1)
+             (i64.const 0)
+             (i64.ge_u
+              (local.get $5)
+              (global.get $global$1)
+             )
+            )
+           )
+           (local.set $9
+            (block (result i64)
+             (local.set $scratch_21
+              (local.get $5)
+             )
+             (local.set $9
+              (block (result i64)
+               (local.set $scratch_20
+                (local.get $2)
+               )
+               (local.set $10
+                (global.get $global$1)
+               )
+               (local.get $scratch_20)
+              )
+             )
+             (local.set $11
+              (i64.mul
+               (local.get $9)
+               (local.get $10)
+              )
+             )
+             (br_if $block1
+              (i64.gt_u
+               (local.get $11)
+               (i64.const 4294967295)
+              )
+             )
+             (local.set $10
+              (local.get $11)
+             )
+             (local.get $scratch_21)
+            )
+           )
+           (local.set $11
+            (i64.sub
+             (local.get $9)
+             (local.get $10)
+            )
+           )
+           (br_if $block1
+            (i64.gt_u
+             (local.get $11)
+             (i64.const 4294967295)
+            )
+           )
+           (local.set $10
+            (local.get $11)
+           )
+           (i64.store32
+            (i32.add
+             (local.get $12)
+             (i32.mul
+              (i32.wrap_i64
+               (local.get $3)
+              )
+              (i32.const 4)
+             )
+            )
+            (local.get $10)
+           )
+           (local.set $3
+            (i64.add
+             (local.get $3)
+             (i64.const 1)
+            )
+           )
+           (br $label1)
+          )
+         )
+        )
+       )
+      )
+      (local.set $6
+       (i64.load
+        (i32.wrap_i64
+         (local.get $0)
+        )
+       )
+      )
+      (local.set $7
+       (i64.load
+        (i32.wrap_i64
+         (local.get $1)
+        )
+       )
+      )
+      (loop $label2
+       (if
+        (i64.lt_s
+         (local.get $6)
+         (local.get $7)
+        )
+        (then
+         (local.set $9
+          (block (result i64)
+           (local.set $scratch_22
+            (i64.load32_u
+             (i32.add
+              (i32.wrap_i64
+               (i64.load offset=16
+                (i32.wrap_i64
+                 (local.get $1)
+                )
+               )
+              )
+              (i32.mul
+               (i32.wrap_i64
+                (local.get $6)
+               )
+               (i32.const 4)
+              )
+             )
+            )
+           )
+           (local.set $10
+            (local.get $2)
+           )
+           (local.get $scratch_22)
+          )
+         )
+         (local.set $11
+          (i64.add
+           (local.get $9)
+           (local.get $10)
+          )
+         )
+         (br_if $block1
+          (i64.gt_u
+           (local.get $11)
+           (i64.const 4294967295)
+          )
+         )
+         (local.set $8
+          (local.get $11)
+         )
+         (local.set $2
+          (select
+           (i64.const 1)
+           (i64.const 0)
+           (i64.ge_u
+            (local.get $8)
+            (global.get $global$1)
+           )
+          )
+         )
+         (local.set $9
+          (block (result i64)
+           (local.set $scratch_24
+            (local.get $8)
+           )
+           (local.set $9
+            (block (result i64)
+             (local.set $scratch_23
+              (local.get $2)
+             )
+             (local.set $10
+              (global.get $global$1)
+             )
+             (local.get $scratch_23)
+            )
+           )
+           (local.set $11
+            (i64.mul
+             (local.get $9)
+             (local.get $10)
+            )
+           )
+           (br_if $block1
+            (i64.gt_u
+             (local.get $11)
+             (i64.const 4294967295)
+            )
+           )
+           (local.set $10
+            (local.get $11)
+           )
+           (local.get $scratch_24)
+          )
+         )
+         (local.set $11
+          (i64.sub
+           (local.get $9)
+           (local.get $10)
+          )
+         )
+         (br_if $block1
+          (i64.gt_u
+           (local.get $11)
+           (i64.const 4294967295)
+          )
+         )
+         (call $17
+          (local.get $11)
+          (local.get $0)
+         )
+         (local.set $6
+          (i64.add
+           (local.get $6)
+           (i64.const 1)
+          )
+         )
+         (br $label2)
+        )
+       )
+      )
+      (if
+       (i64.gt_u
+        (local.get $2)
+        (i64.const 0)
+       )
+       (then
+        (call $17
+         (local.get $2)
+         (local.get $0)
+        )
+       )
+      )
+      (global.set $global$0
+       (i32.sub
+        (global.get $global$0)
+        (i32.const 1)
+       )
+      )
+      (br $block3)
+     )
+     (call $8)
+     (unreachable)
+    )
+    (call $13)
+    (unreachable)
+   )
+   (call $14)
+   (unreachable)
+  )
+ )
+ (func $20 (param $0 i64) (param $1 i64) (param $2 i64)
+  (local $3 i64)
+  (local $4 i64)
+  (local $5 i64)
+  (local $6 i64)
+  (local $scratch i64)
+  (local $scratch_8 i64)
+  (block $block2
+   (block $block
+    (block $block1
+     (global.set $global$0
+      (i32.add
+       (global.get $global$0)
+       (i32.const 1)
+      )
+     )
+     (br_if $block
+      (i32.gt_s
+       (global.get $global$0)
+       (i32.const 1000)
+      )
+     )
+     (local.set $3
+      (i64.const 0)
+     )
+     (loop $label
+      (local.set $4
+       (block (result i64)
+        (local.set $scratch
+         (local.get $3)
+        )
+        (local.set $5
+         (i64.const 1)
+        )
+        (local.get $scratch)
+       )
+      )
+      (local.set $6
+       (i64.add
+        (local.get $4)
+        (local.get $5)
+       )
+      )
+      (br_if $block1
+       (i64.lt_s
+        (i64.and
+         (i64.xor
+          (local.get $4)
+          (local.get $6)
+         )
+         (i64.xor
+          (local.get $5)
+          (local.get $6)
+         )
+        )
+        (i64.const 0)
+       )
+      )
+      (if
+       (i64.lt_s
+        (local.get $6)
+        (local.get $2)
+       )
+       (then
+        (call $19
+         (local.get $0)
+         (local.get $1)
+        )
+        (call $19
+         (local.get $1)
+         (local.get $0)
+        )
+        (local.set $4
+         (block (result i64)
+          (local.set $scratch_8
+           (local.get $3)
+          )
+          (local.set $5
+           (i64.const 2)
+          )
+          (local.get $scratch_8)
+         )
+        )
+        (local.set $6
+         (i64.add
+          (local.get $4)
+          (local.get $5)
+         )
+        )
+        (br_if $block1
+         (i64.lt_s
+          (i64.and
+           (i64.xor
+            (local.get $4)
+            (local.get $6)
+           )
+           (i64.xor
+            (local.get $5)
+            (local.get $6)
+           )
+          )
+          (i64.const 0)
+         )
+        )
+        (local.set $3
+         (local.get $6)
+        )
+        (br $label)
+       )
+      )
+     )
+     (if
+      (i64.lt_s
+       (local.get $3)
+       (local.get $2)
+      )
+      (then
+       (call $19
+        (local.get $0)
+        (local.get $1)
+       )
+      )
+     )
+     (global.set $global$0
+      (i32.sub
+       (global.get $global$0)
+       (i32.const 1)
+      )
+     )
+     (br $block2)
+    )
+    (call $11)
+    (unreachable)
+   )
+   (call $13)
+   (unreachable)
+  )
+ )
+ (func $21 (param $0 i64)
+  (local $1 i64)
+  (local $2 i64)
+  (local $3 i64)
+  (local $4 i64)
+  (local $scratch i64)
+  (block $block2
+   (block $block
+    (block $block1
+     (global.set $global$0
+      (i32.add
+       (global.get $global$0)
+       (i32.const 1)
+      )
+     )
+     (br_if $block
+      (i32.gt_s
+       (global.get $global$0)
+       (i32.const 1000)
+      )
+     )
+     (local.set $1
+      (global.get $global$2)
+     )
+     (loop $label
+      (if
+       (i64.gt_u
+        (local.get $1)
+        (i64.const 1)
+       )
+       (then
+        (if
+         (i64.lt_u
+          (local.get $0)
+          (local.get $1)
+         )
+         (then
+          (call $4
+           (global.get $global$4)
+          )
+         )
+        )
+        (local.set $2
+         (block (result i64)
+          (local.set $scratch
+           (local.get $1)
+          )
+          (local.set $3
+           (global.get $global$3)
+          )
+          (local.get $scratch)
+         )
+        )
+        (br_if $block1
+         (i64.eqz
+          (local.get $3)
+         )
+        )
+        (local.set $4
+         (i64.div_u
+          (local.get $2)
+          (local.get $3)
+         )
+        )
+        (local.set $1
+         (local.get $4)
+        )
+        (br $label)
+       )
+      )
+     )
+     (global.set $global$0
+      (i32.sub
+       (global.get $global$0)
+       (i32.const 1)
+      )
+     )
+     (br $block2)
+    )
+    (call $12)
+    (unreachable)
+   )
+   (call $13)
+   (unreachable)
+  )
+ )
+ (func $22 (param $0 i64)
+  (local $1 i64)
+  (local $2 i64)
+  (local $3 i64)
+  (local $4 i64)
+  (local $scratch i64)
+  (local $scratch_6 i64)
+  (local $scratch_7 i64)
+  (local $scratch_8 i64)
+  (block $block3
+   (block $block2
+    (block $block
+     (block $block1
+      (global.set $global$0
+       (i32.add
+        (global.get $global$0)
+        (i32.const 1)
+       )
+      )
+      (br_if $block
+       (i32.gt_s
+        (global.get $global$0)
+        (i32.const 1000)
+       )
+      )
+      (local.set $2
+       (block (result i64)
+        (local.set $scratch
+         (i64.load
+          (i32.wrap_i64
+           (local.get $0)
+          )
+         )
+        )
+        (local.set $3
+         (i64.const 1)
+        )
+        (local.get $scratch)
+       )
+      )
+      (local.set $4
+       (i64.sub
+        (local.get $2)
+        (local.get $3)
+       )
+      )
+      (br_if $block1
+       (i64.lt_s
+        (i64.and
+         (i64.xor
+          (local.get $2)
+          (local.get $3)
+         )
+         (i64.xor
+          (local.get $2)
+          (local.get $4)
+         )
+        )
+        (i64.const 0)
+       )
+      )
+      (local.set $1
+       (local.get $4)
+      )
+      (loop $label
+       (if
+        (i64.gt_s
+         (local.get $1)
+         (i64.const 0)
+        )
+        (then
+         (if
+          (i64.lt_s
+           (block (result i64)
+            (local.set $scratch_7
+             (local.get $1)
+            )
+            (local.set $2
+             (block (result i64)
+              (local.set $scratch_6
+               (i64.load
+                (i32.wrap_i64
+                 (local.get $0)
+                )
+               )
+              )
+              (local.set $3
+               (i64.const 1)
+              )
+              (local.get $scratch_6)
+             )
+            )
+            (local.set $4
+             (i64.sub
+              (local.get $2)
+              (local.get $3)
+             )
+            )
+            (br_if $block1
+             (i64.lt_s
+              (i64.and
+               (i64.xor
+                (local.get $2)
+                (local.get $3)
+               )
+               (i64.xor
+                (local.get $2)
+                (local.get $4)
+               )
+              )
+              (i64.const 0)
+             )
+            )
+            (local.get $scratch_7)
+           )
+           (local.get $4)
+          )
+          (then
+           (local.set $2
+            (local.get $1)
+           )
+           (br_if $block2
+            (i64.ge_u
+             (local.get $2)
+             (i64.load
+              (i32.wrap_i64
+               (local.get $0)
+              )
+             )
+            )
+           )
+           (call $21
+            (i64.load32_u
+             (i32.add
+              (i32.wrap_i64
+               (i64.load offset=16
+                (i32.wrap_i64
+                 (local.get $0)
+                )
+               )
+              )
+              (i32.mul
+               (i32.wrap_i64
+                (local.get $2)
+               )
+               (i32.const 4)
+              )
+             )
+            )
+           )
+          )
+         )
+         (local.set $2
+          (local.get $1)
+         )
+         (br_if $block2
+          (i64.ge_u
+           (local.get $2)
+           (i64.load
+            (i32.wrap_i64
+             (local.get $0)
+            )
+           )
+          )
+         )
+         (call $4
+          (i64.load32_u
+           (i32.add
+            (i32.wrap_i64
+             (i64.load offset=16
+              (i32.wrap_i64
+               (local.get $0)
+              )
+             )
+            )
+            (i32.mul
+             (i32.wrap_i64
+              (local.get $2)
+             )
+             (i32.const 4)
+            )
+           )
+          )
+         )
+         (local.set $2
+          (block (result i64)
+           (local.set $scratch_8
+            (local.get $1)
+           )
+           (local.set $3
+            (i64.const 1)
+           )
+           (local.get $scratch_8)
+          )
+         )
+         (local.set $4
+          (i64.sub
+           (local.get $2)
+           (local.get $3)
+          )
+         )
+         (br_if $block1
+          (i64.lt_s
+           (i64.and
+            (i64.xor
+             (local.get $2)
+             (local.get $3)
+            )
+            (i64.xor
+             (local.get $2)
+             (local.get $4)
+            )
+           )
+           (i64.const 0)
+          )
+         )
+         (local.set $1
+          (local.get $4)
+         )
+         (br $label)
+        )
+       )
+      )
+      (if
+       (i64.gt_s
+        (i64.load
+         (i32.wrap_i64
+          (local.get $0)
+         )
+        )
+        (i64.const 1)
+       )
+       (then
+        (local.set $2
+         (i64.const 0)
+        )
+        (br_if $block2
+         (i64.ge_u
+          (local.get $2)
+          (i64.load
+           (i32.wrap_i64
+            (local.get $0)
+           )
+          )
+         )
+        )
+        (call $21
+         (i64.load32_u
+          (i32.add
+           (i32.wrap_i64
+            (i64.load offset=16
+             (i32.wrap_i64
+              (local.get $0)
+             )
+            )
+           )
+           (i32.mul
+            (i32.wrap_i64
+             (local.get $2)
+            )
+            (i32.const 4)
+           )
+          )
+         )
+        )
+       )
+      )
+      (local.set $2
+       (i64.const 0)
+      )
+      (br_if $block2
+       (i64.ge_u
+        (local.get $2)
+        (i64.load
+         (i32.wrap_i64
+          (local.get $0)
+         )
+        )
+       )
+      )
+      (call $2
+       (i64.load32_u
+        (i32.add
+         (i32.wrap_i64
+          (i64.load offset=16
+           (i32.wrap_i64
+            (local.get $0)
+           )
+          )
+         )
+         (i32.mul
+          (i32.wrap_i64
+           (local.get $2)
+          )
+          (i32.const 4)
+         )
+        )
+       )
+      )
+      (global.set $global$0
+       (i32.sub
+        (global.get $global$0)
+        (i32.const 1)
+       )
+      )
+      (br $block3)
+     )
+     (call $11)
+     (unreachable)
+    )
+    (call $13)
+    (unreachable)
+   )
+   (call $14)
+   (unreachable)
+  )
+ )
+)
+

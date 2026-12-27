@@ -10,14 +10,18 @@ targets: x86-64 executables, wasm, and kava's own VM.
   statuses of a refusal, an undecodable program and a misused command.
 - `command_line_tools/`: `kava`, the compiler's command, and `kava_vm`, the
   VM's runner.
-- `kava_programs/`: every kava program, flat in one of three folders:
+- `kava_programs/`: every kava program, flat in one of four folders:
   `test_programs/` (what kava is: each program states a rule it holds),
-  `playground/` (what the playground page offers) and `playground_targets/`
-  (playground programs that don't run yet). Each program sits beside its
-  hand-written oracles, sharing its name: exactly one of a `.out` (what it
-  prints) and a `.refused` (the compiler's refusal), plus a `.trap` (how it
-  ends) when it traps and a `.tokens` (the lexer's output) when the lexer is
-  under test. The gate refuses any other file there.
+  `playground/` (what the playground page offers), `playground_targets/`
+  (playground programs that don't run yet) and `benchmarks/` (programs we
+  race or measure). Each program sits beside its hand-written oracles,
+  sharing its name: exactly one of a `.out` (what it prints) and a
+  `.refused` (the compiler's refusal), plus a `.trap` (how it ends) when it
+  traps and a `.tokens` (the lexer's output) when the lexer is under test. A
+  benchmark also sits beside its frozen code, `.wasm.code` (its wasm module
+  as text) and `.x86.code` (its executable disassembled), which the gate
+  holds the compiler's output to, and its Roc twin, a `.roc` of the same
+  name, when it races Roc. The gate refuses any other file there.
 - `browser_based_playground/`: the playground page, which compiles the edited
   program in the browser and runs it on the VM: `playground.ml` (the layers
   linked for the page, built to wasm by wasm_of_ocaml), `index.html` and
@@ -32,8 +36,10 @@ targets: x86-64 executables, wasm, and kava's own VM.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.
-- `benchmark_races/`: the fib race, kava against its Roc twin:
-  `shale benchmark_races/run_fib_race.shale` (its header has the rules).
+- `benchmark_tools/`: the tools that race and measure the benchmarks: the
+  fib race, kava against its Roc twin (`shale benchmark_tools/run_fib_race.shale`,
+  its header has the rules), and what each other tool answers, in
+  `benchmark_tools/TOOLS.md`.
 - `scripts/deploy.shale`: the playground page to
   https://kava.lynrummy.com/playground/, with `ops/kava.lynrummy.com.caddy`,
   its site block on the prod droplet (the script's header has its steps).

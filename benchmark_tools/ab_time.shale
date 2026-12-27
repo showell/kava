@@ -1,17 +1,17 @@
--- benchmark_races/ab_time.shale: two builds of one contestant timed against
+-- benchmark_tools/ab_time.shale: two builds of one contestant timed against
 -- each other, alternating a, b, a, b on CPU 1 under the timing lock, so the
 -- box's drift falls on both alike. From the repository's root:
 --
---   shale benchmark_races/ab_time.shale a=_build/ab/old.wasm b=_build/ab/new.wasm rounds=5 given=300000
---   shale benchmark_races/ab_time.shale a=_build/ab/old.wasm b=_build/ab/new.wasm host=v8
+--   shale benchmark_tools/ab_time.shale a=_build/ab/old.wasm b=_build/ab/new.wasm rounds=5 given=300000
+--   shale benchmark_tools/ab_time.shale a=_build/ab/old.wasm b=_build/ab/new.wasm host=v8
 --
 -- A .wasm runs under host= (wasmtime by default, or v8 or v8-defaults:
--- fib_contestants.shale's fib_wasm_argv), anything else as an executable; given is the
+-- contestants.shale's wasm_argv), anything else as an executable; given is the
 -- run's argument, if any. Each must print the same; it prints each round's
 -- times, then each side's median and the median of b's time over a's, which
 -- belongs in the change's commit message.
 
-use("./fib_contestants.shale")
+use("./contestants.shale")
 use("./perf_record.shale")
 
 const WHO = "ab_time.shale"
@@ -22,7 +22,7 @@ end
 
 function argv_of(path, given, host)
   local argv = {}
-  if sub(path, #path - 4, #path) == ".wasm" then argv = fib_wasm_argv(host, path) else argv = {"./" .. path} end
+  if sub(path, #path - 4, #path) == ".wasm" then argv = wasm_argv(host, path) else argv = {"./" .. path} end
   if given ~= "" then push(argv, given) end
   return argv
 end

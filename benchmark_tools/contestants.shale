@@ -1,0 +1,98 @@
+-- benchmark_tools/contestants.shale: a library, what the benchmark tools build
+-- and run: use("./contestants.shale"), from the repository's root. gate_first
+-- runs the gate, so the compiler is this checkout's; sized sets a program's
+-- size by replacing its one line that holds it; kava_compiled and wasm_argv
+-- compile a kava program and say how a .wasm runs on each host; and
+-- fib_contestants builds the fib race's contestants for an N, which
+-- run_fib_race.shale, hot_loop.shale and loop_cycles.shale race and measure.
+--
+-- kava's is kava_programs/benchmarks/fibonacci_bignum.kava, its one copy, with
+-- its steps(lo, hi, 999) given N - 1 steps (Steve 12-27, option A), compiled
+-- to x86 and to wasm. Roc's is kava_programs/benchmarks/fibonacci_bignum.roc, built by
+-- the pinned Roc with --opt=speed, N its argument (Roc runs at compile time
+-- any call whose arguments are all known then). The gate runs first, so the
+-- compiler is this checkout's and fibonacci_bignum still prints F(1000).
+
+const FIB_SOURCE = "kava_programs/benchmarks/fibonacci_bignum.kava"
+const FIB_STEPS = "steps(lo, hi, 999);"
+const FIB_ROC_SOURCE = "kava_programs/benchmarks/fibonacci_bignum.roc"
+const FIB_ROC = "tools:roc-0.1.0_RC1/roc"
+const KAVA_COMPILER = "_build/default/command_line_tools/kava.exe"
+const NODE_HOST = "benchmark_tools/wasm_under_node.mjs"
+
+function contestants_fail(what)
+  fail("contestants.shale: " .. what)
+end
+
+-- The gate, before anything is built: it builds this checkout's compiler and
+-- holds every benchmark at its gate size.
+function gate_first()
+  local gate = run({"shale", "quality_assurance/gate.shale"}, {timeout_ms = 300000, tail = 20, want = "benchmark: the gate builds kava and holds every benchmark first"})
+  if gate.code ~= 0 then
+    print(gate.out)
+    contestants_fail("the gate failed")
+  end
+  return nil
+end
+
+-- source's text with its one line `old` replaced by `new`: how a tool sets a
+-- benchmark's size in its one copy. `old` must be there exactly once.
+function sized(source, text, old, new)
+  local at = find(text, old)
+  if at == nil or find(text, old, at + 1) ~= nil then contestants_fail(source .. " must hold " .. old .. " exactly once") end
+  return sub(text, 1, at - 1) .. new .. sub(text, at + #old, #text)
+end
+
+function kava_compiled(target, source, out)
+  local r = run({KAVA_COMPILER, target, source, out}, {timeout_ms = 60000, tail = 20, want = "benchmark: the kava compiler the gate built"})
+  if r.code ~= 0 then contestants_fail("kava " .. target .. ": " .. r.out) end
+  return out
+end
+
+-- How a .wasm runs, by host: "wasmtime" (Cranelift, compiled ahead of the
+-- run), "v8" (node, every function compiled by TurboFan first:
+-- --no-liftoff, the flag that gave Roc a fair race in kava-compiler's
+-- races), or "v8-defaults" (node as a user runs it: Liftoff first, TurboFan's
+-- code from a function's next call). TOOLS.md says why both.
+function wasm_argv(host, wasm)
+  if host == "wasmtime" then return {"wasmtime", wasm} end
+  if host == "v8" then return {"node", "--no-liftoff", "--no-warnings", NODE_HOST, wasm} end
+  if host == "v8-defaults" then return {"node", "--no-warnings", NODE_HOST, wasm} end
+  contestants_fail("host=" .. host .. ": one of wasmtime, v8 and v8-defaults")
+end
+
+-- The contestants for F(n), built in dir: each {name, argv, want, image,
+-- listing}, image the file its machine code or wasm is in. listing says how
+-- its code is read back: "raw" for kava's x86, an executable with no sections,
+-- read as bytes at its load address; "cwasm" for kava's wasm under wasmtime,
+-- compiled ahead into an ELF of Cranelift's code; "jit" for kava's wasm under
+-- V8, whose code exists only while it runs; "elf" for Roc's.
+function fib_contestants(n, dir)
+  if n < 2 then contestants_fail("n=" .. n .. ": the race needs n of at least 2") end
+  gate_first()
+  mkdir(dir)
+  local source = dir .. "/fibonacci_bignum.kava"
+  replace(source, sized(FIB_SOURCE, read(FIB_SOURCE), FIB_STEPS, "steps(lo, hi, " .. (n - 1) .. ");"))
+  local x86 = kava_compiled("x86", source, dir .. "/fibonacci_bignum.x86")
+  local wasm = kava_compiled("wasm", source, dir .. "/fibonacci_bignum.wasm")
+  local roc = dir .. "/fibonacci_bignum_roc"
+  local rb = run({real(FIB_ROC), "build", "--opt=speed", "--output=" .. roc, FIB_ROC_SOURCE}, {timeout_ms = 600000, tail = 40, want = "race: the pinned Roc builds the Roc twin"})
+  if rb.code ~= 0 then contestants_fail("roc build: " .. rb.out) end
+  return {
+    {name = "kava-x86", argv = {"./" .. x86}, want = "race: kava's x86 contestant", image = x86, listing = "raw"},
+    {name = "kava-wasm", argv = wasm_argv("wasmtime", wasm), want = "race: kava's wasm contestant under wasmtime", image = wasm, listing = "cwasm"},
+    {name = "kava-wasm-v8", argv = wasm_argv("v8", wasm), want = "race: kava's wasm contestant under V8, TurboFan first", image = wasm, listing = "jit"},
+    {name = "kava-wasm-v8-defaults", argv = wasm_argv("v8-defaults", wasm), want = "race: kava's wasm contestant under V8's defaults", image = wasm, listing = "jit"},
+    {name = "roc", argv = {roc, "" .. n}, want = "race: Roc's contestant", image = roc, listing = "elf"},
+  }
+end
+
+-- The contestant named who, built for F(n) in dir.
+function fib_contestant(n, dir, who)
+  local names = ""
+  for c in fib_contestants(n, dir) do
+    if c.name == who then return c end
+    names = names .. " " .. c.name
+  end
+  contestants_fail("who=" .. who .. ": one of" .. names)
+end

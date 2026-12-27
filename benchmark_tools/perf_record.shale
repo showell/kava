@@ -1,15 +1,17 @@
--- benchmark_races/perf_record.shale: a library, the bar's one writer.
+-- benchmark_tools/perf_record.shale: a library, the bar's one writer.
 -- use("./perf_record.shale"), from the repository's root.
 --
 -- perf_record(tool, who, n, figures) sets each figure in
--- benchmark_races/perf_bar.tsv, one line per tool, contestant, F(n) and
--- figure: the commit (HEAD's short hash), whether the tree had changes beyond
+-- benchmark_tools/perf_bar.tsv, one line per tool, contestant, n and figure,
+-- n the size the tool ran (F(n) for the fib race's tools, the arrays' length
+-- for range_loop_two_arrays.shale): the commit (HEAD's short hash), whether the tree had changes beyond
 -- the bar itself ("clean" or "changed"), and the value. A figure already
 -- there is replaced, and what it was is printed beside what it is, so a
 -- regression shows at once. Where we lead is the bar (WORKING.md); git keeps
--- what it was. hot_loop.shale, loop_cycles.shale and run_fib_race.shale call it.
+-- what it was. hot_loop.shale, loop_cycles.shale, run_fib_race.shale and range_loop_two_arrays.shale
+-- call it.
 
-const PERF_BAR = "benchmark_races/perf_bar.tsv"
+const PERF_BAR = "benchmark_tools/perf_bar.tsv"
 const PERF_HEADER = "commit\ttree\ttool\twho\tn\tfigure\tvalue"
 
 function perf_trimmed(s)
@@ -52,9 +54,9 @@ function perf_record(tool, who, n, figures)
     end
     if was == nil then
       push(kept, line)
-      print("bar: " .. tool .. " " .. who .. " F(" .. n .. ") " .. f.name .. " " .. f.value .. " (new)")
+      print("bar: " .. tool .. " " .. who .. " n=" .. n .. " " .. f.name .. " " .. f.value .. " (new)")
     else
-      print("bar: " .. tool .. " " .. who .. " F(" .. n .. ") " .. f.name .. " " .. f.value .. " (was " .. was .. ")")
+      print("bar: " .. tool .. " " .. who .. " n=" .. n .. " " .. f.name .. " " .. f.value .. " (was " .. was .. ")")
     end
   end
   local text = PERF_HEADER .. "\n"

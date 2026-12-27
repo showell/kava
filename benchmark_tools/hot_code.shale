@@ -1,6 +1,6 @@
 -- budget: steps=400000000 arena_bytes=268435456
--- benchmark_races/hot_code.shale: a library, the hot code of a contestant of
--- the fib race, counted exactly. use("./fib_contestants.shale") and then
+-- benchmark_tools/hot_code.shale: a library, the hot code of a contestant of
+-- the fib race, counted exactly. use("./contestants.shale") and then
 -- use("./hot_code.shale"), from the repository's root; hot_loop.shale prints it and loop_cycles.shale models
 -- its loop.
 --

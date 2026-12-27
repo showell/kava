@@ -19,4 +19,5 @@ the VM's opcodes). Steve, 12-26:
   playground_targets").
 - **Benchmarks.** "We will eventually run benchmarks against Roc. Do not
   invest in anything benchmark-related until we pass major correctness
-  milestones." The fib race is the first, in `benchmark_races/`.
+  milestones." The fib race is the first: its programs are in
+  `kava_programs/benchmarks/`, its tools in `benchmark_tools/`.

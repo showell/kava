@@ -1,5 +1,5 @@
 # fibonacci_bignum.roc: the fib race's Roc twin of kava's
-# kava_programs/test_programs/bignum_limbs.kava, cribbed from
+# kava_programs/benchmarks/fibonacci_bignum.kava, cribbed from
 # roc-js-interpreter's FibonacciBignum.roc: F(N) as base-10^7 U32 limbs,
 # least significant first, each step adding the smaller into the larger in
 # place, then F(N) printed in decimal, alone. N is the run's argument, since

@@ -1,4 +1,4 @@
-// bignum_limbs: the fib benchmark's addInto and steps, holding F(1000) as
+// fibonacci_bignum: the fib benchmark's addInto and steps, holding F(1000) as
 // base-10^7 limbs, least significant first, then printNumber printing it in
 // decimal, each lower limb padded to 7 digits with print (Steve 12-27: "For
 // the race let's print the final string in both programs").
