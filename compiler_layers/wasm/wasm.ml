@@ -69,6 +69,8 @@ type instr =
   | Br_if of int
   | Return
   | Unreachable
+  | Trap_if of Check.trap
+  | With_traps of instr list
   | Elements_pointer of header
   | Element_address of { elements : elements; index : int; width : width }
   | Copy_elements of { header : int; block : int; counter : int; length : int; width : width }
@@ -114,22 +116,21 @@ let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local
 let binary a integer operator =
   let b = a + 1 in
   let result = a + 2 in
-  let trap t = [ Call (Own (Trap t)) ] in
-  let overflow = trap (Check.Overflow integer) in
+  let overflow = Trap_if (Check.Overflow integer) in
   let minus_one = [ Local_get b; I64_const (-1L); I64_eq ] in
-  let nonzero = [ Local_get b; I64_eqz; when_true (trap Check.Division_by_zero) ] in
+  let nonzero = [ Local_get b; I64_eqz; Trap_if Check.Division_by_zero ] in
   let computed op = [ Local_get a; Local_get b; op; Local_set result ] in
-  let signed_wrap sign = sign ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s; when_true overflow ] in
+  let signed_wrap sign = sign ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s; overflow ] in
   let divides_back divide =
     [ Local_get b; I64_eqz;
-      If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; divide; Local_get a; I64_ne ]); when_true overflow ]
+      If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; divide; Local_get a; I64_ne ]); overflow ]
   in
   let narrow =
     [ Local_get result; I64_const (Check.value_bits (Check.least integer)); I64_lt_s;
-      Local_get result; I64_const (Check.value_bits (Check.largest integer)); I64_gt_s; I32_or; when_true overflow ]
+      Local_get result; I64_const (Check.value_bits (Check.largest integer)); I64_gt_s; I32_or; overflow ]
   in
   let unsigned_narrow =
-    [ Local_get result; I64_const (Check.value_bits (Check.largest integer)); I64_gt_u; when_true overflow ]
+    [ Local_get result; I64_const (Check.value_bits (Check.largest integer)); I64_gt_u; overflow ]
   in
   let body =
     match (integer, operator) with
@@ -142,11 +143,11 @@ let binary a integer operator =
               ( [ Local_get a; I64_const Int64.min_int; I64_eq ],
                 [ Local_get b; I64_eqz;
                   If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; I64_div_s; Local_get a; I64_ne ]) ] );
-            when_true overflow ]
+            overflow ]
     | Check.I64, Check.Divide ->
         nonzero
         @ minus_one
-        @ [ Local_get a; I64_const Int64.min_int; I64_eq; I32_and; when_true overflow ]
+        @ [ Local_get a; I64_const Int64.min_int; I64_eq; I32_and; overflow ]
         @ minus_one
         @ [ If_i64 ([ I64_const 0L; Local_get a; I64_sub ], [ Local_get a; Local_get b; I64_div_s ]); Local_set result ]
     | (Check.I64 | Check.I32), Check.Remainder ->
@@ -159,8 +160,8 @@ let binary a integer operator =
     | Check.I32, Check.Add -> computed I64_add @ narrow
     | Check.I32, Check.Subtract -> computed I64_sub @ narrow
     | Check.I32, Check.Multiply -> computed I64_mul @ narrow
-    | Check.U64, Check.Add -> computed I64_add @ [ Local_get result; Local_get a; I64_lt_u; when_true overflow ]
-    | Check.U64, Check.Subtract -> computed I64_sub @ [ Local_get a; Local_get b; I64_lt_u; when_true overflow ]
+    | Check.U64, Check.Add -> computed I64_add @ [ Local_get result; Local_get a; I64_lt_u; overflow ]
+    | Check.U64, Check.Subtract -> computed I64_sub @ [ Local_get a; Local_get b; I64_lt_u; overflow ]
     | Check.U64, Check.Multiply -> computed I64_mul @ divides_back I64_div_u
     | (Check.U8 | Check.U32), Check.Add -> computed I64_add @ unsigned_narrow
     | (Check.U8 | Check.U32), Check.Subtract -> computed I64_sub @ unsigned_narrow
@@ -201,7 +202,7 @@ let element h held index =
   [ Element_address { elements; index; width = held_width held } ]
 
 let within held index =
-  [ Local_get index ] @ address held @ [ I64_load length_at; I64_ge_u; when_true [ Call (Own (Trap Check.Index_out_of_bounds)) ] ]
+  [ Local_get index ] @ address held @ [ I64_load length_at; I64_ge_u; Trap_if Check.Index_out_of_bounds ]
 
 let rec operand h a = function
   | Check.Constant value -> [ I64_const (Check.value_bits value) ]
@@ -407,12 +408,12 @@ let kava_function messages f =
   let enter =
     [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
       Global_get Depth; I32_const (Int32.of_int Check.depth_limit); I32_gt_s;
-      when_true [ Call (Own (Trap Check.Call_too_deep)) ] ]
+      Trap_if Check.Call_too_deep ]
   in
   let giving, code =
     match f with
-    | Check.Valued { id = _; body } -> (1, enter @ List.concat_map (statement returned messages a) body @ [ Unreachable ])
-    | Check.Void { id = _; body } -> (0, enter @ List.concat_map (statement left messages a) body @ leave)
+    | Check.Valued { id = _; body } -> (1, [ With_traps (enter @ List.concat_map (statement returned messages a) body); Unreachable ])
+    | Check.Void { id = _; body } -> (0, [ With_traps (enter @ List.concat_map (statement left messages a) body @ leave) ])
   in
   { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch @ pointer_locals (Check.function_most_indexed f); code } }
 
@@ -445,7 +446,7 @@ let lower ({ Check.functions; main } as checked) =
           List.init a (fun _ -> I64)
           @ scratch
           @ pointer_locals (Check.main_most_indexed checked);
-        code = List.concat_map (top messages a) main };
+        code = [ With_traps (List.concat_map (top messages a) main) ] };
     globals = Check.main_globals checked;
     arrays = List.map (fun (integer, length) -> { width = width integer; slots = reserved length }) (Check.main_arrays checked);
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
@@ -503,11 +504,31 @@ let position wanted items =
   go 0 items
 
 
-let rec instr array_at index bytes =
+type scope = { depth : int; traps : (Check.trap * int) list }
+
+let outside = { depth = 0; traps = [] }
+
+let rec traps_in code =
+  List.concat_map
+    (function
+      | Trap_if t -> [ t ]
+      | If (chosen, otherwise) | If_i64 (chosen, otherwise) | If_i32 (chosen, otherwise) -> traps_in chosen @ traps_in otherwise
+      | Loop body | With_traps body -> traps_in body
+      | I32_const _ | I64_const _ | Array_reference _ | Local_get _ | Local_set _ | Local_tee _ | Global_get _ | Global_set _
+      | I64_add | I64_sub | I64_mul | I64_eq | I64_eqz | I64_xor | I64_and | I64_lt_s | I64_lt_u | I64_gt_s | I64_gt_u
+      | I64_le_s | I64_le_u | I64_ge_s | I64_ge_u | I64_ne | I64_rem_s | I64_div_s | I64_div_u | I64_rem_u | I32_add
+      | I32_sub | I32_gt_s | I32_eq | I32_or | I32_and | I32_wrap_i64 | I32_eqz | I32_mul | I64_extend_i32_u | Memory_grow
+      | I32_store _ | I32_store8 | I64_load _ | I64_load8_u _ | I64_load32_s _ | I64_load32_u _ | I64_store _
+      | I64_store8 _ | I64_store32 _ | Call _ | Drop | Select | Br _ | Br_if _ | Return | Unreachable
+      | Elements_pointer _ | Element_address _ | Copy_elements _ ->
+          [])
+    code
+
+let rec instr array_at index scope bytes =
   let byte n = Buffer.add_char bytes (Char.chr n) in
   let block kind body =
     byte kind;
-    List.iter (instr array_at index bytes) body
+    List.iter (instr array_at index { scope with depth = scope.depth + 1 } bytes) body
   in
   function
   | I32_const n ->
@@ -521,13 +542,13 @@ let rec instr array_at index bytes =
       signed64 bytes (Int64.of_int (array_at k))
   | Elements_pointer header ->
       let at = match header with Array_header held -> address held | Header_local local -> [ Local_get local ] in
-      List.iter (instr array_at index bytes) (at @ [ I64_load elements_at; I32_wrap_i64 ])
+      List.iter (instr array_at index scope bytes) (at @ [ I64_load elements_at; I32_wrap_i64 ])
   | Element_address { elements; index = i; width = w } ->
       let pointer = match elements with Hoisted local -> Local_get local | Behind header -> Elements_pointer header in
-      List.iter (instr array_at index bytes)
+      List.iter (instr array_at index scope bytes)
         [ pointer; Local_get i; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul; I32_add ]
   | Copy_elements { header; block; counter; length; width = w } ->
-      List.iter (instr array_at index bytes)
+      List.iter (instr array_at index scope bytes)
         [ I64_const 0L; Local_set counter;
           Loop
             [ Local_get block; I32_wrap_i64; Local_get counter; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul;
@@ -649,6 +670,31 @@ let rec instr array_at index bytes =
       unsigned bytes depth
   | Return -> byte 0x0f
   | Unreachable -> byte 0x00
+  | Trap_if t -> (
+      match List.assoc_opt t scope.traps with
+      | Some level ->
+          byte 0x0d;
+          unsigned bytes (scope.depth - level - 1)
+      | None -> failwith "wasm: a Trap_if outside its function's With_traps")
+  | With_traps body ->
+      let used = List.filter (fun t -> List.mem t (traps_in body)) Check.traps in
+      let k = List.length used in
+      let d = scope.depth in
+      for _ = 0 to k do
+        byte 0x02;
+        byte 0x40
+      done;
+      let inner = { depth = d + k + 1; traps = List.mapi (fun i t -> (t, d + k - i)) used } in
+      List.iter (instr array_at index inner bytes) body;
+      byte 0x0c;
+      unsigned bytes k;
+      List.iter
+        (fun t ->
+          byte 0x0b;
+          instr array_at index scope bytes (Call (Own (Trap t)));
+          byte 0x00)
+        used;
+      byte 0x0b
 
 let valtype = function I32 -> '\x7f' | I64 -> '\x7e'
 
@@ -677,7 +723,7 @@ let function_body array_at index bytes { locals; code } =
   vector content locals (fun b t ->
       unsigned b 1;
       Buffer.add_char b (valtype t));
-  List.iter (instr array_at index content) code;
+  List.iter (instr array_at index outside content) code;
   Buffer.add_char content '\x0b';
   unsigned bytes (Buffer.length content);
   Buffer.add_buffer bytes content
@@ -740,7 +786,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
           let kind, zero = match g with Depth -> (I32, I32_const 0l) | Global _ -> (I64, I64_const 0L) in
           Buffer.add_char b (valtype kind);
           Buffer.add_char b '\x01';
-          instr array_at index b zero;
+          instr array_at index outside b zero;
           Buffer.add_char b '\x0b'));
   section out 7 (fun b ->
       vector b [ ("_start", '\x00', defined_index Start); ("memory", '\x02', 0) ] (fun b (field, kind, i) ->
@@ -751,7 +797,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
   section out 11 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
-      instr array_at index b (I32_const message_at);
+      instr array_at index outside b (I32_const message_at);
       Buffer.add_char b '\x0b';
       name b (String.concat "" messages));
   Buffer.contents out
