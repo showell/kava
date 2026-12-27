@@ -9,7 +9,7 @@
 -- fib_contestants.shale's fib_wasm_argv), anything else as an executable; given is the
 -- run's argument, if any. Each must print the same; it prints each round's
 -- times, then each side's median and the median of b's time over a's, which
--- it logs (perf_record.shale) when label= says what b changes.
+-- belongs in the change's commit message.
 
 use("./fib_contestants.shale")
 use("./perf_record.shale")
@@ -59,9 +59,3 @@ end
 local m = perf_median(ratios)
 local ratio = (m // 1000) .. "." .. left_pad_3(m % 1000)
 print("median: a " .. perf_median(times.a) .. " ms, b " .. perf_median(times.b) .. " ms; b/a " .. ratio)
-local label = arg("label", "")
-if label == "" then
-  print("not logged: give label= to log the ratio (what b changes, in a few words)")
-else
-  perf_record("ab_time", label .. " (" .. host .. ")", given, {{name = "b_over_a_" .. rounds .. "_rounds", value = ratio}})
-end

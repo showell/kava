@@ -1,16 +1,16 @@
--- benchmark_races/perf_record.shale: a library, the performance log's one
--- writer. use("./perf_record.shale"), from the repository's root.
+-- benchmark_races/perf_record.shale: a library, the bar's one writer.
+-- use("./perf_record.shale"), from the repository's root.
 --
--- perf_record(tool, who, n, figures) appends one line per figure to
--- benchmark_races/perf_log.tsv: when (UTC), the commit (HEAD's short hash),
--- whether the tree had changes beyond the log itself ("clean" or "changed"),
--- the tool, the contestant, F(n), the figure's name and its value. A
--- "changed" line measured code no commit holds; perf_trend.shale shows it
--- marked. The tools that measure call it: hot_loop.shale, loop_cycles.shale,
--- run_fib_race.shale and ab_time.shale.
+-- perf_record(tool, who, n, figures) sets each figure in
+-- benchmark_races/perf_bar.tsv, one line per tool, contestant, F(n) and
+-- figure: the commit (HEAD's short hash), whether the tree had changes beyond
+-- the bar itself ("clean" or "changed"), and the value. A figure already
+-- there is replaced, and what it was is printed beside what it is, so a
+-- regression shows at once. Where we lead is the bar (WORKING.md); git keeps
+-- what it was. hot_loop.shale, loop_cycles.shale and run_fib_race.shale call it.
 
-const PERF_LOG = "benchmark_races/perf_log.tsv"
-const PERF_HEADER = "when\tcommit\ttree\ttool\twho\tn\tfigure\tvalue\n"
+const PERF_BAR = "benchmark_races/perf_bar.tsv"
+const PERF_HEADER = "commit\ttree\ttool\twho\tn\tfigure\tvalue"
 
 function perf_trimmed(s)
   local t = s
@@ -26,18 +26,38 @@ function perf_median(xs)
 end
 
 function perf_record(tool, who, n, figures)
-  local head = run({"git", "rev-parse", "--short", "HEAD"}, {timeout_ms = 10000, whole = 1000})
+  local head = perf_trimmed(run({"git", "rev-parse", "--short", "HEAD"}, {timeout_ms = 10000, whole = 1000}).out)
   local status = run({"git", "status", "--porcelain"}, {timeout_ms = 10000, whole = 100000})
   local tree = "clean"
   for l in lines(status.out) do
-    if perf_trimmed(l) ~= "" and find(l, PERF_LOG) == nil then tree = "changed" end
+    if perf_trimmed(l) ~= "" and find(l, PERF_BAR) == nil then tree = "changed" end
   end
-  local now = run({"date", "-u", "+%Y-%m-%dT%H:%MZ"}, {timeout_ms = 10000, whole = 1000, want = "perf_record: the time of a logged measurement"})
-  local text = PERF_HEADER
-  if exists(PERF_LOG) then text = read(PERF_LOG) end
+  local kept = {}
+  if exists(PERF_BAR) then
+    local first = true
+    for l in lines(read(PERF_BAR)) do
+      if first then first = false elseif l ~= "" then push(kept, l) end
+    end
+  end
   for f in figures do
-    text = text .. perf_trimmed(now.out) .. "\t" .. perf_trimmed(head.out) .. "\t" .. tree .. "\t" .. tool .. "\t" .. who .. "\t" .. n .. "\t" .. f.name .. "\t" .. f.value .. "\n"
+    local key = tool .. "\t" .. who .. "\t" .. n .. "\t" .. f.name
+    local line = head .. "\t" .. tree .. "\t" .. key .. "\t" .. f.value
+    local was = nil
+    for k = 1, #kept do
+      local p = split(kept[k], "\t")
+      if p[3] .. "\t" .. p[4] .. "\t" .. p[5] .. "\t" .. p[6] == key then
+        was = p[7] .. " at " .. p[1]
+        kept[k] = line
+      end
+    end
+    if was == nil then
+      push(kept, line)
+      print("bar: " .. tool .. " " .. who .. " F(" .. n .. ") " .. f.name .. " " .. f.value .. " (new)")
+    else
+      print("bar: " .. tool .. " " .. who .. " F(" .. n .. ") " .. f.name .. " " .. f.value .. " (was " .. was .. ")")
+    end
   end
-  replace(PERF_LOG, text)
-  print("logged " .. #figures .. " figure(s) to " .. PERF_LOG .. " (" .. perf_trimmed(head.out) .. ", " .. tree .. ")")
+  local text = PERF_HEADER .. "\n"
+  for l in kept do text = text .. l .. "\n" end
+  replace(PERF_BAR, text)
 end

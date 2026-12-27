@@ -23,8 +23,7 @@ features.
 Steve, 12-26: "the one thing we absolutely need in WORKING.md is the mantra
 that "Types determine everything." We **have** to get the types correct." And: "the most important message is
 to always be thoughtful about shapes." The principles below come from
-what other OCaml compilers learned (agreed 12-26: "yes, record all nine,
-with 8 as a caution"; Steve added the tenth later that day):
+what other OCaml compilers learned (Steve 12-26):
 
 1. **A distinct type per phase.** A phase's output type holds exactly what
    that phase knows. A tree is never filled in over time: no field is an
@@ -123,6 +122,12 @@ with 8 as a caution"; Steve added the tenth later that day):
   "fancy math tricks" for fib. "Instructions" are what a backend emits (wasm
   instructions, x86 machine instructions, VM opcodes). How a change is
   measured, and what to trust, is benchmark_races/TOOLS.md.
+- **Where we lead is the bar; the repo keeps no benchmark history** (12-27:
+  "I don't want copious amounts of history in our repo. Especially for
+  benchmarks. Especially for x86, which we're winning now, I want us to just
+  say that's our bar now. We don't want to regress."). benchmark_races/perf_bar.tsv
+  holds each figure's current value, replaced in place; a change that makes
+  one worse says so in its commit, and git keeps what it was.
 - **Cruft costs more than building; nothing is pending** (12-26: "Resist
   the temptation to have "pending" at all. You vastly underestimate how
   much more costly cruft is versus building. Cruft weighs us down over and
@@ -279,8 +284,7 @@ with 8 as a caution"; Steve added the tenth later that day):
 
 ## The implementer
 
-Steve, 12-26: "I want to try to delegate the write part of arrays to a sub agent. We need to make sure they have everything they need, and then you will be responsible for the final review before I see it." It worked for fixed arrays, and Steve kept it for push and growth: "Yup, sounds good."
-
+Steve, 12-26: "I want to try to delegate the write part of arrays to a sub agent. We need to make sure they have everything they need, and then you will be responsible for the final review before I see it." 
 - **It starts only after the types note has had its cold review and Steve's answers.** The note is its contract: what the note doesn't name isn't built.
 - **Its brief gives:** the note; what to read first (this file, README.md, INFLUENCES.md, the last column's commit as a worked pattern, the layers); the box's Shale-only shell, the gate and the commands; the oracle rule (every `.out`, `.refused` and `.trap` written by reading the program, with a one-line derivation each in the report; a playground target's new first refusal found by reading its source); its limits (writes only inside kava, never commits or pushes, removes its scratch, stops and reports rather than improvising when the note is wrong or silent).
 - **Its report gives:** every file changed, the oracle derivations, every departure from the note and why, and its doubts.
@@ -288,7 +292,7 @@ Steve, 12-26: "I want to try to delegate the write part of arrays to a sub agent
 
 ## The review brief
 
-Agreed with Steve 12-26 ("We really want to get that right"), adapted from kava-compiler's brief.
+Agreed with Steve 12-26: "We really want to get that right."
 
 ### How it runs
 

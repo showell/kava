@@ -1,7 +1,7 @@
 -- benchmark_races/run_fib_race.shale: the fib race, kava against Roc, from
 -- the repository's root:
 --
---   shale benchmark_races/run_fib_race.shale              -- F(740000), kava-compiler's full size
+--   shale benchmark_races/run_fib_race.shale              -- F(740000), the full size
 --   shale benchmark_races/run_fib_race.shale n=20000      -- a quick check
 --   shale benchmark_races/run_fib_race.shale runs=3       -- three rounds
 --

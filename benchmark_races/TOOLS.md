@@ -7,7 +7,7 @@ And: "With the exception of dedicated machines (not quite ready for that yet),
 I want us to do whatever we can to have a good feel for performance. Even with
 all the caveats."
 
-## The box, as of 12-27
+## The box
 
 - A DigitalOcean droplet: a KVM guest on 2 vCPUs. `lscpu` gives family 6,
   model 85, stepping 7, which is Cascade Lake.
@@ -28,16 +28,14 @@ all the caveats."
   and TurboFan's code is used only from its next call, so a hot loop in a
   function called once stays in Liftoff. `--no-liftoff` compiles every
   function with TurboFan first: the two compilers' code at its best, the flag
-  that gave Roc a fair race there. The defaults are what a user runs. On
-  12-27 at F(300000) the two were within 3% for kava-wasm, as addInto is
-  called on every step; an A/A run under `--no-liftoff` gave 0.993.
+  that gave Roc a fair race there. The defaults are what a user runs.
 
 ## Ours (Shale)
 
 - **`run_fib_race.shale`**, which is faster: each contestant's wall and CPU
   time on CPU 1 under the timing lock, and its F(N) held to node BigInt's.
   Run it as `shale benchmark_races/run_fib_race.shale n=20000`; with no `n` it
-  runs the full size, 740000.
+  runs the full size, 740000. It prints each contestant's median.
 - **`hot_loop.shale`**, where the instructions go: a contestant under
   callgrind, its totals, its instructions a pass of the hot loop, and the hot
   code disassembled with each instruction's count and simulated
@@ -55,22 +53,22 @@ all the caveats."
   0, 4, ..., 60. The block leaves the taken jumps out, and uiCA can't see what
   they cost, so it prints how many there are: the model flatters code with
   many, as Cranelift's has.
-- **`hot_code.shale`**, the library both use: the counting under callgrind.
-- **The performance log**, `perf_log.tsv`: every figure the tools above
-  measure, one line each, with the commit and whether the tree had changes
-  (`perf_record.shale` writes it; `ab_time.shale` logs only with `label=`).
-  Read it with `shale benchmark_races/perf_trend.shale who=kava-x86` (or
-  `tool=`, or nothing for every series). Commit the log with the change it
-  measured, or after; a line from a changed tree measured code no commit holds.
+- **`hot_code.shale`**, the library hot_loop.shale and loop_cycles.shale use:
+  the counting under callgrind.
+- **The bar**, `perf_bar.tsv`: each figure the tools above measure, one
+  line per tool, contestant, N and figure, replaced in place by
+  `perf_record.shale` with the commit and whether the tree had changes. A
+  replaced figure prints what it was, so a regression shows at once. Commit it
+  with the change it measured (WORKING.md: where we lead is the bar).
 - **`ab_time.shale`**, whether a change made a build faster: two builds of one
-  contestant, `a=` and `b=` (a .wasm runs under wasmtime), alternating on
-  CPU 1, each side's median and the median of b over a. Calibrate the box's
-  noise with an A/A run, the same build on both sides: on 12-27 one gave
-  1.006, single rounds within about 6%. Steve 12-27: race each backend
-  against its past self between the first and the final race, not against
-  Roc.
-- **`fib_contestants.shale`**, the library both use: the gate first, then the
-  contestants built for an N.
+  contestant, `a=` and `b=` (a .wasm runs under `host=`), alternating on
+  CPU 1, each side's median and the median of b over a, which goes in the
+  change's commit. Calibrate the box's noise with an A/A run, the same build
+  on both sides: they come out near 1.00, single rounds within about 6%.
+  Steve 12-27: race each backend against its past self between the first and
+  the final race, not against Roc.
+- **`fib_contestants.shale`**, the library every tool uses: the gate first, then
+  the contestants built for an N, and how a .wasm runs on each host.
 - **`verify_fibonacci.js`**, the oracle: F(N) by node's BigInt.
 - **`wasm_under_node.mjs`**, the V8 host: a kava .wasm run by node's WASI.
   `fib_contestants.shale` races kava-wasm under it twice, as `kava-wasm-v8`
@@ -90,8 +88,8 @@ all the caveats."
 - **wasmtime compile** (`-o x.cwasm`) writes Cranelift's machine code as an
   ELF with one symbol for each wasm function. `wasmtime run --allow-precompiled`
   runs it, under valgrind too.
-- **uiCA** (Andreas Abel's model of Intel cores, at `build:uica/uiCA`, set up 12-27
-  with its `setup.sh` once python3.12-dev was installed) predicts a loop's
+- **uiCA** (Andreas Abel's model of Intel cores, at `build:uica/uiCA`,
+  installed by its `setup.sh`, which needs python3.12-dev) predicts a loop's
   cycles per pass on Cascade Lake (`-arch CLX`). It reports the bottleneck
   (ports, decoder, the decoded-instruction cache, dependencies) and flags
   blocks the JCC erratum keeps out of that cache. It models one straight
