@@ -53,6 +53,7 @@ type instr =
   | Add of reg * reg
   | Sub of reg * reg
   | Imul of reg * reg
+  | Cmov of condition * reg * reg
   | Add_imm of reg * int
   | Sub_imm of reg * int
   | And_imm of reg * int
@@ -186,12 +187,31 @@ and binary k integer operator =
 
 and expr next = function
   | Check.Arithmetic s -> arithmetic next s
-  | Check.Choose { condition; chosen; otherwise } ->
-      let k = next in
-      let test, next = unless (next + 1) condition (Otherwise k) in
-      let chosen, next = expr next chosen in
-      let otherwise, next = expr next otherwise in
-      (branch k test chosen otherwise, next)
+  | Check.Choose { condition; chosen; otherwise } -> (
+      match (constant chosen, constant otherwise) with
+      | Some chosen, Some otherwise -> moved next condition chosen otherwise
+      | None, (Some _ | None) | Some _, None ->
+          let k = next in
+          let test, next = unless (next + 1) condition (Otherwise k) in
+          let chosen, next = expr next chosen in
+          let otherwise, next = expr next otherwise in
+          (branch k test chosen otherwise, next))
+
+and constant = function
+  | Check.Choose _ | Check.Arithmetic (Check.Binary _) -> None
+  | Check.Arithmetic (Check.Operand o) -> (
+      match o with
+      | Check.Constant value -> Some value
+      | Check.Read _ | Check.Read_global _ | Check.Call _ | Check.Index _ | Check.Length _ -> None)
+
+and moved next (Check.Compare (relation, left, right)) chosen otherwise =
+  let integer = Check.arithmetic_integer left in
+  let left, next = arithmetic next left in
+  let right, next = arithmetic next right in
+  ( pair left right
+    @ [ Cmp (Rax, Rcx); Mov_imm (Rax, Check.value_bits otherwise); Mov_imm (Rdx, Check.value_bits chosen);
+        Cmov (holding integer relation, Rax, Rdx) ],
+    next )
 
 and branch k test chosen otherwise =
   test @ chosen @ [ Jump (Always, Joined k); Here (Otherwise k) ] @ otherwise @ [ Here (Joined k) ]
@@ -522,6 +542,17 @@ let instruction i =
         byte 0xaf;
         byte (0xc0 lor (number dst lsl 3) lor number src);
         None
+    | Cmov (condition, dst, src) -> (
+        match condition_code condition with
+        | None ->
+            register_pair 0x89 dst src;
+            None
+        | Some code ->
+            byte rex_w;
+            byte 0x0f;
+            byte (code - 0x40);
+            byte (0xc0 lor (number dst lsl 3) lor number src);
+            None)
     | Add_imm (reg, n) ->
         immediate 0 reg n;
         None
@@ -663,7 +694,7 @@ let instruction i =
 
 let here = function
   | Here label -> Some label
-  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Cmov _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Jump _ | Trap_if _ | Call _ | Ret
