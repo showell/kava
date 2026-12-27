@@ -9,12 +9,25 @@
 
 const WHO = "gate.shale"
 const OUT = "_build/gate"
-const REFUSED_EXIT = 1
-const TRAP_EXIT = 1
 
 function gate_fail(what)
   fail(WHO .. ": " .. what)
 end
+
+-- An exit status as the compiler's source states it, read through OCaml's
+-- own parser: the one top-level `let` of that name, an integer literal.
+function ocaml_status(path, name)
+  local found = {}
+  for d in ocaml_decls(path) do
+    if d.kind == "value" and d.name == name then push(found, d) end
+  end
+  if #found ~= 1 then gate_fail(path .. " has " .. #found .. " top-level lets named " .. name .. ", not one") end
+  if get(found[1], "lit", "") ~= "integer" then gate_fail(path .. "'s " .. name .. " is not an integer literal") end
+  return tonumber(found[1].value)
+end
+
+local REFUSED_EXIT = ocaml_status("compiler_driver/driver.ml", "refused_status")
+local TRAP_EXIT = ocaml_status("compiler_layers/check/check.ml", "failure_status")
 
 function ok(what)
   print("ok   " .. what)
