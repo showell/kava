@@ -4,6 +4,23 @@ What each tool answers, and how to run it, from the repository's root.
 Steve 12-27: "I would mostly distrust wall time for any real precision on
 this box." So the numbers to trust are exact counts; wall time is a sanity check.
 
+## The box, as of 12-27
+
+- A DigitalOcean droplet: a KVM guest on 2 vCPUs. `lscpu` gives family 6,
+  model 85, stepping 7, which is Cascade Lake.
+- **No hardware counters, and root wouldn't help.** `perf_event_paranoid` is 4,
+  but beyond that the guest has no CPU performance-monitoring unit:
+  `/sys/bus/event_source/devices` lists no `cpu`, and the CPU flags have no
+  `arch_perfmon`. perf would see only software events.
+- **Code layout alone can move a time by several percent.** Cascade Lake has
+  Intel's JCC erratum fix: a jump that crosses or ends on a 32-byte boundary
+  isn't served from the decoded-instruction cache. So a change that only
+  moves the code can make it faster or slower, and Cranelift's layout isn't
+  ours to choose.
+- **wasm's real target is the browser** (Steve 12-27). V8 and SpiderMonkey
+  compile it, not Cranelift. wasmtime here is a proxy: worth measuring,
+  never the final word.
+
 ## Ours (Shale)
 
 - **`run_fib_race.shale`**, which is faster: each contestant's wall and CPU
@@ -39,5 +56,18 @@ this box." So the numbers to trust are exact counts; wall time is a sanity check
 - **wasmtime compile** (`-o x.cwasm`) writes Cranelift's machine code as an
   ELF with one symbol for each wasm function. `wasmtime run --allow-precompiled`
   runs it, under valgrind too.
+- **uiCA** (Andreas Abel's model of Intel cores, at `build:uica/uiCA`, set up 12-27
+  with its `setup.sh` once python3.12-dev was installed) predicts a loop's
+  cycles per pass on Cascade Lake (`-arch CLX`). It reports the bottleneck
+  (ports, decoder, the decoded-instruction cache, dependencies) and flags
+  blocks the JCC erratum keeps out of that cache. It models one straight
+  block, so a loop with taken jumps inside is first laid out as its hot path,
+  with each check's jump turned to its not-taken form. Then `as`, `objcopy -O binary`, and
+  `python3 uiCA.py -raw -arch CLX -TPonly -alignmentOffset K` for K from 0 to 60.
+  The sweep over alignments matters more than any one number. On 12-27 it
+  showed kava-wasm's loop decoder-bound, not port-bound (the JCC erratum keeps
+  it out of the decoded-instruction cache), with the old checks swinging from
+  17.75 to 24.0 cycles a pass over alignments and the new ones from 18.0 to 18.8.
+  The steps are by hand for now.
 - **perf** is unusable: `perf_event_paranoid` is 4 on this box, so there are
   no hardware counters.
