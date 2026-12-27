@@ -32,6 +32,15 @@ all the caveats."
   function called once stays in Liftoff. `--no-liftoff` compiles every
   function with TurboFan first: the two compilers' code at its best, the flag
   that gave Roc a fair race there. The defaults are what a user runs.
+- **node's WASI can crash with a large wasm memory** (q399). Called as a V8
+  "fast API call", WASI's `fd_write` allocates; with a large wasm memory that
+  reports external memory pressure, which starts a garbage collection inside
+  the fast call, and the collector's walk of the TurboFan frame segfaults
+  (gdb: `InnerPointerToCodeCache::GetCacheEntry` under
+  `ReportExternalMemoryPressure` under `uvwasi_fd_write`). It struck about 3%
+  of runs of a program holding two million-element arrays: 6 of 200, and 0 of
+  200 with `--no-turbo-fast-api-calls`, which both V8 hosts pass. A
+  browser has its own WASI, so this is node's alone.
 
 ## Ours (Shale)
 
@@ -48,20 +57,17 @@ all the caveats."
   start, which varies a little run to run (about 0.05% at F(5000)), and its
   code lands at a new address each run, so read its hot loop's figures, which
   repeat exactly, not its total.
-- **V8's code, in the same tools.** kava-wasm-v8 and kava-wasm-v8-defaults run
-  under node with `--print-wasm-code`, which prints each function's machine
-  code, with its bytes, at the address it runs from, as V8 compiles it.
-  valgrind follows that code with `--smc-check=all`. hot_code.shale rebuilds
-  each function's bytes from the listing (xxd) and objdump reads them, so the
+- **V8's code, in the same tools.** kava-wasm-v8 and kava-wasm-v8-defaults'
   code is listed as Cranelift's is, named `wasm-function[i]` with its
-  compiler, TurboFan or Liftoff. Three things differ from wasmtime:
+  compiler, TurboFan or Liftoff; hot_code.shale's header says how it is read
+  from V8's own listing. Three things differ from wasmtime:
   - **node's own start runs more often than the race at F(5000),** so the hot
     code is taken from the code V8 listed alone. The totals are the whole
     run's, and the hot loop is a small share of them (6% at F(5000)).
   - **Under valgrind, V8's tier-up comes late.** valgrind runs one thread at a
     time, so TurboFan's background compile of a function lands late in a
-    short run. kava-wasm-v8-defaults' hot loop is then Liftoff's code (90.9
-    instructions a pass at F(5000)), though a real run reaches TurboFan:
+    short run. kava-wasm-v8-defaults' hot loop is then Liftoff's code (its
+    figures are in the bar), though a real run reaches TurboFan:
     timed, the defaults match `--no-liftoff`. So its counts study
     Liftoff's code, and kava-wasm-v8's are TurboFan's.
   - **TurboFan's loop checks the stack on every pass** (`cmp rsp,[r13-0x60]`),
@@ -88,11 +94,11 @@ all the caveats."
   on both sides: they come out near 1.00, single rounds within about 6%.
   Steve 12-27: race each backend against its past self between the first and
   the final race, not against Roc.
-- **`range_loop_two_arrays.shale`**, a range loop over one array that reads a
-  second, the shape a range loop's guard serves:
-  `kava_programs/benchmarks/range_loop_two_arrays.kava` at each size its SIZES
-  names, timed on wasmtime, V8 and x86, its sum held to the one the program
-  means: `shale benchmark_tools/range_loop_two_arrays.shale runs=3`.
+- **`time_range_loop_two_arrays.shale`**, how fast a range loop over one
+  array that reads a second runs, the shape a range loop's guard serves:
+  `kava_programs/benchmarks/range_loop_two_arrays.kava` at each size in the
+  tool's SIZES, timed as each of kava's contestants, its sum held to the one
+  the program means: `shale benchmark_tools/time_range_loop_two_arrays.shale runs=3`.
 - **The gate's frozen code.** The gate holds each benchmark's wasm module, as
   binaryen's `wasm-dis` prints it, and its x86 executable, as objdump
   disassembles it from its entry, to the program's `.wasm.code` and
@@ -101,21 +107,16 @@ all the caveats."
   want to regress performance improvements. We certainly can't trust wall
   time in gates."). The whole binary is frozen, shared runtime routines too,
   so a change to one is a reminder of every benchmark. A change fails the gate
-  with the diff's start; `shale quality_assurance/gate.shale
-  refreeze=<name>` writes the new code, and its commit says what the change
-  measured with the tools here. Roc and wall time stay out of the gate.
-- **`contestants.shale`**, the library every tool uses: the gate first, then
-  the contestants built for an N, and how a .wasm runs on each host.
+  with the diff's start; `refreeze=<name>,<name>` writes the new code (the
+  gate's header has the rule). The text is the third-party tools' too: a new
+  binaryen or binutils can change it with no change of ours, and then a
+  refreeze says so. Roc and wall time stay out of the gate.
+- **`contestants.shale`**, the library the racing, timing and counting tools
+  use: the gate first, a program's size set in its one copy (`sized`), a
+  kava program compiled (`kava_compiled`), how a .wasm runs on each host,
+  a kava program's contestants on each engine, and the fib race's, Roc's
+  added.
 - **`verify_fibonacci.js`**, the oracle: F(N) by node's BigInt.
-- **node's WASI can crash with a large wasm memory** (q399). Called as a V8
-  "fast API call", WASI's `fd_write` allocates; with a large wasm memory that
-  reports external memory pressure, which starts a garbage collection inside
-  the fast call, and the collector's walk of the TurboFan frame segfaults
-  (gdb: `InnerPointerToCodeCache::GetCacheEntry` under
-  `ReportExternalMemoryPressure` under `uvwasi_fd_write`). It struck about 3%
-  of runs of a program holding two million-element arrays: 6 of 200, and 0 of
-  200 with `--no-turbo-fast-api-calls`, which both V8 hosts now pass. A
-  browser has its own WASI, so this is node's alone.
 - **`wasm_under_node.mjs`**, the V8 host: a kava .wasm run by node's WASI.
   `contestants.shale` races kava-wasm under it twice, as `kava-wasm-v8`
   (`--no-liftoff`) and `kava-wasm-v8-defaults`, and `ab_time.shale host=v8`
@@ -132,9 +133,12 @@ all the caveats."
   (`-b binary -m i386:x86-64 --adjust-vma=`).
 - **node's `--print-wasm-code`** (V8's own disassembler, in node's release
   build): each wasm function's machine code as V8 compiles it, with its
-  address and bytes, and the compiler that made it. `--print-wasm-code-function-index=i`
-  prints one function. With `--smc-check=all`, valgrind follows JIT code.
+  address and bytes, and the compiler that made it. With `--smc-check=all`,
+  valgrind follows JIT code.
 - **xxd** (`-r -p`): hex back into bytes, for objdump.
+- **binaryen's `wasm-dis`** (in the opam switch's bin): a benchmark's wasm
+  module as text, for the gate's frozen code; `sha256sum` heads the frozen
+  x86 text with the executable's hash.
 - **wasmtime compile** (`-o x.cwasm`) writes Cranelift's machine code as an
   ELF with one symbol for each wasm function. `wasmtime run --allow-precompiled`
   runs it, under valgrind too.

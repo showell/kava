@@ -86,13 +86,14 @@ what other OCaml compilers learned (Steve 12-26):
   operand, argument, array_expr, arithmetic, expr, comparison, step, looped,
   statement, top. A walk answers one question. A second walk answering a
   question another already answers is the smell. A helper that reads one
-  node, or a node's last step, takes no `Walk_` name.
+  node, or a node's last step, takes no `Walk_` name, and nor does a fold
+  over a block's statements and its loops' items that never reaches an
+  expression (counting the locals a body binds, say).
 - **kava's arrays never gain pop** (12-27: "I'll make the ruling now that
   kava-native arrays will never gain pop. When we need special data
   structures like deques, we will write them without sugar."). A length only
   grows, so a fact about an index that holds before a loop's first pass holds
   on every pass: the range proof and a range loop's guard both rest on it.
-
 - **A fresh start, built in columns from day one** (12-26). kava-compiler
   carried too much debt to keep building on ("The amount of debt in
   kava-compiler is just too overwhelming and confusing"), so kava starts

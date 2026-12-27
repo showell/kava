@@ -22,7 +22,7 @@ const OUT = "_build/gate"
 const BENCHMARKS = "kava_programs/benchmarks"
 
 -- refreeze=<name>,<name>: the benchmarks whose frozen code this run writes.
-function named(text)
+function refreeze_names(text)
   local names = {}
   for name in split(text, ",") do
     if trim(name) ~= "" then names[trim(name)] = true end
@@ -30,7 +30,7 @@ function named(text)
   return names
 end
 
-const REFREEZE = named(arg("refreeze", ""))
+const REFREEZE = refreeze_names(arg("refreeze", ""))
 
 function gate_fail(what)
   fail(WHO .. ": " .. what)

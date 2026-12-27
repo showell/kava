@@ -42,14 +42,34 @@
 const SECRET = "keys:prod-ssh"
 const NAME = "kava.lynrummy.com"
 const URL = "https://kava.lynrummy.com"
-const DIR = "/srv/kava-site"
-const PAGE_DIR = DIR .. "/playground"
 const BLOCK = "kava.lynrummy.com.caddy"
 const PAGE = "_build/playground_site"
-const SSH_E = "ssh -o BatchMode=yes -o LogLevel=QUIET"
+const SSH_OPTS = {"-o", "BatchMode=yes", "-o", "LogLevel=QUIET"}
+const SSH_E = "ssh " .. join(SSH_OPTS, " ")
 
 function refuse(why)
   fail("deploy: " .. why)
+end
+
+-- What the site block says, so the block is its one home: the folder the
+-- site serves, and the name its access_log import gives its log.
+function block_says(pattern, what)
+  if not exists("quality_assurance/gate.shale") or not exists("ops/" .. BLOCK) then refuse("run it from kava's root") end
+  local m = re_find(read("ops/" .. BLOCK), pattern)
+  if m == nil then refuse("ops/" .. BLOCK .. " names no " .. what) end
+  return m.group
+end
+
+const DIR = block_says("root \\* (/[a-z0-9/_-]+)", "root")
+const PAGE_DIR = DIR .. "/playground"
+const ACCESS_LOG = "/var/log/caddy/" .. block_says("import access_log ([a-z0-9_-]+)", "access_log import") .. "-access.log"
+
+function with_ssh_opts(head, tail)
+  local argv = {}
+  for a in head do push(argv, a) end
+  for a in SSH_OPTS do push(argv, a) end
+  for a in tail do push(argv, a) end
+  return argv
 end
 
 function to_prod(o)
@@ -59,7 +79,7 @@ function to_prod(o)
 end
 
 function on_prod(cmd, o)
-  return run({"ssh", "-o", "BatchMode=yes", "-o", "LogLevel=QUIET", "<secret PROD>", cmd}, to_prod(o))
+  return run(with_ssh_opts({"ssh"}, {"<secret PROD>", cmd}), to_prod(o))
 end
 
 function ssh_said(r, what)
@@ -104,8 +124,6 @@ function lines_missing(a, b)
   sort(out)
   return out
 end
-
-if not exists("quality_assurance/gate.shale") or not exists("ops/" .. BLOCK) then refuse("run it from kava's root") end
 
 -- 1. A clean tree, the gate, the push.
 local dirty = git_status(".")
@@ -180,21 +198,20 @@ print(#files .. " files on prod, each the page's, and no link")
 -- 5. The site block, installed only when it changed (cmp exits 2 on a file
 -- that is not there, so a first deploy's counts as changed).
 local block_text = read("ops/" .. BLOCK)
-local same = run({"ssh", "-o", "BatchMode=yes", "-o", "LogLevel=QUIET", "<secret PROD>", "cmp -s - /etc/caddy/sites/" .. BLOCK},
-  to_prod({timeout_ms = 60000, tail = 20, stdin = block_text}))
+local same = on_prod("cmp -s - /etc/caddy/sites/" .. BLOCK, {timeout_ms = 60000, tail = 20, stdin = block_text})
 if get(same, "code", -1) == 255 then refuse(ssh_said(same, "comparing the site block")) end
 if get(same, "code", -1) == 0 then
   print("the site block is unchanged")
 else
   print("installing the site block")
-  local cp = run({"scp", "-q", "-O", "-o", "BatchMode=yes", "-o", "LogLevel=QUIET", "ops/" .. BLOCK, "<secret PROD>:/tmp/" .. BLOCK},
+  local cp = run(with_ssh_opts({"scp", "-q", "-O"}, {"ops/" .. BLOCK, "<secret PROD>:/tmp/" .. BLOCK}),
     to_prod({timeout_ms = 120000, tail = 20}))
   if get(cp, "code", -1) ~= 0 then refuse("scp of ops/" .. BLOCK .. " to prod's /tmp exited " .. get(cp, "code", -1) .. ": " .. trim(cp.out)) end
   local B = "/etc/caddy/sites/" .. BLOCK
   local T = "/tmp/" .. BLOCK
   must_on_prod("set -e\n"
     .. "sudo install -d -m 755 /etc/caddy/sites\n"
-    .. "[ -f /var/log/caddy/kava-access.log ] || sudo install -o caddy -g caddy -m 640 /dev/null /var/log/caddy/kava-access.log\n"
+    .. "[ -f " .. ACCESS_LOG .. " ] || sudo install -o caddy -g caddy -m 640 /dev/null " .. ACCESS_LOG .. "\n"
     .. "[ -f " .. B .. " ] && sudo cp " .. B .. " " .. T .. ".old || sudo rm -f " .. T .. ".old\n"
     .. "sudo install -m 644 " .. T .. " " .. B .. "\n"
     .. "if ! sudo caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile >" .. T .. ".validate 2>&1; then\n"

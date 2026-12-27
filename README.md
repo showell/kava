@@ -29,7 +29,8 @@ targets: x86-64 executables, wasm, and kava's own VM.
   under node and assembles the page in `_build/playground_site/`. Each
   program in `kava_programs/playground/` starts with a `// <title>` line.
 - Building needs the opam switch the gate names (dune 3.17 or later,
-  wasm_of_ocaml, js_of_ocaml), wasmtime and node.
+  wasm_of_ocaml, js_of_ocaml, binaryen), wasmtime and node; the gate's
+  frozen benchmark code also needs objdump, readelf and sha256sum.
 - `quality_assurance/`: `gate.shale`, the one gate every commit passes:
   `shale quality_assurance/gate.shale`. Each `ok` line it prints names one
   thing it holds.

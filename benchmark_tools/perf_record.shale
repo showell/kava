@@ -4,11 +4,11 @@
 -- perf_record(tool, who, n, figures) sets each figure in
 -- benchmark_tools/perf_bar.tsv, one line per tool, contestant, n and figure,
 -- n the size the tool ran (F(n) for the fib race's tools, the arrays' length
--- for range_loop_two_arrays.shale): the commit (HEAD's short hash), whether the tree had changes beyond
+-- for time_range_loop_two_arrays.shale): the commit (HEAD's short hash), whether the tree had changes beyond
 -- the bar itself ("clean" or "changed"), and the value. A figure already
 -- there is replaced, and what it was is printed beside what it is, so a
 -- regression shows at once. Where we lead is the bar (WORKING.md); git keeps
--- what it was. hot_loop.shale, loop_cycles.shale, run_fib_race.shale and range_loop_two_arrays.shale
+-- what it was. hot_loop.shale, loop_cycles.shale, run_fib_race.shale and time_range_loop_two_arrays.shale
 -- call it.
 
 const PERF_BAR = "benchmark_tools/perf_bar.tsv"
