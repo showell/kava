@@ -188,7 +188,7 @@ and binary k integer operator =
 and expr next = function
   | Check.Arithmetic s -> arithmetic next s
   | Check.Choose { condition; chosen; otherwise } -> (
-      match (constant chosen, constant otherwise) with
+      match (Check.as_constant chosen, Check.as_constant otherwise) with
       | Some chosen, Some otherwise -> moved next condition chosen otherwise
       | None, (Some _ | None) | Some _, None ->
           let k = next in
@@ -196,13 +196,6 @@ and expr next = function
           let chosen, next = expr next chosen in
           let otherwise, next = expr next otherwise in
           (branch k test chosen otherwise, next))
-
-and constant = function
-  | Check.Choose _ | Check.Arithmetic (Check.Binary _) -> None
-  | Check.Arithmetic (Check.Operand o) -> (
-      match o with
-      | Check.Constant value -> Some value
-      | Check.Read _ | Check.Read_global _ | Check.Call _ | Check.Index _ | Check.Length _ -> None)
 
 and moved next (Check.Compare (relation, left, right)) chosen otherwise =
   let integer = Check.arithmetic_integer left in

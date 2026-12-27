@@ -319,6 +319,13 @@ and expr_integer = function
   | Arithmetic s -> arithmetic_integer s
   | Choose { condition = _; chosen; otherwise = _ } -> expr_integer chosen
 
+let as_constant = function
+  | Choose _ | Arithmetic (Binary _) -> None
+  | Arithmetic (Operand o) -> (
+      match o with
+      | Constant value -> Some value
+      | Read _ | Read_global _ | Call _ | Index _ | Length _ -> None)
+
 type kind = Integer_kind | Array_kind
 
 type refusal =

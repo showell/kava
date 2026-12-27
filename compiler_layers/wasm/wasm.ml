@@ -218,8 +218,11 @@ and arithmetic a = function
 
 and expr a = function
   | Check.Arithmetic s -> arithmetic a s
-  | Check.Choose { condition; chosen; otherwise } ->
-      comparison a condition @ [ If_i64 (expr a chosen, expr a otherwise) ]
+  | Check.Choose { condition; chosen; otherwise } -> (
+      match (Check.as_constant chosen, Check.as_constant otherwise) with
+      | Some chosen, Some otherwise ->
+          [ I64_const (Check.value_bits chosen); I64_const (Check.value_bits otherwise) ] @ comparison a condition @ [ Select ]
+      | None, (Some _ | None) | Some _, None -> comparison a condition @ [ If_i64 (expr a chosen, expr a otherwise) ])
 
 and comparison a (Check.Compare (relation, left, right)) =
   arithmetic a left @ arithmetic a right @ [ test (Check.arithmetic_integer left) relation ]

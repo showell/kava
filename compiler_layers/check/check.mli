@@ -137,6 +137,7 @@ val expect_message : position -> relation -> piece list
 val depth_limit : int
 val arithmetic_integer : arithmetic -> integer
 val expr_integer : expr -> integer
+val as_constant : expr -> value option
 
 type kind = Integer_kind | Array_kind
 
