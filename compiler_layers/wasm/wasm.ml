@@ -123,6 +123,9 @@ let binary a integer operator =
     [ Local_get result; I64_const (Check.value_bits (Check.least integer)); I64_lt_s;
       Local_get result; I64_const (Check.value_bits (Check.largest integer)); I64_gt_s; I32_or; when_true overflow ]
   in
+  let unsigned_narrow =
+    [ Local_get result; I64_const (Check.value_bits (Check.largest integer)); I64_gt_u; when_true overflow ]
+  in
   let body =
     match (integer, operator) with
     | Check.I64, Check.Add -> computed I64_add @ signed_wrap add_overflow
@@ -154,9 +157,9 @@ let binary a integer operator =
     | Check.U64, Check.Add -> computed I64_add @ [ Local_get result; Local_get a; I64_lt_u; when_true overflow ]
     | Check.U64, Check.Subtract -> computed I64_sub @ [ Local_get a; Local_get b; I64_lt_u; when_true overflow ]
     | Check.U64, Check.Multiply -> computed I64_mul @ divides_back I64_div_u
-    | (Check.U8 | Check.U32), Check.Add -> computed I64_add @ narrow
-    | (Check.U8 | Check.U32), Check.Subtract -> computed I64_sub @ narrow
-    | (Check.U8 | Check.U32), Check.Multiply -> computed I64_mul @ narrow
+    | (Check.U8 | Check.U32), Check.Add -> computed I64_add @ unsigned_narrow
+    | (Check.U8 | Check.U32), Check.Subtract -> computed I64_sub @ unsigned_narrow
+    | (Check.U8 | Check.U32), Check.Multiply -> computed I64_mul @ unsigned_narrow
     | (Check.U8 | Check.U32 | Check.U64), Check.Divide -> nonzero @ computed I64_div_u
     | (Check.U8 | Check.U32 | Check.U64), Check.Remainder -> nonzero @ computed I64_rem_u
   in
