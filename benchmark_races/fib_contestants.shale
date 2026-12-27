@@ -70,3 +70,13 @@ function fib_contestants(n, dir)
     {name = "roc", argv = {roc, "" .. n}, want = "race: Roc's contestant", image = roc, listing = "elf"},
   }
 end
+
+-- The contestant named who, built for F(n) in dir.
+function fib_contestant(n, dir, who)
+  local names = ""
+  for c in fib_contestants(n, dir) do
+    if c.name == who then return c end
+    names = names .. " " .. c.name
+  end
+  fib_fail("who=" .. who .. ": one of" .. names)
+end

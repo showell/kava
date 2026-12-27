@@ -1,0 +1,189 @@
+-- budget: steps=400000000 arena_bytes=268435456
+-- benchmark_races/loop_cycles.shale: uiCA's model of a contestant's hot loop
+-- on this box's Cascade Lake, from the repository's root:
+--
+--   shale benchmark_races/loop_cycles.shale                  -- kava-x86 at F(5000)
+--   shale benchmark_races/loop_cycles.shale who=kava-wasm    -- Cranelift's code
+--   shale benchmark_races/loop_cycles.shale who=roc
+--
+-- It takes hot_code.shale's hot code and lays the loop out as one straight
+-- block, as uiCA models one: from the loop's top, the hottest instruction
+-- first in memory, it follows the code as a pass runs it. A conditional jump
+-- falls through when the instruction after it runs at least half as often as
+-- it does; otherwise it is taken, and is written inverted, to cold, so the
+-- block goes on at its target. Every jump the block keeps goes to cold,
+-- never taken. An unconditional jump is followed and dropped; the jump back
+-- to the top ends the block. A call on the way stops it: uiCA models no
+-- call. The taken jumps it leaves out are counted, as the model can't see
+-- what they cost. Then `as` and `objcopy` give the block's bytes, and uiCA
+-- (build:uica/uiCA, TOOLS.md) gives its report at alignment 0 and its cycles
+-- a pass at every alignment, which matter more than any one of them (the JCC
+-- erratum).
+
+use("./fib_contestants.shale")
+use("./hot_code.shale")
+
+const WHO_CYCLES = "loop_cycles.shale"
+const CYCLES_DIR = "_build/loop_cycles"
+const UICA = "build:uica/uiCA"
+const INVERSE = {je = "jne", jne = "je", jz = "jnz", jnz = "jz", jl = "jge", jge = "jl", jle = "jg", jg = "jle", jb = "jae", jae = "jb", jbe = "ja", ja = "jbe", js = "jns", jns = "js", jo = "jno", jno = "jo", jp = "jnp", jnp = "jp"}
+
+function cycles_fail(what)
+  fail(WHO_CYCLES .. ": " .. what)
+end
+
+function trimmed(s)
+  local t = s
+  while #t > 0 and (sub(t, #t, #t) == " " or sub(t, #t, #t) == "\t" or sub(t, #t, #t) == "\n") do t = sub(t, 1, #t - 1) end
+  return t
+end
+
+-- uiCA's cycles, a decimal like "14.60", in hundredths.
+function hundredths(text)
+  local parts = split(text, ".")
+  local frac = "00"
+  if #parts > 1 then frac = sub(parts[2] .. "00", 1, 2) end
+  return tonumber(parts[1]) * 100 + tonumber(frac)
+end
+
+function decimal(h)
+  local f = "" .. (h % 100)
+  if #f < 2 then f = "0" .. f end
+  return (h // 100) .. "." .. f
+end
+
+-- An instruction as objdump prints it, as gas reads it: no # comment, no <symbol>.
+function assembly_of(text)
+  local t = text
+  local hash = find(t, "#")
+  if hash ~= nil then t = sub(t, 1, hash - 1) end
+  local angle = find(t, "<")
+  if angle ~= nil then t = sub(t, 1, angle - 1) end
+  return trimmed(t)
+end
+
+function mnemonic_of(text)
+  local m = re_find(text, "^(\\S+)")
+  if m == nil then return "" end
+  return m.groups[1]
+end
+
+-- A jump's target, the image's address objdump prints, as the run's.
+function target_of(hot, text)
+  local m = re_find(text, "^\\S+\\s+(0x)?([0-9a-f]+)")
+  if m == nil then cycles_fail("no target in: " .. text) end
+  return to_run(hot, hex_value(m.groups[2]))
+end
+
+local who = arg("who", "kava-x86")
+local n = arg("n", 5000)
+local hot = hot_code(fib_contestant(n, HOT_DIR, who), n, 2)
+
+local by_at = {}
+local start = nil
+for r in hot.ranges do
+  for k = 1, #r.instructions do
+    local i = r.instructions[k]
+    local next_at = r.after
+    local next_ir = r.after_ir
+    if k < #r.instructions then
+      next_at = r.instructions[k + 1].at
+      next_ir = r.instructions[k + 1].ir
+    end
+    by_at["" .. i.at] = {at = i.at, ir = i.ir, text = i.text, next_at = next_at, next_ir = next_ir}
+    if i.ir == hot.hottest and start == nil then start = i.at end
+  end
+end
+if start == nil then cycles_fail("no instruction runs as often as the hottest") end
+
+local block = {}
+local shown = {}
+local taken = 0
+local at = start
+local ended = false
+local seen = {}
+while not ended do
+  if not has_key(by_at, "" .. at) then cycles_fail("the pass runs into " .. hex_text(at) .. ", outside the hot code") end
+  if has_key(seen, "" .. at) then cycles_fail("the pass loops at " .. hex_text(at) .. " without reaching the top") end
+  seen["" .. at] = true
+  local i = by_at["" .. at]
+  local text = assembly_of(i.text)
+  local op = mnemonic_of(text)
+  if op == "call" then cycles_fail("a call at " .. hex_text(at) .. ": uiCA models no call") end
+  if op == "jmp" then
+    local to = target_of(hot, text)
+    if to == start then
+      push(block, "jmp top")
+      push(shown, hex_text(at) .. ":  jmp top")
+      ended = true
+    else
+      push(shown, hex_text(at) .. ":  (followed) " .. text)
+      taken = taken + 1
+      at = to
+    end
+  elseif has_key(INVERSE, op) then
+    local to = target_of(hot, text)
+    if to == start then
+      push(block, op .. " top")
+      push(shown, hex_text(at) .. ":  " .. op .. " top")
+      ended = true
+    elseif i.next_ir * 2 >= i.ir then
+      push(block, op .. " cold")
+      push(shown, hex_text(at) .. ":  " .. op .. " cold")
+      at = i.next_at
+    else
+      push(block, INVERSE[op] .. " cold")
+      push(shown, hex_text(at) .. ":  " .. INVERSE[op] .. " cold  (inverted: taken to " .. hex_text(to) .. ")")
+      taken = taken + 1
+      at = to
+    end
+  else
+    push(block, text)
+    push(shown, hex_text(at) .. ":  " .. text)
+    at = i.next_at
+  end
+  if not ended and at == start then
+    push(block, "jmp top")
+    push(shown, "(falls into the top):  jmp top")
+    ended = true
+  end
+end
+
+mkdir(CYCLES_DIR)
+local base = CYCLES_DIR .. "/" .. who
+local source = ".intel_syntax noprefix\n.text\ntop:\n"
+for line in block do source = source .. "  " .. line .. "\n" end
+source = source .. "cold:\n  nop\n"
+replace(base .. ".s", source)
+local a = run({"as", "--64", "-o", base .. ".o", base .. ".s"}, {timeout_ms = 10000, tail = 20, want = "loop_cycles: assemble the straight block"})
+if a.code ~= 0 then cycles_fail("as: " .. a.out) end
+local o = run({"objcopy", "-O", "binary", "-j", ".text", base .. ".o", base .. ".bin"}, {timeout_ms = 10000, tail = 20, want = "loop_cycles: the block's bytes"})
+if o.code ~= 0 then cycles_fail("objcopy: " .. o.out) end
+local bin = real("repos:kava") .. "/" .. base .. ".bin"
+
+print(who .. " at F(" .. n .. "): the hot loop as one straight block, " .. #block .. " instructions (" .. base .. ".s)")
+for s in shown do print("  " .. s) end
+print("taken jumps a pass that the block leaves out: " .. taken .. " (each costs the front end a redirect that uiCA doesn't see, so the model flatters code with many)")
+local report = run({"python3", "uiCA.py", "-raw", "-arch", "CLX", bin}, {cwd = UICA, timeout_ms = 300000, whole = 400000, want = "loop_cycles: uiCA models the block on Cascade Lake"})
+if report.code ~= 0 then cycles_fail("uiCA: " .. report.out) end
+print("")
+print("uiCA at alignment 0 (`python3 uiCA.py -raw -arch CLX " .. bin .. "` in " .. UICA .. " gives its table):")
+for l in lines(report.out) do
+  if find(l, "\xe2\x94\x8c") ~= nil then break end
+  if trimmed(l) ~= "" and sub(l, 1, 4) ~= "J - " and sub(l, 1, 4) ~= "M - " then print("  " .. l) end
+end
+local lowest = nil
+local highest = nil
+local row = ""
+for j = 0, 15 do
+  local k = j * 4
+  local tp = run({"python3", "uiCA.py", "-raw", "-arch", "CLX", "-TPonly", "-alignmentOffset", "" .. k, bin}, {cwd = UICA, timeout_ms = 300000, whole = 2000, want = "loop_cycles: uiCA at one alignment"})
+  if tp.code ~= 0 then cycles_fail("uiCA at alignment " .. k .. ": " .. tp.out) end
+  local c = trimmed(tp.out)
+  row = row .. "  " .. k .. ": " .. c
+  local v = hundredths(c)
+  if lowest == nil or v < lowest then lowest = v end
+  if highest == nil or v > highest then highest = v end
+end
+print("uiCA's cycles a pass at the alignments 0, 4, ..., 60: " .. decimal(lowest) .. " to " .. decimal(highest))
+print(row)

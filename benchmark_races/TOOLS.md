@@ -47,6 +47,15 @@ all the caveats."
   start, which varies a little run to run (about 0.05% at F(5000)), and its
   code lands at a new address each run, so read its hot loop's figures, which
   repeat exactly, not its total.
+- **`loop_cycles.shale`**, what the hot loop costs a pass on this CPU, by
+  uiCA's model: `shale benchmark_races/loop_cycles.shale who=kava-x86|kava-wasm|roc`.
+  It lays the hot loop out as one straight block, as a pass runs it (each
+  taken jump followed, a check's jump inverted to fall through), then prints
+  uiCA's throughput and bottlenecks and its cycles a pass at the alignments
+  0, 4, ..., 60. The block leaves the taken jumps out, and uiCA can't see what
+  they cost, so it prints how many there are: the model flatters code with
+  many, as Cranelift's has.
+- **`hot_code.shale`**, the library both use: the counting under callgrind.
 - **`ab_time.shale`**, whether a change made a build faster: two builds of one
   contestant, `a=` and `b=` (a .wasm runs under wasmtime), alternating on
   CPU 1, each side's median and the median of b over a. Calibrate the box's
@@ -80,9 +89,6 @@ all the caveats."
   cycles per pass on Cascade Lake (`-arch CLX`). It reports the bottleneck
   (ports, decoder, the decoded-instruction cache, dependencies) and flags
   blocks the JCC erratum keeps out of that cache. It models one straight
-  block, so a loop with taken jumps inside is first laid out as its hot path,
-  with each check's jump turned to its not-taken form. Then `as`, `objcopy -O binary`, and
-  `python3 uiCA.py -raw -arch CLX -TPonly -alignmentOffset K` for K from 0 to 60
-  in steps of 4. The sweep over alignments matters more than any one number;
-  what it showed for a loop belongs in the commit that changed that loop.
-  The steps are by hand for now.
+  block; `loop_cycles.shale` lays the loop out as one. The sweep over
+  alignments matters more than any one number; what it showed for a loop
+  belongs in the commit that changed that loop.
