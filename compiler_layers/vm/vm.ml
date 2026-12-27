@@ -17,8 +17,9 @@ type op =
   | Divide of number
   | Remainder of Check.integer
   | Sqrt
-  | F64_of of Check.integer
+  | To_f64 of Check.integer
   | Round_to_i64
+  | Negate of number
   | Print of { number : number; ending : Check.ending }
   | Call of int
   | Return
@@ -81,9 +82,10 @@ let rec operand : type k. k Check.operand -> op list = function
   | Check.Constant value -> [ Constant (Check.value_bits value) ]
   | Check.F64_constant f -> [ Constant (Check.F64.bits f) ]
   | Check.To_f64 argument -> (
-      expr argument @ match Check.expr_scalar argument with Check.Integer_scalar integer -> [ F64_of integer ])
+      expr argument @ match Check.expr_scalar argument with Check.Integer_scalar integer -> [ To_f64 integer ])
   | Check.Widened { argument; wider = _ } -> expr argument
   | Check.Rounded_to_i64 argument -> expr argument @ [ Round_to_i64 ]
+  | Check.Negate negated -> operand negated @ [ Negate (number_of (Check.operand_scalar negated)) ]
   | Check.Sqrt argument -> expr argument @ [ Sqrt ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
@@ -217,8 +219,9 @@ type opcode =
   | Op_divide
   | Op_remainder
   | Op_sqrt
-  | Op_f64_of
+  | Op_to_f64
   | Op_round_to_i64
+  | Op_negate
   | Op_print
   | Op_call
   | Op_return
@@ -244,8 +247,9 @@ let opcode = function
   | Divide _ -> Op_divide
   | Remainder _ -> Op_remainder
   | Sqrt -> Op_sqrt
-  | F64_of _ -> Op_f64_of
+  | To_f64 _ -> Op_to_f64
   | Round_to_i64 -> Op_round_to_i64
+  | Negate _ -> Op_negate
   | Print _ -> Op_print
   | Call _ -> Op_call
   | Return -> Op_return
@@ -271,8 +275,9 @@ let opcode_byte = function
   | Op_divide -> '\011'
   | Op_remainder -> '\012'
   | Op_sqrt -> '\023'
-  | Op_f64_of -> '\024'
+  | Op_to_f64 -> '\024'
   | Op_round_to_i64 -> '\025'
+  | Op_negate -> '\026'
   | Op_print -> '\005'
   | Op_call -> '\007'
   | Op_return -> '\014'
@@ -297,9 +302,10 @@ let opcode_after = function
   | Op_multiply -> Some Op_divide
   | Op_divide -> Some Op_remainder
   | Op_remainder -> Some Op_sqrt
-  | Op_sqrt -> Some Op_f64_of
-  | Op_f64_of -> Some Op_round_to_i64
-  | Op_round_to_i64 -> Some Op_print
+  | Op_sqrt -> Some Op_to_f64
+  | Op_to_f64 -> Some Op_round_to_i64
+  | Op_round_to_i64 -> Some Op_negate
+  | Op_negate -> Some Op_print
   | Op_print -> Some Op_call
   | Op_call -> Some Op_return
   | Op_return -> Some Op_leave
@@ -325,8 +331,8 @@ let rec encode_ops bytes ops =
           u32 bytes index;
           u32 bytes count
       | Index_array | Store_index | Array_length | Push_array | Return | Leave -> ()
-      | Add n | Subtract n | Multiply n | Divide n -> Buffer.add_char bytes (number_byte n)
-      | Remainder w | F64_of w -> Buffer.add_char bytes (type_byte w)
+      | Add n | Subtract n | Multiply n | Divide n | Negate n -> Buffer.add_char bytes (number_byte n)
+      | Remainder w | To_f64 w -> Buffer.add_char bytes (type_byte w)
       | Sqrt | Round_to_i64 -> ()
       | Print { number; ending } ->
           Buffer.add_char bytes (number_byte number);
@@ -443,7 +449,8 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
         | Divide (Integer_number (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) | F64_number)
         | Remainder (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
             if depth >= 2 then Some (Falls (depth - 1)) else None
-        | Sqrt | Round_to_i64 | F64_of (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
+        | Sqrt | Round_to_i64 | To_f64 (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
+        | Negate (Integer_number (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) | F64_number) ->
             if depth >= 1 then Some (Falls depth) else None
         | Print
             {
@@ -538,7 +545,8 @@ let read bytes =
       | Some Op_remainder -> sized (fun w -> Remainder w)
       | Some Op_sqrt -> ops (i + 1) stop (Sqrt :: acc)
       | Some Op_round_to_i64 -> ops (i + 1) stop (Round_to_i64 :: acc)
-      | Some Op_f64_of -> sized (fun w -> F64_of w)
+      | Some Op_negate -> numbered (fun n -> Negate n)
+      | Some Op_to_f64 -> sized (fun w -> To_f64 w)
       | Some Op_call -> indexed (fun n -> Call n)
       | Some Op_return -> ops (i + 1) stop (Return :: acc)
       | Some Op_leave -> ops (i + 1) stop (Leave :: acc)
@@ -726,7 +734,7 @@ let nearest_i64 value =
   if nearest >= -9223372036854775808.0 && nearest < 9223372036854775808.0 then Int64.of_float nearest
   else raise (Trap Check.No_nearest_i64)
 
-let f64_of integer value =
+let to_f64 integer value =
   match integer with
   | Check.U64 when Int64.compare value 0L < 0 ->
       let halved = Int64.logor (Int64.shift_right_logical value 1) (Int64.logand value 1L) in
@@ -804,8 +812,10 @@ let execute { functions; main; globals; arrays } =
     | Divide F64_number -> binary stack (f64 ( /. ))
     | Remainder integer -> binary stack (remainder integer)
     | Sqrt -> ( match stack with value :: stack -> Int64.bits_of_float (Float.sqrt (Int64.float_of_bits value)) :: stack | [] -> stuck ())
-    | F64_of integer -> ( match stack with value :: stack -> f64_of integer value :: stack | [] -> stuck ())
+    | To_f64 integer -> ( match stack with value :: stack -> to_f64 integer value :: stack | [] -> stuck ())
     | Round_to_i64 -> ( match stack with value :: stack -> nearest_i64 value :: stack | [] -> stuck ())
+    | Negate (Integer_number integer) -> ( match stack with value :: stack -> subtract integer 0L value :: stack | [] -> stuck ())
+    | Negate F64_number -> ( match stack with value :: stack -> Int64.logxor value Int64.min_int :: stack | [] -> stuck ())
     | Print { number; ending } -> (
         match stack with
         | value :: stack ->

@@ -126,6 +126,7 @@ type _ operand =
   | To_f64 : integer_valued expr -> f64_valued operand
   | Widened : { argument : integer_valued expr; wider : integer } -> integer_valued operand
   | Rounded_to_i64 : f64_valued expr -> integer_valued operand
+  | Negate : 'k operand -> 'k operand
 and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
 and _ array_expr =
   | Held : 'k held -> 'k array_expr
@@ -193,6 +194,7 @@ val trap_status : trap -> int
 val failure_status : int
 val expect_message : position -> relation -> piece list
 val depth_limit : int
+val operand_scalar : 'k operand -> 'k scalar
 val arithmetic_scalar : 'k arithmetic -> 'k scalar
 val expr_scalar : 'k expr -> 'k scalar
 val as_constant : 'k expr -> Int64.t option
@@ -211,6 +213,8 @@ type refusal =
   | Never_assigned of Parse.name
   | Type_mismatch of { at : Parse.name; wanted : some_scalar; found : some_scalar }
   | Literal_too_large of { at : Parse.position; integer : integer }
+  | Literal_too_small of { at : Parse.position; integer : integer }
+  | Unsigned_negation of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
   | Zero_divisor of Parse.position
   | Argument_count of { at : Parse.name; wanted : int; found : int }

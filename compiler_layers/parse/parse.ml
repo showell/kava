@@ -57,6 +57,7 @@ type call = { callee : name; arguments : expr list }
 and operand =
   | Integer of { value : Magnitude.t; at : position }
   | F64_literal of { value : F64.t; at : position }
+  | Negated of { at : position; operand : operand }
   | Variable of name
   | Call of call
   | Index of { array : name; index : arithmetic }
@@ -218,6 +219,9 @@ let rec operand end_at tokens =
   match token.Lex.kind with
   | Lex.Integer value -> Ok (Integer { value = Magnitude.of_lex value; at = token.Lex.at }, rest)
   | Lex.F64_literal value -> Ok (F64_literal { value = F64.of_lex value; at = token.Lex.at }, rest)
+  | Lex.Punctuation Lex.Minus ->
+      let* negated, rest = operand end_at rest in
+      Ok (Negated { at = token.Lex.at; operand = negated }, rest)
   | Lex.Name spelling -> (
       let named = { spelling; at = token.Lex.at } in
       match continuation rest with
@@ -240,7 +244,7 @@ let rec operand end_at tokens =
   | Lex.Punctuation Lex.Open_bracket -> Error (Array_literal_here token.Lex.at)
   | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else | Lex.Expect | Lex.Void | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word | Lex.F64_word)
   | Lex.Punctuation
-      ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal | Lex.Greater
+      ( Lex.Equals | Lex.Plus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal | Lex.Greater
       | Lex.Greater_equal | Lex.Double_equal | Lex.Not_equal | Lex.Question | Lex.Colon | Lex.Semicolon | Lex.Comma
       | Lex.Open_paren | Lex.Close_paren | Lex.Open_brace | Lex.Close_brace | Lex.Close_bracket | Lex.Dot ) ->
       Error (Unexpected token)

@@ -3,7 +3,7 @@
 const U8_LARGEST: u8 = 255;
 const U32_LARGEST: u32 = 4294967295;
 const I32_LARGEST: i32 = 2147483647;
-const I32_LEAST: i32 = 0 - I32_LARGEST - 1;
+const I32_LEAST: i32 = -2147483648;
 print_line(to_u32(U8_LARGEST));
 print_line(to_u64(U8_LARGEST));
 print_line(to_i32(U8_LARGEST));

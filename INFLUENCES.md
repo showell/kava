@@ -19,6 +19,9 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   JavaScript number.
 - **`f64`**: IEEE 754 binary64, named as in Rust and Zig. NaN and the
   infinities are values, and nothing traps, as in every IEEE language.
+- **`-x`**: JavaScript's unary minus, on i32, i64 and f64 and binding tighter
+  than any operator. Negating an integer's least value traps, as `0 - x`
+  would; an unsigned type has no negation.
 - **Conversions**: Rust's `From` for widening, spelled `to_T` (`to_i64`,
   `to_f64`), and a function named for its meaning where the value changes
   (`round_to_i64`, to nearest with ties to even, as IEEE rounds). Nothing
@@ -30,12 +33,14 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   would print `-nan`.
 - **No `%` on f64**: unlike JavaScript, C's `fmod` and Rust.
 - **An integer literal takes its integer type from where it stands**: the
-  declared type of a binding, an argument or a return, or the other operand
-  of an operation or a `range`, as Rust's integer literals and Zig's
-  `comptime_int` do. A literal with a point is an f64. Inside an operation
-  only 0, 1 and 2, or 0.0, 1.0 and 2.0, stand bare; any other number is a
-  named const. An integer literal with nothing to take a type from is
-  refused, where Rust would default to `i32`.
+  declared type of a binding, an argument or a return, or the other
+  operand of an operation or a `range`, as Rust's integer literals and
+  Zig's `comptime_int` do. A literal with a point is an f64, and a leading
+  `-` makes a literal negative, so a signed type's least value is a
+  literal. Inside an operation only 0, 1 and 2, or 0.0, 1.0 and 2.0,
+  negated or not, stand bare; any other number is a named const. An
+  integer literal with nothing to take a type from is refused, where Rust
+  would default to `i32`.
 - **Integer overflow and integer division by zero trap**: Rust's debug
   builds, Zig's safe modes and Roc. Integer arithmetic never wraps silently.
 - **Arrays, `T[]` for each scalar type `T`, the integers and `f64`**:

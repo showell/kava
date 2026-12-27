@@ -135,6 +135,7 @@ type instr =
   | Cvttsd2si of reg * xmm
   | Shr_imm of reg * int
   | Or of reg * reg
+  | Xor of reg * reg
   | And of reg * reg
   | Store_stack of int * reg
   | Load_limb of reg * reg
@@ -167,6 +168,7 @@ type _ shape =
   | Converted_from : Check.integer_valued Check.expr -> Check.f64_valued shape
   | Widened_from : Check.integer_valued Check.expr -> Check.integer_valued shape
   | Rounded_from : Check.f64_valued Check.expr -> Check.integer_valued shape
+  | Negated_from : 'k Check.operand -> 'k shape
   | Rooted : Check.f64_valued Check.expr -> Check.f64_valued shape
 type region = Function_wide | Within of int
 
@@ -249,6 +251,7 @@ let shape : type k. k Check.operand -> k shape = function
   | Check.To_f64 argument -> Converted_from argument
   | Check.Widened { argument; wider = _ } -> Widened_from argument
   | Check.Rounded_to_i64 argument -> Rounded_from argument
+  | Check.Negate negated -> Negated_from negated
   | Check.Sqrt argument -> Rooted argument
   | Check.Read local -> Leaf (Read_leaf local)
   | Check.Read_global global -> Leaf (Global_leaf global)
@@ -279,6 +282,11 @@ let rec operand : type k. (Check.some_held * slot) list -> int -> k Check.operan
       | Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.I64) ->
           (code @ [ Cvtsi2sd (Xmm0, Rax); Movq_from_xmm (Rax, Xmm0) ], next))
   | Widened_from argument -> expr h next argument
+  | Negated_from negated -> (
+      let code, next = operand h next negated in
+      match Check.operand_scalar negated with
+      | Check.Integer_scalar integer -> (code @ [ Mov (Rcx, Rax); Zero Rax ] @ binary next integer Check.Subtract, next)
+      | Check.F64_scalar -> (code @ [ Mov_imm (Rcx, Int64.min_int); Xor (Rax, Rcx) ], next))
   | Rounded_from argument ->
       let code, next = expr h next argument in
       ( code
@@ -296,7 +304,8 @@ and right_side : type k. (Check.some_held * slot) list -> k Check.arithmetic -> 
   | Check.Operand o -> (
       match shape o with
       | Leaf found -> Into_rcx (leaf Rcx h found)
-      | Called _ | Converted_from _ | Widened_from _ | Rounded_from _ | Rooted _ -> Through_rax
+      | Widened_from (Check.Arithmetic argument) -> right_side h argument
+      | Called _ | Converted_from _ | Widened_from (Check.Choose _) | Rounded_from _ | Negated_from _ | Rooted _ -> Through_rax
       | Indexed { held; index } -> (
           match right_side h index with
           | Into_rcx code ->
@@ -794,7 +803,7 @@ let homes code =
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
+  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
         (span, heat, found)
   in
   let _, _, found = List.fold_left touched (Function_wide, 1, []) code in
@@ -836,7 +845,7 @@ let homed held i =
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
+  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       i
 
 let registers code =
@@ -1267,6 +1276,9 @@ let rec instruction i =
     | Or (dst, src) ->
         register_pair 0x09 dst src;
         None
+    | Xor (dst, src) ->
+        register_pair 0x31 dst src;
+        None
     | And (dst, src) ->
         register_pair 0x21 dst src;
         None
@@ -1324,7 +1336,7 @@ let here = function
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
+  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       None
 
 let base = 0x400000

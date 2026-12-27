@@ -117,11 +117,8 @@ what other OCaml compilers learned (Steve 12-26):
   conversion is nonsense; anything without a function is refused. Functions
   of one family land together, in one spelling (12-27: "all the integer
   widening functions should be written at the same time with the same
-  spelling conventions"). So the integer widenings are all `to_T`; `to_f64`
-  takes all five integer types, rounding to nearest above 2^53; and
-  `round_to_i64` rounds an f64 to nearest with ties to even and traps on NaN,
-  an infinity or a value past i64's range. Narrowing and every other
-  conversion wait for a program that needs them.
+  spelling conventions"). INFLUENCES' conversions line lists what is built;
+  every other conversion waits for a program that needs it.
 - **kava's arrays never gain pop** (12-27: "I'll make the ruling now that
   kava-native arrays will never gain pop. When we need special data
   structures like deques, we will write them without sugar."). A length only

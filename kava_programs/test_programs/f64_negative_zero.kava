@@ -1,6 +1,6 @@
 // Negative zero equals zero and is not less than it, as IEEE says, though it
 // prints with its sign.
-const MINUS_ONE: f64 = 0.0 - 1.0;
+const MINUS_ONE: f64 = -1.0;
 const NEGATIVE_ZERO: f64 = 0.0 * MINUS_ONE;
 const ZERO: f64 = 0.0;
 const YES: i64 = 1;

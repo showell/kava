@@ -257,6 +257,10 @@ let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand
       | Check.Integer_scalar Check.U64 -> [ F64_convert_i64_u; I64_reinterpret_f64 ]
       | Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.I64) -> [ F64_convert_i64_s; I64_reinterpret_f64 ])
   | Check.Widened { argument; wider = _ } -> expr h a argument
+  | Check.Negate negated -> (
+      match Check.operand_scalar negated with
+      | Check.Integer_scalar integer -> [ I64_const 0L ] @ operand h a negated @ binary a integer Check.Subtract
+      | Check.F64_scalar -> operand h a negated @ [ I64_const Int64.min_int; I64_xor ])
   | Check.Rounded_to_i64 argument ->
       let f64 bits = [ I64_const bits; F64_reinterpret_i64 ] in
       let nearest = [ Local_get a; F64_reinterpret_i64 ] in

@@ -1,0 +1,1 @@
+kava: refused: this negates a u8; kava negates only i32, i64 and f64 (line 2, column 15)

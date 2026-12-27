@@ -118,11 +118,13 @@ module F64 : sig
 
   val of_parse : Parse.F64.t -> t
   val bits : t -> Int64.t
+  val negated : t -> t
 end = struct
   type t = Int64.t
 
   let of_parse f = Parse.F64.bits f
   let bits f = f
+  let negated f = Int64.logxor f Int64.min_int
 end
 
 let limbs_of_any_f64 = 200
@@ -339,6 +341,7 @@ type _ operand =
   | To_f64 : integer_valued expr -> f64_valued operand
   | Widened : { argument : integer_valued expr; wider : integer } -> integer_valued operand
   | Rounded_to_i64 : f64_valued expr -> integer_valued operand
+  | Negate : 'k operand -> 'k operand
 and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
 and _ array_expr =
   | Held : 'k held -> 'k array_expr
@@ -472,6 +475,7 @@ let rec operand_scalar : type k. k operand -> k scalar = function
   | To_f64 _ -> F64_scalar
   | Widened { argument = _; wider } -> Integer_scalar wider
   | Rounded_to_i64 _ -> i64_scalar
+  | Negate o -> operand_scalar o
   | Read local -> Local.scalar local
   | Read_global global -> Global.scalar global
   | Call { func; arguments = _ } -> Func.gives func
@@ -493,7 +497,7 @@ let as_constant : type k. k expr -> Int64.t option = function
       match o with
       | Constant value -> Some (value_bits value)
       | F64_constant f -> Some (F64.bits f)
-      | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _ -> None)
+      | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _ | Negate _ -> None)
 
 type refusal =
   | Unknown_name of Parse.name
@@ -507,6 +511,8 @@ type refusal =
   | Never_assigned of Parse.name
   | Type_mismatch of { at : Parse.name; wanted : some_scalar; found : some_scalar }
   | Literal_too_large of { at : Parse.position; integer : integer }
+  | Literal_too_small of { at : Parse.position; integer : integer }
+  | Unsigned_negation of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
   | Zero_divisor of Parse.position
   | Argument_count of { at : Parse.name; wanted : int; found : int }
@@ -552,6 +558,12 @@ let refusal_text = function
       Parse.refused_at
         (Printf.sprintf "this literal is past the largest %s, %s" (integer_text integer) (value_text (largest integer)))
         at
+  | Literal_too_small { at; integer } ->
+      Parse.refused_at
+        (Printf.sprintf "this literal is past the least %s, %s" (integer_text integer) (value_text (least integer)))
+        at
+  | Unsigned_negation { at; integer } ->
+      Parse.refused_at (Printf.sprintf "this negates a %s; kava negates only i32, i64 and f64" (integer_text integer)) at
   | Untyped_literal at -> Parse.refused_at "this literal has no declared type; give it one with an annotated const or let" at
   | Zero_divisor at -> Parse.refused_at "this divides by a literal 0, which always traps" at
   | Nested_function name ->
@@ -716,6 +728,7 @@ let lookup scope name = List.assoc_opt name.Parse.spelling scope
 let rec operand_type scope = function
   | Parse.Integer _ -> None
   | Parse.F64_literal _ -> Some (Some_scalar F64_scalar)
+  | Parse.Negated { at = _; operand } -> operand_type scope operand
   | Parse.Variable name -> (
       match lookup scope name with
       | Some (Bound_let local) -> Some (Some_scalar (Local.scalar local))
@@ -752,14 +765,15 @@ and expr_type scope = function
   | Parse.Choose { condition = _; chosen; otherwise } -> (
       match expr_type scope chosen with Some t -> Some t | None -> expr_type scope otherwise)
 
-let operand_literal = function
+let rec operand_literal = function
   | Parse.Integer { value = _; at } -> Some at
   | Parse.F64_literal _ -> None
+  | Parse.Negated { at = _; operand } -> operand_literal operand
   | Parse.Variable _ -> None
   | Parse.Call { callee = _; arguments = _ } -> None
   | Parse.Index { array = _; index = _ } | Parse.Length _ -> None
 
-let rec arithmetic_literal = function
+and arithmetic_literal = function
   | Parse.Operand o -> operand_literal o
   | Parse.Binary { operator = _; at = _; left; right } -> (
       match arithmetic_literal left with Some at -> Some at | None -> arithmetic_literal right)
@@ -785,15 +799,34 @@ let f64_constant : type k. k scalar -> Parse.F64.t -> Parse.position -> (k opera
   | F64_scalar -> Ok (F64_constant (F64.of_parse value))
 
 let widens narrower wider =
-  List.mem (narrower, wider) [ (U8, U32); (U8, U64); (U8, I32); (U8, I64); (U32, U64); (U32, I64); (I32, I64) ]
+  narrower <> wider
+  && Int64.compare (value_bits (least wider)) (value_bits (least narrower)) <= 0
+  && Int64.unsigned_compare (value_bits (largest narrower)) (value_bits (largest wider)) <= 0
+
+let negated_constant : type k. k scalar -> Parse.Magnitude.t -> Parse.position -> (k operand, refusal) result =
+ fun want value at ->
+  match want with
+  | Integer_scalar ((U8 | U32 | U64) as integer) -> Error (Unsigned_negation { at; integer })
+  | Integer_scalar ((I32 | I64) as integer) ->
+      let bits = Parse.Magnitude.bits value in
+      if Int64.unsigned_compare bits (Int64.neg (value_bits (least integer))) > 0 then Error (Literal_too_small { at; integer })
+      else Ok (Constant (value_of integer (Int64.neg bits)))
+  | F64_scalar -> Error (Integer_literal_where_f64 at)
+
+let negated_f64_constant : type k. k scalar -> Parse.F64.t -> Parse.position -> (k operand, refusal) result =
+ fun want value at ->
+  match want with
+  | Integer_scalar integer -> Error (F64_where_integer { at; wanted = integer })
+  | F64_scalar -> Ok (F64_constant (F64.negated (F64.of_parse value)))
 
 let small value = Int64.unsigned_compare (Parse.Magnitude.bits value) 2L <= 0
 let small_f64 value = List.mem (Parse.F64.bits value) [ 0L; 0x3FF0000000000000L; 0x4000000000000000L ]
 
 let divisor operator right =
   match (operator, right) with
-  | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Integer { value; at }) ->
+  | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Integer { value; at } | Parse.Negated { at = _; operand = Parse.Integer { value; at } }) ->
       if Int64.equal (Parse.Magnitude.bits value) 0L then Error (Zero_divisor at) else Ok ()
+  | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Negated { at = _; operand = Parse.F64_literal _ | Parse.Negated _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ })
   | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.F64_literal _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
   | (Parse.Divide | Parse.Remainder), Parse.Binary _
   | (Parse.Add | Parse.Subtract | Parse.Multiply), (Parse.Operand _ | Parse.Binary _) ->
@@ -825,7 +858,7 @@ let length_gives : type k. Parse.name -> k scalar -> ((integer_valued, k) same, 
   | None -> Error (Length_gives { at = array; wanted = Some_scalar want })
 
 let operand_at = function
-  | Parse.Integer { value = _; at } | Parse.F64_literal { value = _; at } -> at
+  | Parse.Integer { value = _; at } | Parse.F64_literal { value = _; at } | Parse.Negated { at; operand = _ } -> at
   | Parse.Variable name | Parse.Length name -> name.Parse.at
   | Parse.Call { callee; arguments = _ } -> callee.Parse.at
   | Parse.Index { array; index = _ } -> array.Parse.at
@@ -852,7 +885,7 @@ let proved : type k. (string * binding) list -> k held -> Parse.arithmetic -> k 
           | Bound_void _ | Bound_print _ | Bound_builtin _ )
       | None ->
           None)
-  | Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
+  | Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.Negated _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
   | Parse.Binary _ ->
       None
 
@@ -876,6 +909,27 @@ let rec operand : type k. (string * binding) list -> k scalar -> Parse.operand -
       match want with
       | Integer_scalar integer -> Error (F64_where_integer { at; wanted = integer })
       | F64_scalar -> if small_f64 value then f64_constant want value at else Error (F64_bare_literal at))
+  | Parse.Negated { at; operand = Parse.Negated { at = _; operand = (Parse.Integer _ | Parse.F64_literal _) as literal } } -> (
+      match want with
+      | Integer_scalar ((U8 | U32 | U64) as integer) -> Error (Unsigned_negation { at; integer })
+      | Integer_scalar (I32 | I64) | F64_scalar -> operand scope want literal)
+  | Parse.Negated { at; operand = Parse.Integer { value; at = _ } } -> (
+      match want with
+      | F64_scalar -> Error (Integer_literal_where_f64 at)
+      | Integer_scalar _ -> if small value then negated_constant want value at else Error (Untyped_literal at))
+  | Parse.Negated { at; operand = Parse.F64_literal { value; at = _ } } -> (
+      match want with
+      | Integer_scalar integer -> Error (F64_where_integer { at; wanted = integer })
+      | F64_scalar -> if small_f64 value then negated_f64_constant want value at else Error (F64_bare_literal at))
+  | Parse.Negated { at; operand = negated } -> (
+      match want with
+      | Integer_scalar ((U8 | U32 | U64) as integer) -> Error (Unsigned_negation { at; integer })
+      | Integer_scalar (I32 | I64) ->
+          let* negated = operand scope want negated in
+          Ok (Negate negated)
+      | F64_scalar ->
+          let* negated = operand scope want negated in
+          Ok (Negate negated))
   | Parse.Variable name -> (
       let read : type j. j Local.t -> (k operand, refusal) result =
        fun local ->
@@ -993,7 +1047,25 @@ and declared_arithmetic : type k. (string * binding) list -> k scalar -> Parse.a
   | Parse.Operand (Parse.F64_literal { value; at }) ->
       let* found = f64_constant want value at in
       Ok (Operand found)
-  | Parse.Operand (Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _) | Parse.Binary _ -> (
+  | Parse.Operand (Parse.Negated { at; operand = Parse.Negated { at = _; operand = (Parse.Integer _ | Parse.F64_literal _) as literal } }) -> (
+      match want with
+      | Integer_scalar ((U8 | U32 | U64) as integer) -> Error (Unsigned_negation { at; integer })
+      | Integer_scalar (I32 | I64) | F64_scalar -> declared_arithmetic scope want (Parse.Operand literal))
+  | Parse.Operand (Parse.Negated { at; operand = Parse.Integer { value; at = _ } }) ->
+      let* found = negated_constant want value at in
+      Ok (Operand found)
+  | Parse.Operand (Parse.Negated { at; operand = Parse.F64_literal { value; at = _ } }) ->
+      let* found = negated_f64_constant want value at in
+      Ok (Operand found)
+  | Parse.Operand
+      ( Parse.Negated
+          {
+            at = _;
+            operand = Parse.Negated { at = _; operand = Parse.Negated _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ };
+          }
+      | Parse.Negated { at = _; operand = Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ }
+      | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ )
+  | Parse.Binary _ -> (
       match arithmetic_type scope s with
       | Some _ -> arithmetic scope want s
       | None -> untyped (arithmetic scope want s) (arithmetic_literal s))
@@ -1083,7 +1155,7 @@ and array_argument : type k. (string * binding) list -> k scalar -> Parse.expr -
       let* chosen = array_argument scope wanted chosen in
       let* otherwise = array_argument scope wanted otherwise in
       Ok (Choose_held { condition; chosen; otherwise })
-  | ( Parse.Arithmetic (Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.Call _ | Parse.Index _ | Parse.Length _))
+  | ( Parse.Arithmetic (Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.Negated _ | Parse.Call _ | Parse.Index _ | Parse.Length _))
     | Parse.Arithmetic (Parse.Binary _) ) as e ->
       let found = match expr_type scope e with Some found -> found | None -> Some_scalar i64_scalar in
       Error (Scalar_where_array { at = expr_at e; found })
@@ -1280,6 +1352,7 @@ module Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length
     | Sqrt argument -> expr argument
     | To_f64 argument -> expr argument
     | Rounded_to_i64 argument -> expr argument
+    | Negate negated -> operand negated
     | Widened { argument; wider = _ } -> expr argument
     | Index_proved proof -> [ Indexes (Some_held (Proof.held proof)) ]
     | Index { held; index } -> Indexes (Some_held held) :: arithmetic index
@@ -1328,7 +1401,7 @@ end
 let by_counter counter index =
   match index with
   | Operand (Read l) -> Local.index l = Local.index counter
-  | Operand (Constant _ | Read_global _ | Length _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _) | Binary _ -> false
+  | Operand (Constant _ | Read_global _ | Length _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _ | Negate _) | Binary _ -> false
 
 module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof = struct
   let rec operand : type k. integer_valued Local.t -> k operand -> some_held list =
@@ -1337,6 +1410,7 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
     | Sqrt argument -> expr counter argument
     | To_f64 argument -> expr counter argument
     | Rounded_to_i64 argument -> expr counter argument
+    | Negate negated -> operand counter negated
     | Widened { argument; wider = _ } -> expr counter argument
     | Index { held; index } -> (if by_counter counter index then [ Some_held held ] else []) @ arithmetic counter index
     | Call { func = _; arguments } -> List.concat_map (argument counter) arguments
@@ -1405,6 +1479,7 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
     | To_f64 argument -> To_f64 (expr counter guarded argument)
     | Widened { argument; wider } -> Widened { argument = expr counter guarded argument; wider }
     | Rounded_to_i64 argument -> Rounded_to_i64 (expr counter guarded argument)
+    | Negate negated -> Negate (operand counter guarded negated)
     | Index { held; index } -> (
         match proving counter guarded held index with
         | Some proof -> Index_proved proof
@@ -1480,9 +1555,9 @@ let guarded_loop ~limit guard body =
 let proof_of counter lo hi =
   match (lo, hi) with
   | Operand (Constant _ | Length _), Operand (Length held) -> Proved (Proof.make counter held)
-  | Operand (Constant _ | Length _), Operand (Constant _ | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _)
+  | Operand (Constant _ | Length _), Operand (Constant _ | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _ | Negate _)
   | Operand (Constant _ | Length _), Binary _
-  | Operand (Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _), (Operand _ | Binary _)
+  | Operand (Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _ | Negate _), (Operand _ | Binary _)
   | Binary _, (Operand _ | Binary _) ->
       Unproved counter
 
