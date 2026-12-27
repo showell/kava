@@ -228,6 +228,7 @@ and binary k integer operator =
     [ Mov_imm (Rdx, Check.value_bits (Check.largest integer)); Cmp (Rax, Rdx); Trap_if (Greater, overflow);
       Mov_imm (Rdx, Check.value_bits (Check.least integer)); Cmp (Rax, Rdx); Trap_if (Less, overflow) ]
   in
+  let unsigned_narrow = [ Cmp_imm (Rax, Int64.to_int (Check.value_bits (Check.largest integer))); Trap_if (Above, overflow) ] in
   let nonzero = [ Test (Rcx, Rcx); Trap_if (Equal, Check.Division_by_zero) ] in
   let signed_divide by_minus_one machine =
     nonzero
@@ -244,9 +245,12 @@ and binary k integer operator =
   | Check.I64, Check.Divide -> signed_divide [ Neg Rax; Trap_if (Overflow, overflow) ] []
   | (Check.I64 | Check.I32), Check.Remainder -> signed_divide [ Zero Rax ] [ Mov (Rax, Rdx) ]
   | Check.I32, Check.Divide -> signed_divide [ Neg Rax ] [] @ narrow
-  | (Check.I32 | Check.U8), Check.Add -> Add (Rax, Rcx) :: narrow
-  | (Check.I32 | Check.U8), Check.Subtract -> Sub (Rax, Rcx) :: narrow
-  | (Check.I32 | Check.U8), Check.Multiply -> Imul (Rax, Rcx) :: narrow
+  | Check.I32, Check.Add -> Add (Rax, Rcx) :: narrow
+  | Check.I32, Check.Subtract -> Sub (Rax, Rcx) :: narrow
+  | Check.I32, Check.Multiply -> Imul (Rax, Rcx) :: narrow
+  | Check.U8, Check.Add -> Add (Rax, Rcx) :: unsigned_narrow
+  | Check.U8, Check.Subtract -> Sub (Rax, Rcx) :: unsigned_narrow
+  | Check.U8, Check.Multiply -> Imul (Rax, Rcx) :: unsigned_narrow
   | Check.U32, Check.Add -> [ Add32 (Rax, Rcx); Trap_if (Below, overflow) ]
   | Check.U32, Check.Subtract -> [ Sub32 (Rax, Rcx); Trap_if (Below, overflow) ]
   | Check.U32, Check.Multiply -> [ Mul32 Rcx; Trap_if (Overflow, overflow) ]
