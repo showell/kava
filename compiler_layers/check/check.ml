@@ -4,6 +4,8 @@ let integer_after = function U8 -> Some U32 | U32 -> Some I32 | I32 -> Some U64 
 
 let rec listed after first = first :: (match after first with Some next -> listed after next | None -> [])
 
+let integers = listed integer_after U8
+
 
 let integer_of = function
   | Parse.U8 -> U8
@@ -240,6 +242,17 @@ let failure_status = 1
 let trap_status = function
   | Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory -> failure_status
 let position_text { line; column } = Parse.line_column_text ~line ~column
+
+let relations =
+  listed
+    (function
+      | Less -> Some Less_equal
+      | Less_equal -> Some Greater
+      | Greater -> Some Greater_equal
+      | Greater_equal -> Some Equal
+      | Equal -> Some Not_equal
+      | Not_equal -> None)
+    Less
 
 let relation_text = function
   | Less -> "<"

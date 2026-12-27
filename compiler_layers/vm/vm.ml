@@ -37,13 +37,7 @@ let type_byte = function
   | Check.U64 -> '\003'
   | Check.I64 -> '\004'
 
-let byte_type = function
-  | '\000' -> Some Check.U8
-  | '\001' -> Some Check.U32
-  | '\002' -> Some Check.I32
-  | '\003' -> Some Check.U64
-  | '\004' -> Some Check.I64
-  | _ -> None
+let byte_type byte = List.find_opt (fun integer -> type_byte integer = byte) Check.integers
 
 let relation_byte = function
   | Check.Less -> '\000'
@@ -53,14 +47,7 @@ let relation_byte = function
   | Check.Equal -> '\004'
   | Check.Not_equal -> '\005'
 
-let byte_relation = function
-  | '\000' -> Some Check.Less
-  | '\001' -> Some Check.Less_equal
-  | '\002' -> Some Check.Greater
-  | '\003' -> Some Check.Greater_equal
-  | '\004' -> Some Check.Equal
-  | '\005' -> Some Check.Not_equal
-  | _ -> None
+let byte_relation byte = List.find_opt (fun relation -> relation_byte relation = byte) Check.relations
 
 let op_of operator integer =
   match operator with

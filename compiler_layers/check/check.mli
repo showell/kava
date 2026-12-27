@@ -6,6 +6,7 @@ type signedness = Signed | Unsigned
 
 val signedness : integer -> signedness
 val signednesses : signedness list
+val integers : integer list
 val listed : ('a -> 'a option) -> 'a -> 'a list
 
 module Local : sig
@@ -72,6 +73,8 @@ val value_text : value -> string
 val value_bits : value -> Int64.t
 type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
+
+val relations : relation list
 type position = { line : int; column : int }
 type held = Local_held of Array_local.t | Global_held of Array_global.t
 
