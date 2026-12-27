@@ -8,9 +8,11 @@
 -- A .wasm runs under host= (wasmtime by default, or v8 or v8-defaults:
 -- fib_contestants.shale's fib_wasm_argv), anything else as an executable; given is the
 -- run's argument, if any. Each must print the same; it prints each round's
--- times, then each side's median and the median of b's time over a's.
+-- times, then each side's median and the median of b's time over a's, which
+-- it logs (perf_record.shale) when label= says what b changes.
 
 use("./fib_contestants.shale")
+use("./perf_record.shale")
 
 const WHO = "ab_time.shale"
 
@@ -29,13 +31,6 @@ function left_pad_3(n)
   local s = "" .. n
   while #s < 3 do s = "0" .. s end
   return s
-end
-
-function median(xs)
-  local rows = {}
-  for x in xs do push(rows, {v = x}) end
-  sort(rows, "v")
-  return rows[(#rows + 1) // 2].v
 end
 
 local a = arg("a", "")
@@ -61,5 +56,12 @@ for round = 1, rounds do
   push(ratios, pair.b * 1000 // pair.a)
   print("round " .. round .. ": a " .. pair.a .. " ms, b " .. pair.b .. " ms")
 end
-local m = median(ratios)
-print("median: a " .. median(times.a) .. " ms, b " .. median(times.b) .. " ms; b/a " .. (m // 1000) .. "." .. left_pad_3(m % 1000))
+local m = perf_median(ratios)
+local ratio = (m // 1000) .. "." .. left_pad_3(m % 1000)
+print("median: a " .. perf_median(times.a) .. " ms, b " .. perf_median(times.b) .. " ms; b/a " .. ratio)
+local label = arg("label", "")
+if label == "" then
+  print("not logged: give label= to log the ratio (what b changes, in a few words)")
+else
+  perf_record("ab_time", label .. " (" .. host .. ")", given, {{name = "b_over_a_" .. rounds .. "_rounds", value = ratio}})
+end

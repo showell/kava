@@ -22,6 +22,7 @@
 
 use("./fib_contestants.shale")
 use("./hot_code.shale")
+use("./perf_record.shale")
 
 const WHO_CYCLES = "loop_cycles.shale"
 const CYCLES_DIR = "_build/loop_cycles"
@@ -187,3 +188,8 @@ for j = 0, 15 do
 end
 print("uiCA's cycles a pass at the alignments 0, 4, ..., 60: " .. decimal(lowest) .. " to " .. decimal(highest))
 print(row)
+perf_record("loop_cycles", who, n, {
+  {name = "uica_cycles_lowest", value = decimal(lowest)},
+  {name = "uica_cycles_highest", value = decimal(highest)},
+  {name = "taken_jumps_left_out", value = "" .. taken},
+})

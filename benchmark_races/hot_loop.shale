@@ -16,6 +16,7 @@
 
 use("./fib_contestants.shale")
 use("./hot_code.shale")
+use("./perf_record.shale")
 
 local n = arg("n", 20000)
 local hot = hot_code(fib_contestant(n, HOT_DIR, arg("who", "kava-x86")), n, arg("share", 2))
@@ -33,3 +34,9 @@ for r in hot.ranges do
     print(left_pad("" .. i.ir, 10) .. " " .. left_pad(miss, 9) .. "  " .. hex_text(i.at) .. ":  " .. i.text)
   end
 end
+print("")
+perf_record("hot_loop", hot.who, hot.n, {
+  {name = "instructions_a_pass", value = tenths(sums[1], hottest)},
+  {name = "branches_a_pass", value = tenths(sums[2], hottest)},
+  {name = "mispredicts_per_100_passes", value = tenths(sums[3] * 100, hottest)},
+})

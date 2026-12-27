@@ -56,6 +56,12 @@ all the caveats."
   they cost, so it prints how many there are: the model flatters code with
   many, as Cranelift's has.
 - **`hot_code.shale`**, the library both use: the counting under callgrind.
+- **The performance log**, `perf_log.tsv`: every figure the tools above
+  measure, one line each, with the commit and whether the tree had changes
+  (`perf_record.shale` writes it; `ab_time.shale` logs only with `label=`).
+  Read it with `shale benchmark_races/perf_trend.shale who=kava-x86` (or
+  `tool=`, or nothing for every series). Commit the log with the change it
+  measured, or after; a line from a changed tree measured code no commit holds.
 - **`ab_time.shale`**, whether a change made a build faster: two builds of one
   contestant, `a=` and `b=` (a .wasm runs under wasmtime), alternating on
   CPU 1, each side's median and the median of b over a. Calibrate the box's

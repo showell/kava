@@ -11,6 +11,7 @@
 -- check, not a measure: TOOLS.md says what to trust.
 
 use("./fib_contestants.shale")
+use("./perf_record.shale")
 
 const WHO = "run_fib_race.shale"
 const TIMEOUT_MS = 600000
@@ -33,6 +34,8 @@ local oracle = run({"node", "benchmark_races/verify_fibonacci.js", "" .. n}, {ti
 if oracle.code ~= 0 then race_fail("verify_fibonacci.js: " .. oracle.out) end
 local wanted = first_line(oracle.out)
 print("race: F(" .. n .. "), " .. #wanted .. " digits, " .. runs .. " round(s)")
+local walls = {}
+for c in contestants do walls[c.name] = {} end
 
 for round = 1, runs do
   for c in contestants do
@@ -42,5 +45,11 @@ for round = 1, runs do
     if first_line(r.out) ~= wanted then verdict = "WRONG" end
     print(c.name .. ": " .. r.ms .. " ms wall, " .. r.cpu_ms .. " ms cpu, F(N) " .. verdict)
     if verdict ~= "matched" then race_fail(c.name .. "'s F(" .. n .. ") is not BigInt's") end
+    push(walls[c.name], r.ms)
   end
+end
+for c in contestants do
+  local m = perf_median(walls[c.name])
+  print(c.name .. ": median " .. m .. " ms wall over " .. runs .. " round(s)")
+  perf_record("run_fib_race", c.name, n, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. m}})
 end
