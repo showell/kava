@@ -73,6 +73,20 @@ what other OCaml compilers learned (Steve 12-26):
 
 ## Steve's standing calls
 
+- **A walk of the tree is a module named for its work** (12-27: "all tree
+  walks should have some common structure and start from the same place";
+  "Doing five separate tree walks is actually cleaner than a single walk
+  where each node does five different tasks. What I want to really avoid is
+  actually redundant walks"; "I would use quite long names for tree walking
+  functions. Their name should indicate that they're kind of expensive and
+  doing real work"; and of the first such name, "almost absurdly long, but it
+  could not be more clear"). Each walk of the checked tree is a module
+  `Walk_<root>_to_<what it does and returns>`, written as a sentence. It has one
+  entry point, `walk`, and its levels in this order, those it reaches:
+  operand, argument, array_expr, arithmetic, expr, comparison, step, looped,
+  statement, top. A walk answers one question. A second walk answering a
+  question another already answers is the smell. A helper that reads one
+  node, or a node's last step, takes no `Walk_` name.
 - **kava's arrays never gain pop** (12-27: "I'll make the ruling now that
   kava-native arrays will never gain pop. When we need special data
   structures like deques, we will write them without sugar."). A length only
@@ -352,6 +366,7 @@ Steve 12-27: "A fib program should say fib! Also, I originally set a plan to hav
 - Every file, folder, function and type the change adds, moves or renames: does its name say what it is, in the words the project already uses? A fib program's name says fib.
 - Does each one sit where the plan or the README puts things of its kind? A benchmark program goes in the benchmark directory, not with the test programs.
 - Is a twin named like its twin? A kava program and its Roc twin share their name, and the extension says the language.
+- Does a new walk of the tree follow the walk convention in Steve's standing calls, and does it answer a question no other walk already answers?
 - A name or place that's merely tolerable is a finding too. Naming is the reviewer's job here, not Steve's.
 
 #### 6. The tests
