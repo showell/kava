@@ -171,72 +171,135 @@ let lower ({ Check.functions; main } as checked) =
     arrays = List.length (Check.main_arrays checked);
   }
 
+type opcode =
+  | Op_constant
+  | Op_load
+  | Op_store
+  | Op_load_global
+  | Op_store_global
+  | Op_new_array
+  | Op_index_array
+  | Op_store_index
+  | Op_array_length
+  | Op_push_array
+  | Op_add
+  | Op_subtract
+  | Op_multiply
+  | Op_divide
+  | Op_remainder
+  | Op_print
+  | Op_call
+  | Op_return
+  | Op_leave
+  | Op_choose
+  | Op_while
+  | Op_expect
+
+let opcode = function
+  | Constant _ -> Op_constant
+  | Load _ -> Op_load
+  | Store _ -> Op_store
+  | Load_global _ -> Op_load_global
+  | Store_global _ -> Op_store_global
+  | New_array _ -> Op_new_array
+  | Index_array -> Op_index_array
+  | Store_index -> Op_store_index
+  | Array_length -> Op_array_length
+  | Push_array -> Op_push_array
+  | Add _ -> Op_add
+  | Subtract _ -> Op_subtract
+  | Multiply _ -> Op_multiply
+  | Divide _ -> Op_divide
+  | Remainder _ -> Op_remainder
+  | Print _ -> Op_print
+  | Call _ -> Op_call
+  | Return -> Op_return
+  | Leave -> Op_leave
+  | Choose _ -> Op_choose
+  | While _ -> Op_while
+  | Expect _ -> Op_expect
+
+let opcode_byte = function
+  | Op_constant -> '\001'
+  | Op_load -> '\002'
+  | Op_store -> '\003'
+  | Op_load_global -> '\016'
+  | Op_store_global -> '\017'
+  | Op_new_array -> '\018'
+  | Op_index_array -> '\019'
+  | Op_store_index -> '\020'
+  | Op_array_length -> '\021'
+  | Op_push_array -> '\022'
+  | Op_add -> '\004'
+  | Op_subtract -> '\006'
+  | Op_multiply -> '\010'
+  | Op_divide -> '\011'
+  | Op_remainder -> '\012'
+  | Op_print -> '\005'
+  | Op_call -> '\007'
+  | Op_return -> '\014'
+  | Op_leave -> '\015'
+  | Op_choose -> '\008'
+  | Op_while -> '\009'
+  | Op_expect -> '\013'
+
+let opcode_after = function
+  | Op_constant -> Some Op_load
+  | Op_load -> Some Op_store
+  | Op_store -> Some Op_load_global
+  | Op_load_global -> Some Op_store_global
+  | Op_store_global -> Some Op_new_array
+  | Op_new_array -> Some Op_index_array
+  | Op_index_array -> Some Op_store_index
+  | Op_store_index -> Some Op_array_length
+  | Op_array_length -> Some Op_push_array
+  | Op_push_array -> Some Op_add
+  | Op_add -> Some Op_subtract
+  | Op_subtract -> Some Op_multiply
+  | Op_multiply -> Some Op_divide
+  | Op_divide -> Some Op_remainder
+  | Op_remainder -> Some Op_print
+  | Op_print -> Some Op_call
+  | Op_call -> Some Op_return
+  | Op_return -> Some Op_leave
+  | Op_leave -> Some Op_choose
+  | Op_choose -> Some Op_while
+  | Op_while -> Some Op_expect
+  | Op_expect -> None
+
+let opcodes = Check.listed opcode_after Op_constant
+let byte_opcode byte = List.find_opt (fun o -> opcode_byte o = byte) opcodes
+
 let u32 bytes n = Buffer.add_int32_le bytes (Int32.of_int n)
 
 let rec encode_ops bytes ops =
   List.iter
-    (function
-      | Constant n ->
-          Buffer.add_char bytes '\001';
-          Buffer.add_int64_le bytes n
-      | Load slot ->
-          Buffer.add_char bytes '\002';
-          u32 bytes slot
-      | Store slot ->
-          Buffer.add_char bytes '\003';
-          u32 bytes slot
-      | Load_global g ->
-          Buffer.add_char bytes '\016';
-          u32 bytes g
-      | Store_global g ->
-          Buffer.add_char bytes '\017';
-          u32 bytes g
+    (fun op ->
+      Buffer.add_char bytes (opcode_byte (opcode op));
+      match op with
+      | Constant n -> Buffer.add_int64_le bytes n
+      | Load slot | Store slot -> u32 bytes slot
+      | Load_global g | Store_global g -> u32 bytes g
       | New_array { index; count } ->
-          Buffer.add_char bytes '\018';
           u32 bytes index;
           u32 bytes count
-      | Index_array -> Buffer.add_char bytes '\019'
-      | Store_index -> Buffer.add_char bytes '\020'
-      | Array_length -> Buffer.add_char bytes '\021'
-      | Push_array -> Buffer.add_char bytes '\022'
-      | Add w ->
-          Buffer.add_char bytes '\004';
-          Buffer.add_char bytes (type_byte w)
+      | Index_array | Store_index | Array_length | Push_array | Return | Leave -> ()
+      | Add w | Subtract w | Multiply w | Divide w | Remainder w -> Buffer.add_char bytes (type_byte w)
       | Print { integer; ending } ->
-          Buffer.add_char bytes '\005';
           Buffer.add_char bytes (type_byte integer);
           Buffer.add_char bytes (ending_byte ending)
-      | Subtract w ->
-          Buffer.add_char bytes '\006';
-          Buffer.add_char bytes (type_byte w)
-      | Multiply w ->
-          Buffer.add_char bytes '\010';
-          Buffer.add_char bytes (type_byte w)
-      | Divide w ->
-          Buffer.add_char bytes '\011';
-          Buffer.add_char bytes (type_byte w)
-      | Remainder w ->
-          Buffer.add_char bytes '\012';
-          Buffer.add_char bytes (type_byte w)
-      | Call f ->
-          Buffer.add_char bytes '\007';
-          u32 bytes f
-      | Return -> Buffer.add_char bytes '\014'
-      | Leave -> Buffer.add_char bytes '\015'
+      | Call f -> u32 bytes f
       | Expect { integer; relation; at = { Check.line; column } } ->
-          Buffer.add_char bytes '\013';
           Buffer.add_char bytes (type_byte integer);
           Buffer.add_char bytes (relation_byte relation);
           u32 bytes line;
           u32 bytes column
       | Choose { integer; relation; chosen; otherwise } ->
-          Buffer.add_char bytes '\008';
           Buffer.add_char bytes (type_byte integer);
           Buffer.add_char bytes (relation_byte relation);
           counted bytes chosen;
           counted bytes otherwise
       | While { integer; relation; test; body } ->
-          Buffer.add_char bytes '\009';
           Buffer.add_char bytes (type_byte integer);
           Buffer.add_char bytes (relation_byte relation);
           counted bytes test;
@@ -392,36 +455,36 @@ let read bytes =
         let* n = u32_at (i + 1) in
         ops (i + 5) stop (make n :: acc)
       in
-      match bytes.[i] with
-      | '\001' ->
+      match byte_opcode bytes.[i] with
+      | Some Op_constant ->
           if i + 9 > stop then Error { at_byte = i }
           else ops (i + 9) stop (Constant (String.get_int64_le bytes (i + 1)) :: acc)
-      | '\002' -> indexed (fun n -> Load n)
-      | '\003' -> indexed (fun n -> Store n)
-      | '\016' -> indexed (fun n -> Load_global n)
-      | '\017' -> indexed (fun n -> Store_global n)
-      | '\018' ->
+      | Some Op_load -> indexed (fun n -> Load n)
+      | Some Op_store -> indexed (fun n -> Store n)
+      | Some Op_load_global -> indexed (fun n -> Load_global n)
+      | Some Op_store_global -> indexed (fun n -> Store_global n)
+      | Some Op_new_array ->
           let* index = u32_at (i + 1) in
           let* count = u32_at (i + 5) in
           if i + 9 > stop then Error { at_byte = i } else ops (i + 9) stop (New_array { index; count } :: acc)
-      | '\019' -> ops (i + 1) stop (Index_array :: acc)
-      | '\020' -> ops (i + 1) stop (Store_index :: acc)
-      | '\021' -> ops (i + 1) stop (Array_length :: acc)
-      | '\022' -> ops (i + 1) stop (Push_array :: acc)
-      | '\004' -> sized (fun w -> Add w)
-      | '\005' -> (
+      | Some Op_index_array -> ops (i + 1) stop (Index_array :: acc)
+      | Some Op_store_index -> ops (i + 1) stop (Store_index :: acc)
+      | Some Op_array_length -> ops (i + 1) stop (Array_length :: acc)
+      | Some Op_push_array -> ops (i + 1) stop (Push_array :: acc)
+      | Some Op_add -> sized (fun w -> Add w)
+      | Some Op_print -> (
           match (typed_at (i + 1), ended_at (i + 2)) with
           | Some integer, Some ending -> ops (i + 3) stop (Print { integer; ending } :: acc)
           | None, _ -> Error { at_byte = i + 1 }
           | Some _, None -> Error { at_byte = i + 2 })
-      | '\006' -> sized (fun w -> Subtract w)
-      | '\010' -> sized (fun w -> Multiply w)
-      | '\011' -> sized (fun w -> Divide w)
-      | '\012' -> sized (fun w -> Remainder w)
-      | '\007' -> indexed (fun n -> Call n)
-      | '\014' -> ops (i + 1) stop (Return :: acc)
-      | '\015' -> ops (i + 1) stop (Leave :: acc)
-      | '\008' -> (
+      | Some Op_subtract -> sized (fun w -> Subtract w)
+      | Some Op_multiply -> sized (fun w -> Multiply w)
+      | Some Op_divide -> sized (fun w -> Divide w)
+      | Some Op_remainder -> sized (fun w -> Remainder w)
+      | Some Op_call -> indexed (fun n -> Call n)
+      | Some Op_return -> ops (i + 1) stop (Return :: acc)
+      | Some Op_leave -> ops (i + 1) stop (Leave :: acc)
+      | Some Op_choose -> (
           match (typed_at (i + 1), related_at (i + 2)) with
           | Some integer, Some relation ->
               let* chosen, after = block (i + 3) stop in
@@ -429,7 +492,7 @@ let read bytes =
               ops after stop (Choose { integer; relation; chosen; otherwise } :: acc)
           | None, _ -> Error { at_byte = i + 1 }
           | Some _, None -> Error { at_byte = i + 2 })
-      | '\009' -> (
+      | Some Op_while -> (
           match (typed_at (i + 1), related_at (i + 2)) with
           | Some integer, Some relation ->
               let* test, after = block (i + 3) stop in
@@ -437,7 +500,7 @@ let read bytes =
               ops after stop (While { integer; relation; test; body } :: acc)
           | None, _ -> Error { at_byte = i + 1 }
           | Some _, None -> Error { at_byte = i + 2 })
-      | '\013' -> (
+      | Some Op_expect -> (
           match (typed_at (i + 1), related_at (i + 2)) with
           | Some integer, Some relation ->
               let* line = u32_at (i + 3) in
@@ -446,7 +509,7 @@ let read bytes =
               else ops (i + 11) stop (Expect { integer; relation; at = { Check.line; column } } :: acc)
           | None, _ -> Error { at_byte = i + 1 }
           | Some _, None -> Error { at_byte = i + 2 })
-      | _ -> Error { at_byte = i }
+      | None -> Error { at_byte = i }
   and block i stop =
     let* size = u32_at i in
     if i + 4 + size > stop then Error { at_byte = i }
