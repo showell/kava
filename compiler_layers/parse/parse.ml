@@ -116,7 +116,7 @@ let refusal_text = function
   | Untyped_return name -> refused_at (Printf.sprintf "`%s` has no return type; for now kava requires one" name.spelling) name.at
   | Array_of_arrays at -> refused_at "an array of arrays: for now an array holds integers" at
   | Array_return name ->
-      refused_at (Printf.sprintf "`%s` returns an array; for now a function returns an integer or nothing" name.spelling) name.at
+      refused_at (Printf.sprintf "`%s` returns an array; for now a function returns an integer, an f64 or nothing" name.spelling) name.at
   | Array_alias name -> refused_at (Printf.sprintf "`%s` is an array; for now an array is bound only to a literal" name.spelling) name.at
   | Array_literal_here at -> refused_at "an array literal is only a const's value, for now" at
   | Array_let name ->
@@ -335,10 +335,8 @@ let typed end_at untyped tokens =
 
 let parameter end_at tokens =
   let* bound, rest = name end_at tokens in
-  let* takes, after = typed end_at (Untyped bound) rest in
-  match takes with
-  | Scalar_typed F64 -> ( match rest with _ :: token :: _ -> Error (Unexpected token) | [ _ ] | [] -> Error (Ended_early end_at))
-  | Scalar_typed (U8 | U32 | I32 | U64 | I64) | Array_typed (U8 | U32 | I32 | U64 | I64 | F64) -> Ok ({ bound; takes }, after)
+  let* takes, rest = typed end_at (Untyped bound) rest in
+  Ok ({ bound; takes }, rest)
 
 let given end_at named tokens =
   match tokens with
@@ -348,8 +346,7 @@ let given end_at named tokens =
       | Lex.Punctuation Lex.Colon -> (
           let* found, rest = next end_at rest in
           match found.Lex.kind with
-          | Lex.Type Lex.F64_word -> Error (Unexpected found)
-          | Lex.Type ((Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word) as word) -> (
+          | Lex.Type word -> (
               match bracket_at rest with Some _ -> Error (Array_return named) | None -> Ok (Gives (annotation_of word), rest))
           | Lex.Void -> Ok (Gives_nothing, rest)
           | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else | Lex.Expect | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _

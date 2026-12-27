@@ -1,1 +1,1 @@
-kava: refused: `make` returns an array; for now a function returns an integer or nothing (line 3, column 10)
+kava: refused: `make` returns an array; for now a function returns an integer, an f64 or nothing (line 3, column 10)
