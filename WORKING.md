@@ -73,6 +73,23 @@ what other OCaml compilers learned (Steve 12-26):
 
 ## Steve's standing calls
 
+- **No holes: a type fits everywhere its kind fits** (12-27: "As we get
+  deeper and deeper into the types, we can't have holes. Floats should be
+  able to fit in naturally in every place that int types can, including
+  the places where we allow arrays. Trig can wait. The principle that
+  programs drive features still stands, but that doesn't trump the fact
+  that our subset languages need to be mostly coherent. You can do this in
+  multiple commits; I don't object to that. But we can't have sin() before
+  we're able to pass floats as parameters! That would be absurd."). A
+  program motivates a type; the type then goes everywhere its kind goes,
+  before anything is built on it. f64 goes wherever the integer types go:
+  `let` and `const`, globals, parameters and returns, arrays (`f64[]`,
+  their literals, elements, pushes and array parameters), assignment,
+  comparison, `expect`, `?:` and printing. What stays integer is what
+  counts or measures: an index, a length and a range's bounds. A type may
+  land in several commits, but no feature built on it (trig on f64) starts
+  until it is whole, and a refusal of the new type where its kind fits is
+  never a resting state.
 - **A walk of the tree is a module named for its work** (12-27: "all tree
   walks should have some common structure and start from the same place";
   "Doing five separate tree walks is actually cleaner than a single walk
@@ -248,7 +265,9 @@ what other OCaml compilers learned (Steve 12-26):
   for now." And 12-18: "Kava must solve every problem JS solves, just not
   in every way JS solves it." Each column is named for the program that
   motivates it and builds only what that program needs; fib's needs set
-  the order after the first column. GOALS.md holds the programs.
+  the order after the first column. A new type is the exception the
+  standing call "No holes" makes: its program motivates it, and the type
+  then goes everywhere its kind goes. GOALS.md holds the programs.
 - **Programs live under kava_programs/, flat, each beside its oracles**
   (12-26: "yes, start flat for sure. Certainly the playground should stay
   flat."). A program's oracles sit beside it, so they move and go
@@ -344,7 +363,7 @@ The session fills each slot. The reviewer answers slot 1 before anything else.
 
 The column's program is named, in full. The reviewer lists every constructor, field, function, module, file, folder, test, oracle and doc line the change adds that this program doesn't use. Each one is a finding. So is anything shaped for a later column ("room for", "ready for"), whether a general mechanism with one case or an option nobody sets.
 
-The other way round is a finding too: a new type constructor that takes fewer of the existing types than exist (an array of one integer type when there are five), unless Steve chose the narrowing.
+The other way round is a finding too, with no exception: a new type constructor that takes fewer of the existing types than exist (an array of one integer type when there are five), or a new type that doesn't fit everywhere its kind fits (an f64 that can't be a parameter or an array's element). Steve's standing call "No holes" rules it out.
 
 #### 2. Simplicity
 
