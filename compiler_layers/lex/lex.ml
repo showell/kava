@@ -52,8 +52,25 @@ end = struct
   let to_string magnitude = Printf.sprintf "%Lu" magnitude
 end
 
-type type_word = U8_word | U32_word | I32_word | U64_word | I64_word
-type kind = Let | Const | Function | Return | While | For | Of | If | Else | Expect | Void | Type of type_word | Name of string | Integer of Magnitude.t | Punctuation of punctuation
+module F64 : sig
+  type t
+
+  val of_spelling : string -> t option
+  val spelling : t -> string
+  val bits : t -> Int64.t
+end = struct
+  type t = { spelling : string; bits : Int64.t }
+
+  let of_spelling spelling =
+    let value = float_of_string spelling in
+    if Float.is_finite value then Some { spelling; bits = Int64.bits_of_float value } else None
+
+  let spelling { spelling; bits = _ } = spelling
+  let bits { spelling = _; bits } = bits
+end
+
+type type_word = U8_word | U32_word | I32_word | U64_word | I64_word | F64_word
+type kind = Let | Const | Function | Return | While | For | Of | If | Else | Expect | Void | Type of type_word | Name of string | Integer of Magnitude.t | F64_literal of F64.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
 type unbuilt = And | Or | Not
@@ -63,7 +80,7 @@ type refusal =
   | Unexpected_character of char * position
   | Integer_too_large of position
   | Leading_zero of position
-  | Decimal of position
+  | F64_too_large of position
 
 let punctuation_text = function
   | Equals -> "="
@@ -96,6 +113,7 @@ let type_word_text = function
   | I32_word -> "i32"
   | U64_word -> "u64"
   | I64_word -> "i64"
+  | F64_word -> "f64"
 
 let text = function
   | Let -> "let"
@@ -112,6 +130,7 @@ let text = function
   | Type word -> type_word_text word
   | Name spelling -> spelling
   | Integer n -> Magnitude.to_string n
+  | F64_literal f -> F64.spelling f
   | Punctuation p -> punctuation_text p
 
 let unbuilt_text = function And -> "and" | Or -> "or" | Not -> "not"
@@ -124,8 +143,8 @@ let refusal_text = function
   | Unbuilt_word (word, at) -> refused_at (Printf.sprintf "`%s` is not in kava yet" (unbuilt_text word)) at
   | Unexpected_character (c, at) -> refused_at (Printf.sprintf "the character `%s` is not in kava" (Char.escaped c)) at
   | Integer_too_large at -> refused_at ("this integer is past the largest kava reads, " ^ Magnitude.to_string Magnitude.largest) at
-  | Leading_zero at -> refused_at "an integer starts with 0 only when it is 0" at
-  | Decimal at -> refused_at "decimals are not in kava yet" at
+  | Leading_zero at -> refused_at "a number starts with 0 only when its whole part is 0" at
+  | F64_too_large at -> refused_at "this f64 literal is past the largest f64" at
 let is_digit c = c >= '0' && c <= '9'
 let is_word_start c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
 let is_word c = is_word_start c || is_digit c
@@ -157,6 +176,7 @@ let word spelling at =
   | "u64" -> Ok (Type U64_word)
   | "i32" -> Ok (Type I32_word)
   | "i64" -> Ok (Type I64_word)
+  | "f64" -> Ok (Type F64_word)
   | _ -> Ok (Name spelling)
 
 let run source =
@@ -199,7 +219,11 @@ let run source =
       | c when is_digit c -> (
           let stop = scan is_digit source i in
           if c = '0' && stop > i + 1 then Error (Leading_zero at)
-          else if stop + 1 < length && source.[stop] = '.' && is_digit source.[stop + 1] then Error (Decimal at)
+          else if stop + 1 < length && source.[stop] = '.' && is_digit source.[stop + 1] then
+            let fraction = scan is_digit source (stop + 1) in
+            match F64.of_spelling (String.sub source i (fraction - i)) with
+            | None -> Error (F64_too_large at)
+            | Some f -> take fraction (F64_literal f)
           else
             match Magnitude.of_digits (String.sub source i (stop - i)) with
             | None -> Error (Integer_too_large at)

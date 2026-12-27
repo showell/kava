@@ -1,0 +1,1 @@
+kava: refused: an integer literal is here where an f64 is wanted; an f64 literal has a point, as in 1.0 (line 4, column 16)

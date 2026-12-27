@@ -1,0 +1,1 @@
+kava: refused: f64(...) converts an integer, and this is already an f64 (line 3, column 16)

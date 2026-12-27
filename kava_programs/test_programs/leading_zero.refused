@@ -1,1 +1,1 @@
-kava: refused: an integer starts with 0 only when it is 0 (line 2, column 12)
+kava: refused: a number starts with 0 only when its whole part is 0 (line 2, column 12)

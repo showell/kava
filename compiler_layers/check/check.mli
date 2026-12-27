@@ -10,7 +10,8 @@ val integers : integer list
 val listed : ('a -> 'a option) -> 'a -> 'a list
 
 type integer_valued = Integer_valued
-type _ scalar = Integer_scalar : integer -> integer_valued scalar
+type f64_valued = F64_valued
+type _ scalar = Integer_scalar : integer -> integer_valued scalar | F64_scalar : f64_valued scalar
 type some_scalar = Some_scalar : 'k scalar -> some_scalar
 module Local : sig
   type 'k t
@@ -75,6 +76,14 @@ val least : integer -> value
 val value_text : value -> string
 val value_bits : value -> Int64.t
 
+module F64 : sig
+  type t
+
+  val bits : t -> Int64.t
+end
+
+val f64_text : Int64.t -> string
+
 type 'k held = Local_held of 'k Array_local.t | Global_held of 'k Array_global.t
 type some_held = Some_held : 'k held -> some_held
 
@@ -106,12 +115,15 @@ type position = { line : int; column : int }
 
 type _ operand =
   | Constant : value -> integer_valued operand
+  | F64_constant : F64.t -> f64_valued operand
   | Read : 'k Local.t -> 'k operand
   | Read_global : 'k Global.t -> 'k operand
   | Call : { func : 'k scalar Func.t; arguments : argument list } -> 'k operand
   | Index : { held : 'k held; index : integer_valued arithmetic } -> 'k operand
   | Index_proved : 'k Proof.t -> 'k operand
   | Length : 'h held -> integer_valued operand
+  | F64_of : integer_valued arithmetic -> f64_valued operand
+  | Sqrt : f64_valued expr -> f64_valued operand
 and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
 and _ array_expr =
   | Held : 'k held -> 'k array_expr
@@ -181,10 +193,9 @@ val expect_message : position -> relation -> piece list
 val depth_limit : int
 val arithmetic_scalar : 'k arithmetic -> 'k scalar
 val expr_scalar : 'k expr -> 'k scalar
-val as_constant : 'k expr -> value option
+val as_constant : 'k expr -> Int64.t option
 val looped_returns : 'returns looped list -> bool
 
-type kind = Integer_kind | Array_kind
 
 type refusal =
   | Unknown_name of Parse.name
@@ -207,7 +218,14 @@ type refusal =
   | Return_outside_function of Parse.position
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
-  | Kind_mismatch of { at : Parse.position; wanted : kind }
+  | Array_where_scalar of { at : Parse.position; wanted : some_scalar }
+  | Scalar_where_array of { at : Parse.position; found : some_scalar }
+  | F64_where_integer of { at : Parse.position; wanted : integer }
+  | Integer_literal_where_f64 of Parse.position
+  | F64_of_f64 of Parse.position
+  | F64_remainder of Parse.position
+  | F64_bare_literal of Parse.position
+  | Range_f64_bounds of Parse.position
   | Array_binding of Parse.name
   | Array_gives of { at : Parse.name; wanted : some_scalar; found : some_scalar }
   | Length_gives of { at : Parse.name; wanted : some_scalar }

@@ -17,14 +17,24 @@ kava's subset has no holes, so a type goes everywhere its kind goes
 - **Integer types `u8`, `u32`, `i32`, `u64`, `i64`**: Rust and Zig's
   names, and Roc's fixed-width integers. Machine integers, never a
   JavaScript number.
-- **A literal takes its integer from where it stands**: the declared type of
-  a binding, an argument or a return, or the other operand of an operation
-  or a `range`, as Rust's integer literals and Zig's `comptime_int` do.
-  Inside an operation only 0, 1 and 2 stand bare; any other number is a
-  named const. A literal with nothing to take a type from is refused, where
-  Rust would default to `i32`.
-- **Overflow and division by zero trap**: Rust's debug builds, Zig's safe
-  modes and Roc. Arithmetic never wraps silently.
+- **`f64`**: IEEE 754 binary64, named as in Rust and Zig. NaN and the
+  infinities are values, and nothing traps, as in every IEEE language.
+- **`f64(i)`**: Go's conversion, the type spelled as a function.
+- **`sqrt(x)`**: C's and GLSL's name, a first-class builtin, not
+  JavaScript's `Math.sqrt`.
+- **The printer**: C's `%.16e`, 17 digits that read back as the same f64,
+  except that NaN prints `nan` whatever its sign, where glibc's `%.16e`
+  would print `-nan`.
+- **No `%` on f64**: unlike JavaScript, C's `fmod` and Rust.
+- **An integer literal takes its integer type from where it stands**: the
+  declared type of a binding, an argument or a return, or the other operand
+  of an operation or a `range`, as Rust's integer literals and Zig's
+  `comptime_int` do. A literal with a point is an f64. Inside an operation
+  only 0, 1 and 2, or 0.0, 1.0 and 2.0, stand bare; any other number is a
+  named const. An integer literal with nothing to take a type from is
+  refused, where Rust would default to `i32`.
+- **Integer overflow and integer division by zero trap**: Rust's debug
+  builds, Zig's safe modes and Roc. Integer arithmetic never wraps silently.
 - **Arrays, `T[]` for each integer type `T`**: TypeScript's spelling for
   the type and JavaScript's for the literal, `.length` and `a[i]`. An index
   out of bounds traps, as in Rust, Go and Java; JavaScript's `undefined` has

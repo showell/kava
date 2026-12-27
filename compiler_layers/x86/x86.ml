@@ -3,7 +3,7 @@ type home_register = R8 | R9 | R10 | R12 | R13 | R14 | R15
 type channel = Out of Check.ending | Diagnostic
 type width = One | Four | Eight
 type room = { width : width; slots : int }
-type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width
+type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width | F64_text | Print_f64 of channel
 type callee = Routine of routine | Defined of int
 type label =
   | Digit_loop
@@ -18,7 +18,42 @@ type label =
   | Divides of int
   | Divided of int
   | Passed of int
+  | Held_true of int
+  | Unhalved of int
+  | Converted of int
+  | Printed of printing
   | Epilogue
+and printing =
+  | Finite
+  | Not_a_number
+  | Infinite
+  | Positive_value
+  | Nonzero
+  | Normal
+  | Scaled
+  | Doubling
+  | Factor_chosen
+  | Scale_loop
+  | Limb_loop
+  | Limb_done
+  | Scale_done
+  | Digit_limb
+  | Digit_byte
+  | Digits_done
+  | Padding
+  | Leading
+  | Led
+  | Sticky
+  | Sticky_done
+  | Round_up
+  | Carry
+  | Carried
+  | Rounded
+  | Copying
+  | Exponent_positive
+  | Exponent_signed
+  | Small_exponent
+  | Finished
 type condition =
   | Always
   | Overflow
@@ -33,6 +68,9 @@ type condition =
   | Less_or_equal
   | Above
   | Below_or_equal
+  | Parity
+type equality = Ordered_equal | Unordered_or_unequal
+type xmm = Xmm0 | Xmm1
 type slot = Slot of int
 type global_slot = Global of int
 type memory = Length_at of reg | Capacity_at of reg | Elements_at of reg
@@ -81,7 +119,25 @@ type instr =
   | Load_stack of reg * int
   | Lea_message of reg * string
   | Jump of condition * label
+  | Jump_equality of equality * label
   | Trap_if of condition * Check.trap
+  | Movq_to_xmm of xmm * reg
+  | Movq_from_xmm of reg * xmm
+  | Addsd of xmm * xmm
+  | Subsd of xmm * xmm
+  | Mulsd of xmm * xmm
+  | Divsd of xmm * xmm
+  | Sqrtsd of xmm * xmm
+  | Ucomisd of xmm * xmm
+  | Cvtsi2sd of xmm * reg
+  | Shr_imm of reg * int
+  | Or of reg * reg
+  | And of reg * reg
+  | Store_stack of int * reg
+  | Load_limb of reg * reg
+  | Store_limb of reg * reg
+  | Load_byte of reg * reg * int
+  | Store_byte of reg * int * reg
   | Here of label
   | Call of callee
   | Ret
@@ -95,6 +151,7 @@ type right_side = Into_rcx of instr list | Through_rax
 
 type _ leaf =
   | Constant_leaf : Check.value -> Check.integer_valued leaf
+  | F64_constant_leaf : Check.F64.t -> Check.f64_valued leaf
   | Read_leaf : 'k Check.Local.t -> 'k leaf
   | Global_leaf : 'k Check.Global.t -> 'k leaf
   | Length_leaf : 'h Check.held -> Check.integer_valued leaf
@@ -104,6 +161,8 @@ type _ shape =
   | Leaf : 'k leaf -> 'k shape
   | Called : { func : 'k Check.scalar Check.Func.t; arguments : Check.argument list } -> 'k shape
   | Indexed : { held : 'k Check.held; index : Check.integer_valued Check.arithmetic } -> 'k shape
+  | Converted_from : Check.integer_valued Check.arithmetic -> Check.f64_valued shape
+  | Rooted : Check.f64_valued Check.expr -> Check.f64_valued shape
 type region = Function_wide | Within of int
 
 type entry = Main | Entry of callee
@@ -131,12 +190,13 @@ let reference reg = function
   | Check.Global_held global -> Lea_array (reg, Check.Array_global.index global)
 
 let held_width : type k. k Check.held -> width =
- fun held -> match Check.held_scalar held with Check.Integer_scalar integer -> width integer
+ fun held -> match Check.held_scalar held with Check.Integer_scalar integer -> width integer | Check.F64_scalar -> Eight
 
 let load_element : type k. reg -> elements -> reg -> k Check.held -> instr =
  fun into elements index held ->
   match Check.held_scalar held with
   | Check.Integer_scalar integer -> Load_element { into; elements; pointer = Rdx; index; integer }
+  | Check.F64_scalar -> Load_element { into; elements; pointer = Rdx; index; integer = loaded_as Eight }
 
 let hoisted h held = List.find_map (fun (found, s) -> if Check.same_array found (Check.Some_held held) then Some s else None) h
 
@@ -154,6 +214,7 @@ let elements h held =
 let leaf : type k. reg -> (Check.some_held * slot) list -> k leaf -> instr list =
  fun into h -> function
   | Constant_leaf value -> [ Mov_imm (into, Check.value_bits value) ]
+  | F64_constant_leaf f -> [ Mov_imm (into, Check.F64.bits f) ]
   | Read_leaf local -> [ Load (into, slot local) ]
   | Global_leaf global -> [ Load_global (into, Global (Check.Global.index global)) ]
   | Length_leaf held -> [ reference Rdx held; Load_memory (into, Length_at Rdx) ]
@@ -166,6 +227,9 @@ let leaf : type k. reg -> (Check.some_held * slot) list -> k leaf -> instr list 
 
 let shape : type k. k Check.operand -> k shape = function
   | Check.Constant value -> Leaf (Constant_leaf value)
+  | Check.F64_constant f -> Leaf (F64_constant_leaf f)
+  | Check.F64_of argument -> Converted_from argument
+  | Check.Sqrt argument -> Rooted argument
   | Check.Read local -> Leaf (Read_leaf local)
   | Check.Read_global global -> Leaf (Global_leaf global)
   | Check.Length held -> Leaf (Length_leaf held)
@@ -182,6 +246,21 @@ let rec operand : type k. (Check.some_held * slot) list -> int -> k Check.operan
       let code, next = arithmetic h next index in
       ( code @ [ Mov (Rcx, Rax) ] @ within Rcx held @ [ load_element Rax (elements_after_within h held) Rcx held ],
         next )
+  | Converted_from argument -> (
+      let k = next in
+      let code, next = arithmetic h (next + 1) argument in
+      match Check.arithmetic_scalar argument with
+      | Check.Integer_scalar Check.U64 ->
+          ( code
+            @ [ Test (Rax, Rax); Jump (Not_negative, Unhalved k); Mov (Rcx, Rax); Shr_imm (Rax, 1); And_imm (Rcx, 1); Or (Rax, Rcx);
+                Cvtsi2sd (Xmm0, Rax); Addsd (Xmm0, Xmm0); Jump (Always, Converted k); Here (Unhalved k); Cvtsi2sd (Xmm0, Rax);
+                Here (Converted k); Movq_from_xmm (Rax, Xmm0) ],
+            next )
+      | Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.I64) ->
+          (code @ [ Cvtsi2sd (Xmm0, Rax); Movq_from_xmm (Rax, Xmm0) ], next))
+  | Rooted argument ->
+      let code, next = expr h next argument in
+      (code @ [ Movq_to_xmm (Xmm0, Rax); Sqrtsd (Xmm0, Xmm0); Movq_from_xmm (Rax, Xmm0) ], next)
 
 and right_side : type k. (Check.some_held * slot) list -> k Check.arithmetic -> right_side =
  fun h -> function
@@ -189,7 +268,7 @@ and right_side : type k. (Check.some_held * slot) list -> k Check.arithmetic -> 
   | Check.Operand o -> (
       match shape o with
       | Leaf found -> Into_rcx (leaf Rcx h found)
-      | Called _ -> Through_rax
+      | Called _ | Converted_from _ | Rooted _ -> Through_rax
       | Indexed { held; index } -> (
           match right_side h index with
           | Into_rcx code ->
@@ -237,7 +316,21 @@ and arithmetic : type k. (Check.some_held * slot) list -> int -> k Check.arithme
           let k = next in
           let left, next = arithmetic h (next + 1) left in
           let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
-          (code @ binary k integer (operator : Check.integer_valued Check.operator), next))
+          (code @ binary k integer (operator : Check.integer_valued Check.operator), next)
+      | Check.F64_scalar ->
+          let left, next = arithmetic h next left in
+          let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
+          ( code
+            @ [ Movq_to_xmm (Xmm0, Rax); Movq_to_xmm (Xmm1, Rcx);
+                f64_binary (operator : Check.f64_valued Check.operator) Xmm0 Xmm1; Movq_from_xmm (Rax, Xmm0) ],
+            next ))
+
+and f64_binary operator a b =
+  match operator with
+  | Check.Add -> Addsd (a, b)
+  | Check.Subtract -> Subsd (a, b)
+  | Check.Multiply -> Mulsd (a, b)
+  | Check.Divide -> Divsd (a, b)
 
 and binary k integer operator =
   let overflow = Check.Overflow integer in
@@ -281,36 +374,62 @@ and expr : type k. (Check.some_held * slot) list -> int -> k Check.expr -> instr
  fun h next -> function
   | Check.Arithmetic s -> arithmetic h next s
   | Check.Choose { condition; chosen; otherwise } -> (
-      match (Check.as_constant chosen, Check.as_constant otherwise) with
-      | Some chosen, Some otherwise -> moved h next condition chosen otherwise
-      | None, (Some _ | None) | Some _, None ->
-          let k = next in
-          let test, next = unless h (next + 1) condition (Otherwise k) in
-          let chosen, next = expr h next chosen in
-          let otherwise, next = expr h next otherwise in
-          (branch k test chosen otherwise, next))
+      let branching () =
+        let k = next in
+        let test, next = unless h (next + 1) condition (Otherwise k) in
+        let chosen, next = expr h next chosen in
+        let otherwise, next = expr h next otherwise in
+        (branch k test chosen otherwise, next)
+      in
+      match (condition, Check.as_constant chosen, Check.as_constant otherwise) with
+      | Check.Compare (relation, left, right), Some chosen_bits, Some otherwise_bits -> (
+          match Check.arithmetic_scalar left with
+          | Check.Integer_scalar integer -> moved h next integer relation left right chosen_bits otherwise_bits
+          | Check.F64_scalar -> branching ())
+      | Check.Compare _, None, (Some _ | None) | Check.Compare _, Some _, None -> branching ())
 
-and moved h next condition chosen otherwise =
-  match condition with
-  | Check.Compare (relation, left, right) ->
-      let integer = match Check.arithmetic_scalar left with Check.Integer_scalar integer -> integer in
-      let left, next = arithmetic h next left in
-      let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
-      ( code
-        @ [ Cmp (Rax, Rcx); Mov_imm (Rax, Check.value_bits otherwise); Mov_imm (Rdx, Check.value_bits chosen);
-            Cmov (holding integer relation, Rax, Rdx) ],
-        next )
+and moved :
+    (Check.some_held * slot) list ->
+    int ->
+    Check.integer ->
+    Check.relation ->
+    Check.integer_valued Check.arithmetic ->
+    Check.integer_valued Check.arithmetic ->
+    Int64.t ->
+    Int64.t ->
+    instr list * int =
+ fun h next integer relation left right chosen otherwise ->
+  let left, next = arithmetic h next left in
+  let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
+  ( code @ [ Cmp (Rax, Rcx); Mov_imm (Rax, otherwise); Mov_imm (Rdx, chosen); Cmov (holding integer relation, Rax, Rdx) ],
+    next )
 
 and branch k test chosen otherwise =
   test @ chosen @ [ Jump (Always, Joined k); Here (Otherwise k) ] @ otherwise @ [ Here (Joined k) ]
 
 and unless h next condition label =
   match condition with
-  | Check.Compare (relation, left, right) ->
-      let integer = match Check.arithmetic_scalar left with Check.Integer_scalar integer -> integer in
-      let left, next = arithmetic h next left in
-      let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
-      (code @ [ Cmp (Rax, Rcx); Jump (holding integer (negated relation), label) ], next)
+  | Check.Compare (relation, left, right) -> (
+      match Check.arithmetic_scalar left with
+      | Check.Integer_scalar integer ->
+          let left, next = arithmetic h next left in
+          let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
+          (code @ [ Cmp (Rax, Rcx); Jump (holding integer (negated relation), label) ], next)
+      | Check.F64_scalar ->
+          let j = next in
+          let left, next = arithmetic h (next + 1) left in
+          let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
+          (code @ f64_jump relation (Held_true j) @ [ Jump (Always, label); Here (Held_true j) ], next))
+
+and f64_jump relation label =
+  let compared a b = [ Movq_to_xmm (Xmm0, Rax); Movq_to_xmm (Xmm1, Rcx); Ucomisd (a, b) ] in
+  match relation with
+  | Check.Greater -> compared Xmm0 Xmm1 @ [ Jump (Above, label) ]
+  | Check.Greater_equal -> compared Xmm0 Xmm1 @ [ Jump (Above_or_equal, label) ]
+  | Check.Less -> compared Xmm1 Xmm0 @ [ Jump (Above, label) ]
+  | Check.Less_equal -> compared Xmm1 Xmm0 @ [ Jump (Above_or_equal, label) ]
+  | Check.Equal -> compared Xmm0 Xmm1 @ [ Jump_equality (Ordered_equal, label) ]
+  | Check.Not_equal -> compared Xmm0 Xmm1 @ [ Jump_equality (Unordered_or_unequal, label) ]
 
 and negated = function
   | Check.Less -> Check.Greater_equal
@@ -343,6 +462,12 @@ let in_order lower next items =
   in
   (List.concat (List.rev pieces), next)
 
+let printer : type k. k Check.scalar -> channel -> routine =
+ fun scalar channel ->
+  match scalar with
+  | Check.Integer_scalar integer -> Digits (Check.signedness integer, channel)
+  | Check.F64_scalar -> Print_f64 channel
+
 let store h next local value =
   let code, next = expr h next value in
   (code @ [ Store (slot local, Rax) ], next)
@@ -361,8 +486,7 @@ let rec step returning h next = function
   | Check.Return r -> returning h next r
   | Check.Print { ending; value } ->
       let code, next = expr h next value in
-      let integer = match Check.expr_scalar value with Check.Integer_scalar integer -> integer in
-      (code @ [ Call (Routine (Digits (Check.signedness integer, Out ending))) ], next)
+      (code @ [ Call (Routine (printer (Check.expr_scalar value) (Out ending))) ], next)
   | Check.Assign { local; value } -> store h next local value
   | Check.Assign_index { held; index; value } ->
       let index, next = arithmetic h next index in
@@ -384,14 +508,20 @@ let rec step returning h next = function
       let code, next = expr h next value in
       (code @ [ reference Rdx held; Call (Routine (Array_push (held_width held))) ], next)
   | Check.Expect { at; relation; actual; expected } ->
-      let integer = match Check.arithmetic_scalar actual with Check.Integer_scalar integer -> integer in
+      let scalar = Check.arithmetic_scalar actual in
       let k = next in
       let actual, next = arithmetic h (next + 1) actual in
       let code, next = pair next actual (right_side h expected) (fun next -> arithmetic h next expected) in
-      let shown offset = [ Load_stack (Rax, offset); Call (Routine (Digits (Check.signedness integer, Diagnostic))) ] in
+      let shown offset = [ Load_stack (Rax, offset); Call (Routine (printer scalar Diagnostic)) ] in
       let piece = function Check.Text text -> write_text text | Check.Got -> shown 0 | Check.Expected -> shown 8 in
+      let passed =
+        match scalar with
+        | Check.Integer_scalar integer -> [ Cmp (Rax, Rcx); Jump (holding integer relation, Passed k) ]
+        | Check.F64_scalar -> f64_jump relation (Passed k)
+      in
       ( code
-        @ [ Cmp (Rax, Rcx); Jump (holding integer relation, Passed k); Push Rcx; Push Rax ]
+        @ passed
+        @ [ Push Rcx; Push Rax ]
         @ List.concat_map piece (Check.expect_message at relation)
         @ exit_with Check.failure_status
         @ [ Here (Passed k) ],
@@ -509,10 +639,95 @@ let digits (signedness, channel) =
   @ [ Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
       Mov_imm (Rax, 1L); Mov_imm (Rdi, fd); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
 
-let channels =
-  List.concat_map
-    (fun channel -> List.map (fun signedness -> (signedness, channel)) Check.signednesses)
-    (Check.listed (function Out Check.Newline -> Some (Out Check.Same_line) | Out Check.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Check.Newline))
+
+let outputs =
+  Check.listed (function Out Check.Newline -> Some (Out Check.Same_line) | Out Check.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Check.Newline)
+
+let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Check.signednesses) outputs
+
+let limb_bytes_of_any_f64 = 720
+let digit_bytes_of_any_f64 = 832
+let text_bytes_of_any_f64 = 48
+
+let f64_text =
+  let digits_at = limb_bytes_of_any_f64 in
+  let slot k = limb_bytes_of_any_f64 + digit_bytes_of_any_f64 + (8 * k) in
+  let count = slot 0 and shift = slot 1 and n = slot 2 and factor = slot 3 and stop = slot 4 in
+  let exponent = slot 5 and text = slot 6 and chunk = slot 7 and frame = slot 8 in
+  let billion = 1_000_000_000L in
+  let fraction_mask = 0xFFFFFFFFFFFFFL in
+  let go condition label = Jump (condition, Printed label) in
+  let here label = Here (Printed label) in
+  let put c = [ Mov_imm (Rdx, Int64.of_int (Char.code c)); Store_byte (Rsi, 0, Rdx); Inc Rsi ] in
+  let put_text s = List.concat_map put (List.init (String.length s) (String.get s)) in
+  [ Sub_imm (Rsp, frame); Mov (Rdi, Rax) ]
+  @ [ Mov_imm (Rcx, 0x7FF0000000000000L); Mov (Rdx, Rdi); And (Rdx, Rcx); Cmp (Rdx, Rcx); go Not_zero Finite ]
+  @ [ Mov_imm (Rcx, fraction_mask); Test (Rdi, Rcx); go Not_zero Not_a_number ]
+  @ [ Test (Rdi, Rdi); go Not_negative Infinite ] @ put '-' @ [ here Infinite ] @ put_text "inf" @ [ go Always Finished ]
+  @ [ here Not_a_number ] @ put_text "nan" @ [ go Always Finished ]
+  @ [ here Finite; Test (Rdi, Rdi); go Not_negative Positive_value ] @ put '-' @ [ here Positive_value ]
+  @ [ Mov_imm (Rcx, Int64.max_int); And (Rdi, Rcx); Test (Rdi, Rdi); go Not_zero Nonzero ]
+  @ put_text "0.0000000000000000e+00" @ [ go Always Finished ]
+  @ [ here Nonzero; Mov (Rax, Rdi); Shr_imm (Rax, 52); Mov_imm (Rcx, fraction_mask); And (Rdi, Rcx);
+      Test (Rax, Rax); go Not_zero Normal; Mov_imm (Rax, -1074L); go Always Scaled;
+      here Normal; Mov_imm (Rcx, 0x10000000000000L); Or (Rdi, Rcx); Sub_imm (Rax, 1075);
+      here Scaled; Test (Rax, Rax); go Not_negative Doubling;
+      Neg Rax; Store_stack (count, Rax); Store_stack (shift, Rax); Mov_imm (Rcx, 5L); Store_stack (factor, Rcx); go Always Factor_chosen;
+      here Doubling; Store_stack (count, Rax); Zero Rcx; Store_stack (shift, Rcx); Mov_imm (Rcx, 2L); Store_stack (factor, Rcx);
+      here Factor_chosen; Store_stack (text, Rsi);
+      Mov (Rax, Rdi); Zero Rdx; Mov_imm (Rcx, billion); Div Rcx; Zero Rdi; Store_limb (Rdi, Rdx); Inc Rdi; Store_limb (Rdi, Rax);
+      Mov_imm (Rax, 2L); Store_stack (n, Rax);
+      here Scale_loop; Load_stack (Rax, count); Test (Rax, Rax); go Equal Scale_done; Dec Rax; Store_stack (count, Rax);
+      Zero Rdi; Zero Rsi;
+      here Limb_loop; Load_stack (Rax, n); Cmp (Rdi, Rax); go Above_or_equal Limb_done;
+      Load_limb (Rax, Rdi); Load_stack (Rcx, factor); Mul Rcx; Add (Rax, Rsi); Zero Rdx; Mov_imm (Rcx, billion); Div Rcx;
+      Store_limb (Rdi, Rdx); Mov (Rsi, Rax); Inc Rdi; go Always Limb_loop;
+      here Limb_done; Test (Rsi, Rsi); go Equal Scale_loop; Store_limb (Rdi, Rsi); Inc Rdi; Store_stack (n, Rdi); go Always Scale_loop;
+      here Scale_done; Lea_stack (Rsi, digits_at); Mov_imm (Rax, 48L); Store_byte (Rsi, 0, Rax); Inc Rsi; Load_stack (Rdi, n);
+      here Digit_limb; Test (Rdi, Rdi); go Equal Digits_done; Dec Rdi; Load_limb (Rax, Rdi); Store_stack (chunk, Rsi); Add_imm (Rsi, 9);
+      here Digit_byte; Dec Rsi; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rdx, 48); Store_byte (Rsi, 0, Rdx);
+      Load_stack (Rcx, chunk); Cmp (Rsi, Rcx); go Not_zero Digit_byte; Add_imm (Rsi, 9); go Always Digit_limb;
+      here Digits_done; Store_stack (stop, Rsi); Mov_imm (Rcx, 20L); Mov_imm (Rax, 48L);
+      here Padding; Store_byte (Rsi, 0, Rax); Inc Rsi; Dec Rcx; go Not_zero Padding;
+      Lea_stack (Rsi, digits_at + 1);
+      here Leading; Load_byte (Rax, Rsi, 0); Cmp_imm (Rax, 48); go Not_zero Led; Inc Rsi; go Always Leading;
+      here Led; Load_byte (Rax, Rsi, 17); Cmp_imm (Rax, 53); go Below Rounded; go Above Round_up;
+      Load_byte (Rdi, Rsi, 16); And_imm (Rdi, 1); Mov (Rcx, Rsi); Add_imm (Rcx, 18); Load_stack (Rdx, stop);
+      here Sticky; Cmp (Rcx, Rdx); go Above_or_equal Sticky_done; Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, 48); go Not_zero Round_up;
+      Inc Rcx; go Always Sticky;
+      here Sticky_done; Test (Rdi, Rdi); go Equal Rounded;
+      here Round_up; Mov (Rcx, Rsi); Add_imm (Rcx, 16);
+      here Carry; Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, 57); go Not_zero Carried; Mov_imm (Rax, 48L); Store_byte (Rcx, 0, Rax);
+      Dec Rcx; go Always Carry;
+      here Carried; Inc Rax; Store_byte (Rcx, 0, Rax); Cmp (Rcx, Rsi); go Above_or_equal Rounded; Mov (Rsi, Rcx);
+      here Rounded; Load_stack (Rax, stop); Sub (Rax, Rsi); Dec Rax; Load_stack (Rcx, shift); Sub (Rax, Rcx);
+      Store_stack (exponent, Rax); Mov (Rdi, Rsi); Load_stack (Rsi, text);
+      Load_byte (Rax, Rdi, 0); Store_byte (Rsi, 0, Rax); Inc Rsi ]
+  @ put '.'
+  @ [ Inc Rdi; Mov_imm (Rcx, 16L);
+      here Copying; Load_byte (Rax, Rdi, 0); Store_byte (Rsi, 0, Rax); Inc Rsi; Inc Rdi; Dec Rcx; go Not_zero Copying ]
+  @ put 'e'
+  @ [ Load_stack (Rax, exponent); Test (Rax, Rax); go Not_negative Exponent_positive; Neg Rax ]
+  @ put '-'
+  @ [ go Always Exponent_signed; here Exponent_positive ]
+  @ put '+'
+  @ [ here Exponent_signed; Cmp_imm (Rax, 100); go Below Small_exponent;
+      Zero Rdx; Mov_imm (Rcx, 100L); Div Rcx; Add_imm (Rax, 48); Store_byte (Rsi, 0, Rax); Inc Rsi; Mov (Rax, Rdx);
+      here Small_exponent; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rax, 48); Store_byte (Rsi, 0, Rax); Inc Rsi;
+      Add_imm (Rdx, 48); Store_byte (Rsi, 0, Rdx); Inc Rsi;
+      here Finished; Add_imm (Rsp, frame); Ret ]
+
+let print_f64 channel =
+  let fd, ending =
+    match channel with
+    | Out Check.Newline -> (1L, [ Mov_imm (Rdx, 10L); Store_byte (Rsi, 0, Rdx); Inc Rsi ])
+    | Out Check.Same_line -> (1L, [])
+    | Diagnostic -> (2L, [])
+  in
+  [ Sub_imm (Rsp, text_bytes_of_any_f64); Lea_stack (Rsi, 0); Call (Routine F64_text) ]
+  @ ending
+  @ [ Mov (Rdx, Rsi); Lea_stack (Rsi, 0); Sub (Rdx, Rsi); Mov_imm (Rax, 1L); Mov_imm (Rdi, fd); Syscall;
+      Add_imm (Rsp, text_bytes_of_any_f64); Ret ]
 
 let push_routine w =
   [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);
@@ -539,7 +754,10 @@ let homes code =
     | Here (Loop_region k) -> (Within k, heat, found)
     | Here (Loop_top _) -> (span, 16, found)
     | Here (Loop_exit _) -> (Function_wide, 1, found)
-    | Here (Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Epilogue) -> (span, heat, found)
+    | Here
+        ( Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _
+        | Unhalved _ | Converted _ | Printed _ | Epilogue ) ->
+        (span, heat, found)
     | Load (_, s) | Store (s, _) | Load_element { elements = Hoisted s; _ } | Store_element { elements = Hoisted s; _ } ->
         (span, heat, (s, span, heat) :: found)
     | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
@@ -547,7 +765,8 @@ let homes code =
   | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ ->
+  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
+  | Ucomisd _ | Cvtsi2sd _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
         (span, heat, found)
   in
   let _, _, found = List.fold_left touched (Function_wide, 1, []) code in
@@ -588,7 +807,8 @@ let homed held i =
   | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ ->
+  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
+  | Ucomisd _ | Cvtsi2sd _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       i
 
 let registers code =
@@ -643,12 +863,16 @@ let lower ({ Check.functions; main } as checked) =
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
       @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Check.traps
       @ List.map (fun w -> (Entry (Routine (Array_push w)), push_routine w)) widths
-      @ List.map (fun f -> (Entry (Defined (Check.function_index f)), kava_function f)) functions;
+      @ List.map (fun f -> (Entry (Defined (Check.function_index f)), kava_function f)) functions
+      @ [ (Entry (Routine F64_text), f64_text) ]
+      @ List.map (fun c -> (Entry (Routine (Print_f64 c)), print_f64 c)) outputs;
     messages;
     globals = Check.main_globals checked;
     arrays =
       List.map
-        (function Check.Some_scalar (Check.Integer_scalar integer), length -> { width = width integer; slots = reserved length })
+        (function
+          | Check.Some_scalar (Check.Integer_scalar integer), length -> { width = width integer; slots = reserved length }
+          | Check.Some_scalar Check.F64_scalar, length -> { width = Eight; slots = reserved length })
         (Check.main_arrays checked);
   }
 
@@ -669,6 +893,7 @@ let condition_code = function
   | Below -> Some 0x82
   | Above_or_equal -> Some 0x83
   | Less -> Some 0x8c
+  | Parity -> Some 0x8a
 
 let loaded pointer = function
   | Hoisted s -> Load (pointer, s)
@@ -751,6 +976,15 @@ let rec instruction i =
     int32 0;
     Some place
   in
+  let xmm = function Xmm0 -> 0 | Xmm1 -> 1 in
+  let sse prefix rex op field rm =
+    byte prefix;
+    if rex then byte rex_w;
+    byte 0x0f;
+    byte op;
+    byte (0xc0 lor (field lsl 3) lor rm)
+  in
+  let short_code condition = match condition_code condition with Some code -> code - 0x10 | None -> 0xeb in
   let jump condition place =
     match condition_code condition with
     | None ->
@@ -952,6 +1186,85 @@ let rec instruction i =
         int32 (top - (Buffer.length b + 4));
         None
     | Jump (condition, label) -> jump condition (Inner label)
+    | Jump_equality (Ordered_equal, label) ->
+        byte (short_code Parity);
+        byte 0x06;
+        jump Equal (Inner label)
+    | Jump_equality (Unordered_or_unequal, label) ->
+        byte (short_code Parity);
+        byte 0x02;
+        byte (short_code Equal);
+        byte 0x05;
+        jump Always (Inner label)
+    | Movq_to_xmm (x, reg) ->
+        sse 0x66 true 0x6e (xmm x) (number reg);
+        None
+    | Movq_from_xmm (reg, x) ->
+        sse 0x66 true 0x7e (xmm x) (number reg);
+        None
+    | Addsd (a, b) ->
+        sse 0xf2 false 0x58 (xmm a) (xmm b);
+        None
+    | Subsd (a, b) ->
+        sse 0xf2 false 0x5c (xmm a) (xmm b);
+        None
+    | Mulsd (a, b) ->
+        sse 0xf2 false 0x59 (xmm a) (xmm b);
+        None
+    | Divsd (a, b) ->
+        sse 0xf2 false 0x5e (xmm a) (xmm b);
+        None
+    | Sqrtsd (a, b) ->
+        sse 0xf2 false 0x51 (xmm a) (xmm b);
+        None
+    | Ucomisd (a, b) ->
+        sse 0x66 false 0x2e (xmm a) (xmm b);
+        None
+    | Cvtsi2sd (x, reg) ->
+        sse 0xf2 true 0x2a (xmm x) (number reg);
+        None
+    | Shr_imm (reg, n) ->
+        extended 0xc1 5 reg;
+        byte n;
+        None
+    | Or (dst, src) ->
+        register_pair 0x09 dst src;
+        None
+    | And (dst, src) ->
+        register_pair 0x21 dst src;
+        None
+    | Store_stack (disp, reg) ->
+        byte rex_w;
+        byte 0x89;
+        byte (0x84 lor (number reg lsl 3));
+        byte 0x24;
+        int32 disp;
+        None
+    | Load_limb (reg, index) ->
+        byte rex_w;
+        byte 0x8b;
+        byte (0x04 lor (number reg lsl 3));
+        byte (0xc0 lor (number index lsl 3) lor number Rsp);
+        None
+    | Store_limb (index, reg) ->
+        byte rex_w;
+        byte 0x89;
+        byte (0x04 lor (number reg lsl 3));
+        byte (0xc0 lor (number index lsl 3) lor number Rsp);
+        None
+    | Load_byte (reg, base, disp) ->
+        byte rex_w;
+        byte 0x0f;
+        byte 0xb6;
+        byte (0x80 lor (number reg lsl 3) lor number base);
+        int32 disp;
+        None
+    | Store_byte (base, disp, reg) ->
+        byte 0x40;
+        byte 0x88;
+        byte (0x80 lor (number reg lsl 3) lor number base);
+        int32 disp;
+        None
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
         byte 0xe8;
@@ -973,7 +1286,8 @@ let here = function
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ ->
+  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
+  | Ucomisd _ | Cvtsi2sd _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       None
 
 let base = 0x400000

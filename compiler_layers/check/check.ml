@@ -6,14 +6,6 @@ let rec listed after first = first :: (match after first with Some next -> liste
 
 let integers = listed integer_after U8
 
-
-let integer_of = function
-  | Parse.U8 -> U8
-  | Parse.U32 -> U32
-  | Parse.I32 -> I32
-  | Parse.U64 -> U64
-  | Parse.I64 -> I64
-
 let annotation_of = function
   | U8 -> Parse.U8
   | U32 -> Parse.U32
@@ -99,14 +91,102 @@ let value_text = function
   | I64_value v -> Int64.to_string v
 
 type integer_valued = Integer_valued
-type _ scalar = Integer_scalar : integer -> integer_valued scalar
+type f64_valued = F64_valued
+type _ scalar = Integer_scalar : integer -> integer_valued scalar | F64_scalar : f64_valued scalar
 type some_scalar = Some_scalar : 'k scalar -> some_scalar
 type (_, _) same = Same : ('a, 'a) same
 
 let same_scalar : type a b. a scalar -> b scalar -> (a, b) same option =
- fun found want -> match (found, want) with Integer_scalar f, Integer_scalar w -> if f = w then Some Same else None
+ fun found want ->
+  match (found, want) with
+  | Integer_scalar f, Integer_scalar w -> if f = w then Some Same else None
+  | F64_scalar, F64_scalar -> Some Same
+  | Integer_scalar _, F64_scalar | F64_scalar, Integer_scalar _ -> None
 
 let i64_scalar = Integer_scalar I64
+
+let scalar_of = function
+  | Parse.U8 -> Some_scalar (Integer_scalar U8)
+  | Parse.U32 -> Some_scalar (Integer_scalar U32)
+  | Parse.I32 -> Some_scalar (Integer_scalar I32)
+  | Parse.U64 -> Some_scalar (Integer_scalar U64)
+  | Parse.I64 -> Some_scalar i64_scalar
+  | Parse.F64 -> Some_scalar F64_scalar
+
+module F64 : sig
+  type t
+
+  val of_parse : Parse.F64.t -> t
+  val bits : t -> Int64.t
+end = struct
+  type t = Int64.t
+
+  let of_parse f = Parse.F64.bits f
+  let bits f = f
+end
+
+let limbs_of_any_f64 = 200
+
+let f64_digits mantissa power =
+  let limbs = Array.make limbs_of_any_f64 0 in
+  let rec split m used =
+    if Int64.equal m 0L then used
+    else (
+      limbs.(used) <- Int64.to_int (Int64.rem m 10000L);
+      split (Int64.div m 10000L) (used + 1))
+  in
+  let factor = if power >= 0 then 2 else 5 in
+  let rec times used carry k =
+    if k = used then
+      if carry = 0 then used
+      else (
+        limbs.(used) <- carry;
+        used + 1)
+    else
+      let v = (limbs.(k) * factor) + carry in
+      limbs.(k) <- v mod 10000;
+      times used (v / 10000) (k + 1)
+  in
+  let rec scale used count = if count = 0 then used else scale (times used 0 0) (count - 1) in
+  let used = scale (split mantissa 0) (abs power) in
+  let four limb =
+    let text = string_of_int limb in
+    String.make (4 - String.length text) '0' ^ text
+  in
+  String.concat "" (List.init used (fun k -> if k = 0 then string_of_int limbs.(used - 1) else four limbs.(used - 1 - k)))
+
+let f64_text bits =
+  let biased = Int64.to_int (Int64.logand (Int64.shift_right_logical bits 52) 0x7FFL) in
+  let fraction = Int64.logand bits 0xFFFFFFFFFFFFFL in
+  let sign = if Int64.compare bits 0L < 0 then "-" else "" in
+  if biased = 0x7FF then if Int64.equal fraction 0L then sign ^ "inf" else "nan"
+  else if biased = 0 && Int64.equal fraction 0L then sign ^ "0.0000000000000000e+00"
+  else
+    let mantissa, power = if biased = 0 then (fraction, -1074) else (Int64.logor fraction 0x10000000000000L, biased - 1075) in
+    let digits = f64_digits mantissa power in
+    let count = String.length digits in
+    let digit k = if k < count then Char.code digits.[k] - Char.code '0' else 0 in
+    let rec sticky k = k < count && (digit k <> 0 || sticky (k + 1)) in
+    let up = count > 17 && (digit 17 > 5 || (digit 17 = 5 && (sticky 18 || digit 16 mod 2 = 1))) in
+    let kept = Array.init 17 digit in
+    let rec carry k =
+      if k < 0 then true
+      else if kept.(k) = 9 then (
+        kept.(k) <- 0;
+        carry (k - 1))
+      else (
+        kept.(k) <- kept.(k) + 1;
+        false)
+    in
+    let overflowed = up && carry 16 in
+    if overflowed then kept.(0) <- 1;
+    let exponent = count - 1 - (if power < 0 then -power else 0) + if overflowed then 1 else 0 in
+    let shown k = String.make 1 (Char.chr (Char.code '0' + kept.(k))) in
+    let magnitude = abs exponent in
+    sign ^ shown 0 ^ "." ^ String.concat "" (List.init 16 (fun k -> shown (k + 1)))
+    ^ (if exponent < 0 then "e-" else "e+")
+    ^ (if magnitude < 10 then "0" else "")
+    ^ string_of_int magnitude
 
 module Local : sig
   type 'k t
@@ -139,8 +219,10 @@ end
 type parameter = Scalar_parameter : 'k Local.t -> parameter | Array_parameter : 'k Array_local.t -> parameter
 
 let parameter_of index = function
-  | Parse.Integer_typed annotation -> Scalar_parameter (Local.make index (Integer_scalar (integer_of annotation)))
-  | Parse.Array_typed annotation -> Array_parameter (Array_local.make index (Integer_scalar (integer_of annotation)))
+  | Parse.Scalar_typed annotation -> (
+      match scalar_of annotation with Some_scalar scalar -> Scalar_parameter (Local.make index scalar))
+  | Parse.Array_typed annotation -> (
+      match scalar_of annotation with Some_scalar scalar -> Array_parameter (Array_local.make index scalar))
 
 module Func : sig
   type 'gives t
@@ -246,12 +328,15 @@ type position = { line : int; column : int }
 
 type _ operand =
   | Constant : value -> integer_valued operand
+  | F64_constant : F64.t -> f64_valued operand
   | Read : 'k Local.t -> 'k operand
   | Read_global : 'k Global.t -> 'k operand
   | Call : { func : 'k scalar Func.t; arguments : argument list } -> 'k operand
   | Index : { held : 'k held; index : integer_valued arithmetic } -> 'k operand
   | Index_proved : 'k Proof.t -> 'k operand
   | Length : 'h held -> integer_valued operand
+  | F64_of : integer_valued arithmetic -> f64_valued operand
+  | Sqrt : f64_valued expr -> f64_valued operand
 and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
 and _ array_expr =
   | Held : 'k held -> 'k array_expr
@@ -367,14 +452,6 @@ let relation_of = function
 
 let position_of at = { line = Parse.line_of at; column = Parse.column_of at }
 
-let operator_of : type k. k scalar -> Parse.operator -> k operator =
- fun want -> function
-  | Parse.Add -> Add
-  | Parse.Subtract -> Subtract
-  | Parse.Multiply -> Multiply
-  | Parse.Divide -> Divide
-  | Parse.Remainder -> ( match want with Integer_scalar _ -> Remainder)
-
 let depth_limit = 1000
 
 let value_integer = function
@@ -386,6 +463,9 @@ let value_integer = function
 
 let rec operand_scalar : type k. k operand -> k scalar = function
   | Constant value -> Integer_scalar (value_integer value)
+  | F64_constant _ -> F64_scalar
+  | F64_of _ -> F64_scalar
+  | Sqrt _ -> F64_scalar
   | Read local -> Local.scalar local
   | Read_global global -> Global.scalar global
   | Call { func; arguments = _ } -> Func.gives func
@@ -401,14 +481,13 @@ let rec expr_scalar : type k. k expr -> k scalar = function
   | Arithmetic s -> arithmetic_scalar s
   | Choose { condition = _; chosen; otherwise = _ } -> expr_scalar chosen
 
-let as_constant : type k. k expr -> value option = function
+let as_constant : type k. k expr -> Int64.t option = function
   | Choose _ | Arithmetic (Binary _) -> None
   | Arithmetic (Operand o) -> (
       match o with
-      | Constant value -> Some value
-      | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ -> None)
-
-type kind = Integer_kind | Array_kind
+      | Constant value -> Some (value_bits value)
+      | F64_constant f -> Some (F64.bits f)
+      | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ | F64_of _ | Sqrt _ -> None)
 
 type refusal =
   | Unknown_name of Parse.name
@@ -431,14 +510,22 @@ type refusal =
   | Return_outside_function of Parse.position
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
-  | Kind_mismatch of { at : Parse.position; wanted : kind }
+  | Array_where_scalar of { at : Parse.position; wanted : some_scalar }
+  | Scalar_where_array of { at : Parse.position; found : some_scalar }
+  | F64_where_integer of { at : Parse.position; wanted : integer }
+  | Integer_literal_where_f64 of Parse.position
+  | F64_of_f64 of Parse.position
+  | F64_remainder of Parse.position
+  | F64_bare_literal of Parse.position
+  | Range_f64_bounds of Parse.position
   | Array_binding of Parse.name
   | Array_gives of { at : Parse.name; wanted : some_scalar; found : some_scalar }
   | Length_gives of { at : Parse.name; wanted : some_scalar }
   | Array_mismatch of { at : Parse.name; wanted : some_scalar; found : some_scalar }
   | Array_assigned of Parse.name
 
-let scalar_text = function Some_scalar (Integer_scalar integer) -> integer_text integer
+let scalar_text = function Some_scalar (Integer_scalar integer) -> integer_text integer | Some_scalar F64_scalar -> "f64"
+let scalar_article_text = function Some_scalar (Integer_scalar _) -> "an integer" | Some_scalar F64_scalar -> "an f64"
 
 let refusal_text = function
   | Unknown_name name -> Parse.refused_at (Printf.sprintf "`%s` is not bound" name.Parse.spelling) name.Parse.at
@@ -468,8 +555,14 @@ let refusal_text = function
   | Return_outside_function at -> Parse.refused_at "this return is outside a function" at
   | Return_without_value at -> Parse.refused_at "this return gives no value, but its function gives one" at
   | Return_value_in_void at -> Parse.refused_at "this return gives a value, but its function is void" at
-  | Kind_mismatch { at; wanted = Integer_kind } -> Parse.refused_at "an array is here where an integer is wanted" at
-  | Kind_mismatch { at; wanted = Array_kind } -> Parse.refused_at "an integer is here where an array is wanted" at
+  | Array_where_scalar { at; wanted } -> Parse.refused_at ("an array is here where " ^ scalar_article_text wanted ^ " is wanted") at
+  | Scalar_where_array { at; found } -> Parse.refused_at (scalar_article_text found ^ " is here where an array is wanted") at
+  | F64_where_integer { at; wanted } -> Parse.refused_at ("an f64 is here where " ^ integer_text wanted ^ " is wanted") at
+  | Integer_literal_where_f64 at -> Parse.refused_at "an integer literal is here where an f64 is wanted; an f64 literal has a point, as in 1.0" at
+  | F64_of_f64 at -> Parse.refused_at "f64(...) converts an integer, and this is already an f64" at
+  | F64_remainder at -> Parse.refused_at "% is an integer operator; kava has no % for f64" at
+  | F64_bare_literal at -> Parse.refused_at "inside an operation only 0.0, 1.0 and 2.0 stand bare; name this number with a const" at
+  | Range_f64_bounds at -> Parse.refused_at "a range counts with an integer" at
   | Array_gives { at = name; wanted; found } ->
       Parse.refused_at
         (Printf.sprintf "`%s` holds %s where %s is wanted" name.Parse.spelling (scalar_text found) (scalar_text wanted))
@@ -592,6 +685,7 @@ type binding =
   | Bound_function : 'k scalar Func.t -> binding
   | Bound_void : unit Func.t -> binding
   | Bound_print : ending -> binding
+  | Bound_sqrt : binding
 
 type some_local = Some_local : 'k Local.t -> some_local
 type touch = Changes_length | Indexes of some_held
@@ -607,16 +701,18 @@ let lookup scope name = List.assoc_opt name.Parse.spelling scope
 
 let rec operand_type scope = function
   | Parse.Integer _ -> None
+  | Parse.F64_literal _ | Parse.F64_of _ -> Some (Some_scalar F64_scalar)
   | Parse.Variable name -> (
       match lookup scope name with
       | Some (Bound_let local) -> Some (Some_scalar (Local.scalar local))
       | Some (Bound_const local) -> Some (Some_scalar (Local.scalar local))
       | Some (Bound_counter counter) -> Some (Some_scalar (Local.scalar (counter_local counter)))
       | Some (Bound_global global) -> Some (Some_scalar (Global.scalar global))
-      | Some (Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _ | Bound_print _) | None -> None)
+      | Some (Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt) | None -> None)
   | Parse.Call { callee; arguments = _ } -> (
       match lookup scope callee with
       | Some (Bound_function func) -> Some (Some_scalar (Func.gives func))
+      | Some Bound_sqrt -> Some (Some_scalar F64_scalar)
       | Some (Bound_void _) -> None
       | Some
           ( Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _
@@ -627,7 +723,7 @@ let rec operand_type scope = function
       match lookup scope array with
       | Some (Bound_array_global global) -> Some (Some_scalar (Array_global.scalar global))
       | Some (Bound_array_parameter local) -> Some (Some_scalar (Array_local.scalar local))
-      | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _)
+      | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt)
       | None ->
           None)
   | Parse.Length _ -> Some (Some_scalar i64_scalar)
@@ -644,6 +740,7 @@ and expr_type scope = function
 
 let operand_literal = function
   | Parse.Integer { value = _; at } -> Some at
+  | Parse.F64_literal _ | Parse.F64_of _ -> None
   | Parse.Variable _ -> None
   | Parse.Call { callee = _; arguments = _ } -> None
   | Parse.Index { array = _; index = _ } | Parse.Length _ -> None
@@ -665,14 +762,22 @@ let constant : type k. k scalar -> Parse.Magnitude.t -> Parse.position -> (k ope
       let bits = Parse.Magnitude.bits value in
       if Int64.unsigned_compare bits (largest_bits integer) > 0 then Error (Literal_too_large { at; integer })
       else Ok (Constant (value_of integer bits))
+  | F64_scalar -> Error (Integer_literal_where_f64 at)
+
+let f64_constant : type k. k scalar -> Parse.F64.t -> Parse.position -> (k operand, refusal) result =
+ fun want value at ->
+  match want with
+  | Integer_scalar integer -> Error (F64_where_integer { at; wanted = integer })
+  | F64_scalar -> Ok (F64_constant (F64.of_parse value))
 
 let small value = Int64.unsigned_compare (Parse.Magnitude.bits value) 2L <= 0
+let small_f64 value = List.mem (Parse.F64.bits value) [ 0L; 0x3FF0000000000000L; 0x4000000000000000L ]
 
 let divisor operator right =
   match (operator, right) with
   | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Integer { value; at }) ->
       if Int64.equal (Parse.Magnitude.bits value) 0L then Error (Zero_divisor at) else Ok ()
-  | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
+  | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.F64_literal _ | Parse.F64_of _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
   | (Parse.Divide | Parse.Remainder), Parse.Binary _
   | (Parse.Add | Parse.Subtract | Parse.Multiply), (Parse.Operand _ | Parse.Binary _) ->
       Ok ()
@@ -681,8 +786,12 @@ let held scope name =
   match lookup scope name with
   | Some (Bound_array_global global) -> Ok (Some_held (Global_held global))
   | Some (Bound_array_parameter local) -> Ok (Some_held (Local_held local))
-  | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _) -> Error (Kind_mismatch { at = name.Parse.at; wanted = Array_kind })
-  | Some (Bound_function _ | Bound_void _ | Bound_print _) -> Error (Not_a_value name)
+  | Some (Bound_let local) -> Error (Scalar_where_array { at = name.Parse.at; found = Some_scalar (Local.scalar local) })
+  | Some (Bound_const local) -> Error (Scalar_where_array { at = name.Parse.at; found = Some_scalar (Local.scalar local) })
+  | Some (Bound_counter counter) ->
+      Error (Scalar_where_array { at = name.Parse.at; found = Some_scalar (Local.scalar (counter_local counter)) })
+  | Some (Bound_global global) -> Error (Scalar_where_array { at = name.Parse.at; found = Some_scalar (Global.scalar global) })
+  | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt) -> Error (Not_a_value name)
   | None -> Error (Unknown_name name)
 
 let gives : type h k. h held -> Parse.name -> k scalar -> ((h, k) same, refusal) result =
@@ -699,7 +808,7 @@ let length_gives : type k. Parse.name -> k scalar -> ((integer_valued, k) same, 
   | None -> Error (Length_gives { at = array; wanted = Some_scalar want })
 
 let operand_at = function
-  | Parse.Integer { value = _; at } -> at
+  | Parse.Integer { value = _; at } | Parse.F64_literal { value = _; at } | Parse.F64_of { at; argument = _ } -> at
   | Parse.Variable name | Parse.Length name -> name.Parse.at
   | Parse.Call { callee; arguments = _ } -> callee.Parse.at
   | Parse.Index { array; index = _ } -> array.Parse.at
@@ -723,16 +832,45 @@ let proved : type k. (string * binding) list -> k held -> Parse.arithmetic -> k 
       | Some (Bound_counter (Unproved _))
       | Some
           ( Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_function _
-          | Bound_void _ | Bound_print _ )
+          | Bound_void _ | Bound_print _ | Bound_sqrt )
       | None ->
           None)
-  | Parse.Operand (Parse.Integer _ | Parse.Call _ | Parse.Index _ | Parse.Length _) | Parse.Binary _ -> None
+  | Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.F64_of _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
+  | Parse.Binary _ ->
+      None
+
+let operator_of : type k. k scalar -> Parse.position -> Parse.operator -> (k operator, refusal) result =
+ fun want at -> function
+  | Parse.Add -> Ok Add
+  | Parse.Subtract -> Ok Subtract
+  | Parse.Multiply -> Ok Multiply
+  | Parse.Divide -> Ok Divide
+  | Parse.Remainder -> ( match want with Integer_scalar _ -> Ok Remainder | F64_scalar -> Error (F64_remainder at))
 
 type paired = Paired : 'k scalar * 'k arithmetic * 'k arithmetic -> paired
 
 let rec operand : type k. (string * binding) list -> k scalar -> Parse.operand -> (k operand, refusal) result =
  fun scope want -> function
-  | Parse.Integer { value; at } -> if small value then constant want value at else Error (Untyped_literal at)
+  | Parse.Integer { value; at } -> (
+      match want with
+      | F64_scalar -> Error (Integer_literal_where_f64 at)
+      | Integer_scalar _ -> if small value then constant want value at else Error (Untyped_literal at))
+  | Parse.F64_literal { value; at } -> (
+      match want with
+      | Integer_scalar integer -> Error (F64_where_integer { at; wanted = integer })
+      | F64_scalar -> if small_f64 value then f64_constant want value at else Error (F64_bare_literal at))
+  | Parse.F64_of { at; argument } -> (
+      match want with
+      | Integer_scalar integer -> Error (F64_where_integer { at; wanted = integer })
+      | F64_scalar -> (
+          match arithmetic_type scope argument with
+          | Some (Some_scalar (Integer_scalar _ as scalar)) ->
+              let* argument = arithmetic scope scalar argument in
+              Ok (F64_of argument)
+          | Some (Some_scalar F64_scalar) -> Error (F64_of_f64 at)
+          | None ->
+              let* argument = untyped (arithmetic scope i64_scalar argument) (arithmetic_literal argument) in
+              Ok (F64_of argument)))
   | Parse.Variable name -> (
       let read : type j. j Local.t -> (k operand, refusal) result =
        fun local ->
@@ -750,8 +888,8 @@ let rec operand : type k. (string * binding) list -> k scalar -> Parse.operand -
           match same_scalar found want with
           | Some Same -> Ok (Read_global global)
           | None -> Error (Type_mismatch { at = name; wanted = Some_scalar want; found = Some_scalar found }))
-      | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Kind_mismatch { at = name.Parse.at; wanted = Integer_kind })
-      | Some (Bound_function _ | Bound_void _ | Bound_print _) -> Error (Not_a_value name)
+      | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Array_where_scalar { at = name.Parse.at; wanted = Some_scalar want })
+      | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt) -> Error (Not_a_value name)
       | None -> Error (Unknown_name name))
   | Parse.Call { callee; arguments } -> (
       match lookup scope callee with
@@ -762,6 +900,15 @@ let rec operand : type k. (string * binding) list -> k scalar -> Parse.operand -
           | Some Same ->
               let* arguments = passed scope callee (Func.parameters func) arguments in
               Ok (Call { func; arguments }))
+      | Some Bound_sqrt -> (
+          match want with
+          | Integer_scalar integer -> Error (F64_where_integer { at = callee.Parse.at; wanted = integer })
+          | F64_scalar -> (
+              match arguments with
+              | [ argument ] ->
+                  let* argument = declared scope want argument in
+                  Ok (Sqrt argument)
+              | [] | _ :: _ :: _ -> Error (Argument_count { at = callee; wanted = 1; found = List.length arguments })))
       | Some (Bound_print _ | Bound_void _) -> Error (No_value callee)
       | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _)
       | None ->
@@ -790,10 +937,12 @@ and arithmetic : type k. (string * binding) list -> k scalar -> Parse.arithmetic
       let* o = operand scope want o in
       Ok (Operand o)
   | Parse.Binary (operator, left, right) ->
+      let at = arithmetic_at left in
       let* left = arithmetic scope want left in
-      let* () = divisor operator right in
+      let* checked_operator = operator_of want at operator in
+      let* () = match want with Integer_scalar _ -> divisor operator right | F64_scalar -> Ok () in
       let* right = arithmetic scope want right in
-      Ok (Binary (operator_of want operator, left, right))
+      Ok (Binary (checked_operator, left, right))
 
 and expr : type k. (string * binding) list -> k scalar -> Parse.expr -> (k expr, refusal) result =
  fun scope want -> function
@@ -845,7 +994,10 @@ and declared_arithmetic : type k. (string * binding) list -> k scalar -> Parse.a
   | Parse.Operand (Parse.Integer { value; at }) ->
       let* found = constant want value at in
       Ok (Operand found)
-  | Parse.Operand (Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _) | Parse.Binary _ -> (
+  | Parse.Operand (Parse.F64_literal { value; at }) ->
+      let* found = f64_constant want value at in
+      Ok (Operand found)
+  | Parse.Operand (Parse.F64_of _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _) | Parse.Binary _ -> (
       match arithmetic_type scope s with
       | Some _ -> arithmetic scope want s
       | None -> untyped (arithmetic scope want s) (arithmetic_literal s))
@@ -880,8 +1032,10 @@ and array_argument : type k. (string * binding) list -> k scalar -> Parse.expr -
       let* chosen = array_argument scope wanted chosen in
       let* otherwise = array_argument scope wanted otherwise in
       Ok (Choose_held { condition; chosen; otherwise })
-  | (Parse.Arithmetic (Parse.Operand (Parse.Integer _ | Parse.Call _ | Parse.Index _ | Parse.Length _)) | Parse.Arithmetic (Parse.Binary _)) as e ->
-      Error (Kind_mismatch { at = expr_at e; wanted = Array_kind })
+  | ( Parse.Arithmetic (Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.F64_of _ | Parse.Call _ | Parse.Index _ | Parse.Length _))
+    | Parse.Arithmetic (Parse.Binary _) ) as e ->
+      let found = match expr_type scope e with Some found -> found | None -> Some_scalar i64_scalar in
+      Error (Scalar_where_array { at = expr_at e; found })
 
 let printed scope ending e =
   match expr_type scope e with
@@ -917,11 +1071,11 @@ let step_at = function
   | Parse.Return_nothing { at } -> at
 
 let binding_at = function
-  | Parse.Integer_binding { Parse.at; bound = _; typed = _; init = _ } -> at
+  | Parse.Scalar_binding { Parse.at; bound = _; typed = _; init = _ } -> at
   | Parse.Array_binding { at; bound = _; element = _; elements = _ } -> at
 
 let binding_name = function
-  | Parse.Integer_binding { Parse.at = _; bound; typed = _; init = _ } -> bound
+  | Parse.Scalar_binding { Parse.at = _; bound; typed = _; init = _ } -> bound
   | Parse.Array_binding { at = _; bound; element = _; elements = _ } -> bound
 
 let statement_at = function
@@ -950,7 +1104,7 @@ let rec step scope returning = function
           match arguments with
           | [ argument ] -> printed scope ending argument
           | [] | _ :: _ :: _ -> Error (Argument_count { at = callee; wanted = 1; found = List.length arguments }))
-      | Some (Bound_function _) -> Error (Value_dropped callee)
+      | Some (Bound_function _ | Bound_sqrt) -> Error (Value_dropped callee)
       | Some (Bound_void func) ->
           let* arguments = passed scope callee (Func.parameters func) arguments in
           Ok (Run { func; arguments })
@@ -972,7 +1126,7 @@ let rec step scope returning = function
           let* value = declared scope (Local.scalar local) value in
           Ok (Assign { local; value })
       | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Array_assigned target)
-      | Some (Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _) ->
+      | Some (Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt) ->
           Error (Not_assignable target)
       | None -> Error (Unknown_name target))
   | Parse.Assign_index { array; index; value } -> (
@@ -1027,20 +1181,28 @@ let assigned lets assigns =
   | Some (name, _) -> Error (Never_assigned name)
   | None -> Ok ()
 
-let bound_once scope make bound typed init =
+type initialized = Initialized : 'k scalar * 'k expr -> initialized
+
+let bound_once scope bound typed init =
   if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
   else
-    let scalar = Integer_scalar (integer_of typed) in
-    let id = make scalar in
-    let* init = declared scope scalar init in
-    Ok (id, init)
+    match scalar_of typed with
+    | Some_scalar scalar ->
+        let* init = declared scope scalar init in
+        Ok (Initialized (scalar, init))
 
-let bind_integer scope local { Parse.at = _; bound; typed; init } =
-  let* id, init = bound_once scope (Local.make local) bound typed init in
-  Ok (id, Store { local = id; init })
+let bind_scalar scope local { Parse.at = _; bound; typed; init } =
+  let* found = bound_once scope bound typed init in
+  match found with
+  | Initialized (scalar, init) ->
+      let id = Local.make local scalar in
+      Ok (Some_local id, Store { local = id; init })
+
+let bound_const = function Some_local local -> Bound_const local
+let bound_let = function Some_local local -> Bound_let local
 
 let bind scope local = function
-  | Parse.Integer_binding found -> bind_integer scope local found
+  | Parse.Scalar_binding found -> bind_scalar scope local found
   | Parse.Array_binding { at = _; bound; element = _; elements = _ } -> Error (Array_binding bound)
 
 let looped_at = function Parse.Const_each b -> binding_at b | Parse.Each s -> step_at s
@@ -1054,7 +1216,7 @@ let looped_body scope returning local body =
           match found with
           | Parse.Const_each b ->
               let* id, store = bind scope local b in
-              go (((binding_name b).Parse.spelling, Bound_const id) :: scope) (local + 1) (Bind_each store :: acc) rest
+              go (((binding_name b).Parse.spelling, bound_const id) :: scope) (local + 1) (Bind_each store :: acc) rest
           | Parse.Each s ->
               let* s = step scope returning s in
               go scope local (Each s :: acc) rest)
@@ -1063,7 +1225,9 @@ let looped_body scope returning local body =
 
 module Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change = struct
   let rec operand : type k. k operand -> touch list = function
-    | Constant _ | Read _ | Read_global _ | Length _ -> []
+    | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ -> []
+    | F64_of argument -> arithmetic argument
+    | Sqrt argument -> expr argument
     | Index_proved proof -> [ Indexes (Some_held (Proof.held proof)) ]
     | Index { held; index } -> Indexes (Some_held held) :: arithmetic index
     | Call { func = _; arguments } -> Changes_length :: List.concat_map argument arguments
@@ -1116,7 +1280,9 @@ let by_counter counter index =
 module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof = struct
   let rec operand : type k. integer_valued Local.t -> k operand -> some_held list =
    fun counter -> function
-    | Constant _ | Read _ | Read_global _ | Length _ | Index_proved _ -> []
+    | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ | Index_proved _ -> []
+    | F64_of argument -> arithmetic counter argument
+    | Sqrt argument -> expr counter argument
     | Index { held; index } -> (if by_counter counter index then [ Some_held held ] else []) @ arithmetic counter index
     | Call { func = _; arguments } -> List.concat_map (argument counter) arguments
 
@@ -1179,7 +1345,9 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
   let rec operand : type k. integer_valued Local.t -> some_held -> k operand -> k operand =
    fun counter guarded o ->
     match o with
-    | Constant _ | Read _ | Read_global _ | Length _ | Index_proved _ -> o
+    | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ | Index_proved _ -> o
+    | F64_of argument -> F64_of (arithmetic counter guarded argument)
+    | Sqrt argument -> Sqrt (expr counter guarded argument)
     | Index { held; index } -> (
         match proving counter guarded held index with
         | Some proof -> Index_proved proof
@@ -1264,10 +1432,10 @@ let proof_of counter lo hi =
 let statement scope returning local = function
   | Parse.Const b ->
       let* id, store = bind scope local b in
-      Ok (((binding_name b).Parse.spelling, Bound_const id) :: scope, local + 1, Bind store, None)
+      Ok (((binding_name b).Parse.spelling, bound_const id) :: scope, local + 1, Bind store, None)
   | Parse.Let ({ Parse.at = _; bound; typed = _; init = _ } as found) ->
-      let* id, store = bind_integer scope local found in
-      Ok ((bound.Parse.spelling, Bound_let id) :: scope, local + 1, Bind store, Some (bound, Some_local id))
+      let* id, store = bind_scalar scope local found in
+      Ok ((bound.Parse.spelling, bound_let id) :: scope, local + 1, Bind store, Some (bound, id))
   | Parse.Step found ->
       let* found = step scope returning found in
       Ok (scope, local, Step found, None)
@@ -1275,11 +1443,12 @@ let statement scope returning local = function
       let* condition = comparison scope condition in
       let* body, local = looped_body scope returning local body in
       Ok (scope, local, While { condition; body }, None)
-  | Parse.Range { counter = named; lo; hi; body } -> (
+  | Parse.Range { counter = named; lo = low; hi = high; body } -> (
       if Option.is_some (lookup scope named) then Error (Bound_twice named)
       else
-        let* found = paired scope lo hi in
+        let* found = paired scope low high in
         match found with
+        | Paired (F64_scalar, _, _) -> Error (Range_f64_bounds (arithmetic_at low))
         | Paired ((Integer_scalar _ as scalar), lo, hi) ->
             let counter = Local.make local scalar in
             let limit = Local.make (local + 1) scalar in
@@ -1320,7 +1489,7 @@ let outside =
 
 let callable (_, binding) =
   match binding with
-  | Bound_function _ | Bound_void _ | Bound_print _ | Bound_global _ | Bound_array_global _ -> true
+  | Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt | Bound_global _ | Bound_array_global _ -> true
   | Bound_let _ | Bound_const _ | Bound_counter _ | Bound_array_parameter _ -> false
 
 let rec bound_parameters scope = function
@@ -1347,8 +1516,9 @@ let run program =
           let takes = List.map (fun { Parse.bound = _; takes } -> takes) parameters in
           let frame scope locals = bound_parameters (List.filter callable scope) (List.combine parameters locals) in
           match gives with
-          | Parse.Gives annotation ->
-              let scalar = Integer_scalar (integer_of annotation) in
+          | Parse.Gives annotation -> (
+              match scalar_of annotation with
+              | Some_scalar scalar ->
               let id = Func.make func takes scalar in
               let scope = (named.Parse.spelling, Bound_function id) :: scope in
               let locals = Func.parameters id in
@@ -1362,7 +1532,7 @@ let run program =
               in
               let* body = block inner returning (List.length locals) body in
               if latest_statement_returns (List.rev body) then go scope local global array (func + 1) (Valued { id; body } :: functions) main lets rest
-              else Error (Missing_return named)
+              else Error (Missing_return named))
           | Parse.Gives_nothing ->
               let id = Func.make func takes () in
               let scope = (named.Parse.spelling, Bound_void id) :: scope in
@@ -1371,20 +1541,24 @@ let run program =
               let returning = { value = (fun _ at _ -> Error (Return_value_in_void at)); nothing = (fun _ -> Ok ()); values = (fun () -> []) } in
               let* body = block inner returning (List.length locals) body in
               go scope local global array (func + 1) (Void { id; body } :: functions) main lets rest)
-    | Parse.Const (Parse.Integer_binding { Parse.at = _; bound; typed; init }) :: rest ->
-        let* id, init = bound_once scope (Global.make global) bound typed init in
-        go ((bound.Parse.spelling, Bound_global id) :: scope) local (global + 1) array func functions
-          (Set_global { global = id; init } :: main) lets rest
-    | Parse.Const (Parse.Array_binding { at = _; bound; element; elements }) :: rest ->
+    | Parse.Const (Parse.Scalar_binding { Parse.at = _; bound; typed; init }) :: rest -> (
+        let* found = bound_once scope bound typed init in
+        match found with
+        | Initialized (scalar, init) ->
+            let id = Global.make global scalar in
+            go ((bound.Parse.spelling, Bound_global id) :: scope) local (global + 1) array func functions
+              (Set_global { global = id; init } :: main) lets rest)
+    | Parse.Const (Parse.Array_binding { at = _; bound; element; elements }) :: rest -> (
         if Option.is_some (lookup scope bound) then Error (Bound_twice bound)
         else
-          let element = Integer_scalar (integer_of element) in
-          let* elements = items scope element elements in
-          let id = Array_global.make array element in
-          go ((bound.Parse.spelling, Bound_array_global id) :: scope) local global (array + 1) func functions
-            (Set_array_global { global = id; elements } :: main) lets rest
+          match scalar_of element with
+          | Some_scalar element ->
+              let* elements = items scope element elements in
+              let id = Array_global.make array element in
+              go ((bound.Parse.spelling, Bound_array_global id) :: scope) local global (array + 1) func functions
+                (Set_array_global { global = id; elements } :: main) lets rest)
     | (Parse.Let _ | Parse.Step _ | Parse.While _ | Parse.Range _) as found :: rest ->
         let* scope, local, found, bound = statement scope outside local found in
         go scope local global array func functions (Statement found :: main) (Option.to_list bound @ lets) rest
   in
-  go [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line) ] 0 0 0 0 [] [] [] program
+  go [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line); ("sqrt", Bound_sqrt) ] 0 0 0 0 [] [] [] program

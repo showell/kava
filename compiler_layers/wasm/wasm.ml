@@ -3,7 +3,7 @@ type import = Fd_write | Proc_exit
 type channel = Out of Check.ending | Diagnostic
 type width = One | Four | Eight
 type room = { width : width; slots : int }
-type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width
+type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width | F64_text | Print_f64 of channel
 type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
 type header = Array_header of Check.some_held | Header_local of int
@@ -48,6 +48,32 @@ type instr =
   | I32_eqz
   | I32_mul
   | I64_extend_i32_u
+  | I64_or
+  | I64_shr_u
+  | I32_ne
+  | I32_lt_u
+  | I32_lt_s
+  | I32_gt_u
+  | I32_ge_u
+  | I32_div_u
+  | I32_rem_u
+  | I32_load8_u
+  | F64_add
+  | F64_sub
+  | F64_mul
+  | F64_div
+  | F64_sqrt
+  | F64_eq
+  | F64_ne
+  | F64_lt
+  | F64_gt
+  | F64_le
+  | F64_ge
+  | F64_convert_i64_s
+  | F64_convert_i64_u
+  | F64_reinterpret_i64
+  | I64_reinterpret_f64
+  | Print_scratch
   | Memory_grow
   | I32_store of int
   | I32_store8
@@ -65,6 +91,7 @@ type instr =
   | If_i64 of instr list * instr list
   | If_i32 of instr list * instr list
   | Loop of instr list
+  | Block of instr list
   | Br of int
   | Br_if of int
   | Return
@@ -88,6 +115,8 @@ type wasm_module = {
   digit_routines : ((Check.signedness * channel) * body) list;
   trap_routines : (Check.trap * body) list;
   push_routines : (width * body) list;
+  text_routine : body;
+  print_routines : (channel * body) list;
   messages : string list;
 }
 
@@ -104,10 +133,10 @@ let message_offset messages wanted =
   in
   go message_at messages
 
-let channels =
-  List.concat_map
-    (fun channel -> List.map (fun signedness -> (signedness, channel)) Check.signednesses)
-    (Check.listed (function Out Check.Newline -> Some (Out Check.Same_line) | Out Check.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Check.Newline))
+let outputs =
+  Check.listed (function Out Check.Newline -> Some (Out Check.Same_line) | Out Check.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Check.Newline)
+
+let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Check.signednesses) outputs
 
 let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
 let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
@@ -192,12 +221,12 @@ let loaded : type k. k Check.held -> int -> instr =
   | Check.Integer_scalar Check.U8 -> I64_load8_u offset
   | Check.Integer_scalar Check.U32 -> I64_load32_u offset
   | Check.Integer_scalar Check.I32 -> I64_load32_s offset
-  | Check.Integer_scalar (Check.U64 | Check.I64) -> I64_load offset
+  | Check.Integer_scalar (Check.U64 | Check.I64) | Check.F64_scalar -> I64_load offset
 
 let copied w offset = match w with One -> I64_load8_u offset | Four -> I64_load32_u offset | Eight -> I64_load offset
 let stored w offset = match w with One -> I64_store8 offset | Four -> I64_store32 offset | Eight -> I64_store offset
 let held_width : type k. k Check.held -> width =
- fun held -> match Check.held_scalar held with Check.Integer_scalar integer -> width integer
+ fun held -> match Check.held_scalar held with Check.Integer_scalar integer -> width integer | Check.F64_scalar -> Eight
 
 let hoisted h held = List.find_map (fun (found, pointer) -> if Check.same_array found (Check.Some_held held) then Some pointer else None) h
 
@@ -215,6 +244,14 @@ let within held index =
 let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand -> instr list =
  fun h a -> function
   | Check.Constant value -> [ I64_const (Check.value_bits value) ]
+  | Check.F64_constant f -> [ I64_const (Check.F64.bits f) ]
+  | Check.F64_of argument -> (
+      arithmetic h a argument
+      @
+      match Check.arithmetic_scalar argument with
+      | Check.Integer_scalar Check.U64 -> [ F64_convert_i64_u; I64_reinterpret_f64 ]
+      | Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.I64) -> [ F64_convert_i64_s; I64_reinterpret_f64 ])
+  | Check.Sqrt argument -> expr h a argument @ [ F64_reinterpret_i64; F64_sqrt; I64_reinterpret_f64 ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
   | Check.Call { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
@@ -236,8 +273,11 @@ and arithmetic : type k. (Check.some_held * int) list -> int -> k Check.arithmet
  fun h a -> function
   | Check.Operand o -> operand h a o
   | Check.Binary (operator, left, right) -> (
-      arithmetic h a left @ arithmetic h a right
-      @ match Check.arithmetic_scalar left with Check.Integer_scalar integer -> binary a integer operator)
+      let left_code = arithmetic h a left and right_code = arithmetic h a right in
+      match Check.arithmetic_scalar left with
+      | Check.Integer_scalar integer -> left_code @ right_code @ binary a integer operator
+      | Check.F64_scalar ->
+          left_code @ [ F64_reinterpret_i64 ] @ right_code @ [ F64_reinterpret_i64; f64_operation (operator : Check.f64_valued Check.operator); I64_reinterpret_f64 ])
 
 and expr : type k. (Check.some_held * int) list -> int -> k Check.expr -> instr list =
  fun h a -> function
@@ -245,13 +285,29 @@ and expr : type k. (Check.some_held * int) list -> int -> k Check.expr -> instr 
   | Check.Choose { condition; chosen; otherwise } -> (
       match (Check.as_constant chosen, Check.as_constant otherwise) with
       | Some chosen, Some otherwise ->
-          [ I64_const (Check.value_bits chosen); I64_const (Check.value_bits otherwise) ] @ comparison h a condition @ [ Select ]
+          [ I64_const chosen; I64_const otherwise ] @ comparison h a condition @ [ Select ]
       | None, (Some _ | None) | Some _, None -> comparison h a condition @ [ If_i64 (expr h a chosen, expr h a otherwise) ])
 
 and comparison h a = function
-  | Check.Compare (relation, left, right) -> (
-      arithmetic h a left @ arithmetic h a right
-      @ match Check.arithmetic_scalar left with Check.Integer_scalar integer -> [ test integer relation ])
+  | Check.Compare (relation, left, right) ->
+      compared (Check.arithmetic_scalar left) relation (arithmetic h a left) (arithmetic h a right)
+
+and compared : type k. k Check.scalar -> Check.relation -> instr list -> instr list -> instr list =
+ fun scalar relation left right ->
+  match scalar with
+  | Check.Integer_scalar integer -> left @ right @ [ test integer relation ]
+  | Check.F64_scalar -> left @ [ F64_reinterpret_i64 ] @ right @ [ F64_reinterpret_i64; f64_test relation ]
+
+and f64_operation (operator : Check.f64_valued Check.operator) =
+  match operator with Check.Add -> F64_add | Check.Subtract -> F64_sub | Check.Multiply -> F64_mul | Check.Divide -> F64_div
+
+and f64_test = function
+  | Check.Less -> F64_lt
+  | Check.Less_equal -> F64_le
+  | Check.Greater -> F64_gt
+  | Check.Greater_equal -> F64_ge
+  | Check.Equal -> F64_eq
+  | Check.Not_equal -> F64_ne
 
 and test integer relation =
   match (Check.signedness integer, relation) with
@@ -268,6 +324,12 @@ and test integer relation =
 
 let store h a local value = expr h a value @ [ Local_set (Check.Local.index local) ]
 
+let printer : type k. k Check.scalar -> channel -> routine =
+ fun scalar channel ->
+  match scalar with
+  | Check.Integer_scalar integer -> Digits (Check.signedness integer, channel)
+  | Check.F64_scalar -> Print_f64 channel
+
 let write fd =
   [ I32_const fd; I32_const iovec; I32_const 1l; I32_const written; Call (Host Fd_write); Drop ]
 
@@ -282,10 +344,7 @@ let rec step returning messages h a = function
       @ [ If (List.concat_map (step returning messages h a) chosen, List.concat_map (step returning messages h a) otherwise) ]
   | Check.Run { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
   | Check.Return r -> returning h a r
-  | Check.Print { ending; value } -> (
-      expr h a value
-      @ match Check.expr_scalar value with
-        | Check.Integer_scalar integer -> [ Call (Own (Digits (Check.signedness integer, Out ending))) ])
+  | Check.Print { ending; value } -> expr h a value @ [ Call (Own (printer (Check.expr_scalar value) (Out ending))) ]
   | Check.Assign { local; value } -> store h a local value
   | Check.Assign_index { held; index; value } ->
       arithmetic h a index @ expr h a value
@@ -300,15 +359,17 @@ let rec step returning messages h a = function
       @ [ Local_get (a + 1); stored (held_width held) 0 ]
   | Check.Push { held; value } -> expr h a value @ reference held @ [ Call (Own (Array_push (held_width held))) ]
   | Check.Expect { at; relation; actual; expected } ->
-      let integer = match Check.arithmetic_scalar actual with Check.Integer_scalar integer -> integer in
-      let shown local = [ Local_get local; Call (Own (Digits (Check.signedness integer, Diagnostic))) ] in
+      let scalar = Check.arithmetic_scalar actual in
+      let shown local = [ Local_get local; Call (Own (printer scalar Diagnostic)) ] in
       let piece = function
         | Check.Text text -> write_text messages 2l text
         | Check.Got -> shown a
         | Check.Expected -> shown (a + 1)
       in
       arithmetic h a actual @ arithmetic h a expected
-      @ [ Local_set (a + 1); Local_set a; Local_get a; Local_get (a + 1); test integer relation; I32_eqz;
+      @ [ Local_set (a + 1); Local_set a ]
+      @ compared scalar relation [ Local_get a ] [ Local_get (a + 1) ]
+      @ [ I32_eqz;
           when_true
             (List.concat_map piece (Check.expect_message at relation)
             @ [ I32_const (Int32.of_int Check.failure_status); Call (Host Proc_exit) ]) ]
@@ -385,6 +446,154 @@ let digits (signedness, channel) =
       @ sign
       @ [ I32_const iovec; Local_get at; I32_store 0;
           I32_const iovec; I32_const digits_end; Local_get at; I32_sub; I32_store 4 ]
+      @ write fd;
+  }
+
+let limb_bytes_of_any_f64 = 720
+let digit_bytes_of_any_f64 = 832
+let text_bytes_of_any_f64 = 48
+let scratch_bytes_of_any_f64 = limb_bytes_of_any_f64 + digit_bytes_of_any_f64 + text_bytes_of_any_f64
+let f64_text_at = [ Print_scratch; I32_const (Int32.of_int (limb_bytes_of_any_f64 + digit_bytes_of_any_f64)); I32_add ]
+
+let f64_text =
+  let x = 0 and mantissa = 1 and count = 2 and shift = 3 and factor = 4 and n = 5 and i = 6 and carry = 7 in
+  let v = 8 and p = 9 and q = 10 and stop = 11 and t = 12 and exponent = 13 and limb = 14 and up = 15 in
+  let billion = 1_000_000_000L in
+  let exponent_mask = 0x7FF0000000000000L and fraction_mask = 0xFFFFFFFFFFFFFL in
+  let digits_at = [ Print_scratch; I32_const (Int32.of_int limb_bytes_of_any_f64); I32_add ] in
+  let limb_at index = [ Print_scratch; Local_get index; I32_const 8l; I32_mul; I32_add ] in
+  let byte_at local offset = [ Local_get local; I32_const (Int32.of_int offset); I32_add; I32_load8_u ] in
+  let bump local by = [ Local_get local; I32_const by; I32_add; Local_set local ] in
+  let put_value value = [ Local_get t ] @ value @ [ I32_store8 ] @ bump t 1l in
+  let put c = put_value [ I32_const (Int32.of_int (Char.code c)) ] in
+  let put_text text = List.concat_map put (List.init (String.length text) (String.get text)) in
+  let put_digit value = put_value (value @ [ I32_const 48l; I32_add ]) in
+  let counted local body = [ Block [ Loop ([ Local_get local; I32_eqz; Br_if 1 ] @ body @ [ Br 0 ]) ] ] in
+  let scale =
+    counted count
+      ([ I64_const 0L; Local_set carry; I32_const 0l; Local_set i ]
+      @ [ Block
+            [ Loop
+                ([ Local_get i; Local_get n; I32_ge_u; Br_if 1 ]
+                @ limb_at i @ [ I64_load 0; Local_get factor; I64_mul; Local_get carry; I64_add; Local_set v ]
+                @ limb_at i @ [ Local_get v; I64_const billion; I64_rem_u; I64_store 0 ]
+                @ [ Local_get v; I64_const billion; I64_div_u; Local_set carry ]
+                @ bump i 1l @ [ Br 0 ]) ] ]
+      @ [ Local_get carry; I64_const 0L; I64_ne; when_true (limb_at n @ [ Local_get carry; I64_store 0 ] @ bump n 1l) ]
+      @ bump count (-1l))
+  in
+  let write_limbs =
+    [ Local_get n; Local_set i ]
+    @ counted i
+        (bump i (-1l)
+        @ limb_at i @ [ I64_load 0; Local_set limb ]
+        @ [ Local_get q; I32_const 9l; I32_add; Local_set stop ]
+        @ [ Block
+              [ Loop
+                  ([ Local_get stop; Local_get q; I32_eq; Br_if 1 ]
+                  @ bump stop (-1l)
+                  @ [ Local_get stop; Local_get limb; I64_const 10L; I64_rem_u; I32_wrap_i64; I32_const 48l; I32_add; I32_store8 ]
+                  @ [ Local_get limb; I64_const 10L; I64_div_u; Local_set limb; Br 0 ]) ] ]
+        @ bump q 9l)
+    @ [ Local_get q; Local_set stop; I32_const 20l; Local_set i ]
+    @ counted i ([ Local_get q; I32_const 48l; I32_store8 ] @ bump q 1l @ bump i (-1l))
+  in
+  let first_digit =
+    digits_at @ [ I32_const 1l; I32_add; Local_set p ]
+    @ [ Block [ Loop (byte_at p 0 @ [ I32_const 48l; I32_ne; Br_if 1 ] @ bump p 1l @ [ Br 0 ]) ] ]
+  in
+  let rounded =
+    byte_at p 17 @ [ I32_const 53l; I32_gt_u; Local_set up ]
+    @ byte_at p 17
+    @ [ I32_const 53l; I32_eq;
+        when_true
+          (byte_at p 16 @ [ I32_const 1l; I32_and; Local_set up ]
+          @ [ Local_get p; I32_const 18l; I32_add; Local_set q ]
+          @ [ Block
+                [ Loop
+                    ([ Local_get q; Local_get stop; I32_ge_u; Br_if 1 ]
+                    @ byte_at q 0 @ [ I32_const 48l; I32_ne; when_true [ I32_const 1l; Local_set up ] ]
+                    @ bump q 1l @ [ Br 0 ]) ] ]) ]
+    @ [ Local_get up;
+        when_true
+          ([ Local_get p; I32_const 16l; I32_add; Local_set q ]
+          @ [ Block
+                [ Loop
+                    (byte_at q 0 @ [ I32_const 57l; I32_ne; Br_if 1 ]
+                    @ [ Local_get q; I32_const 48l; I32_store8 ] @ bump q (-1l) @ [ Br 0 ]) ] ]
+          @ [ Local_get q ] @ byte_at q 0 @ [ I32_const 1l; I32_add; I32_store8 ]
+          @ [ Local_get q; Local_get p; I32_lt_u; when_true [ Local_get q; Local_set p ] ]) ]
+  in
+  let shown =
+    [ Local_get stop; Local_get p; I32_sub; I32_const 1l; I32_sub; Local_get shift; I32_sub; Local_set exponent ]
+    @ put_value (byte_at p 0) @ put '.'
+    @ [ I32_const 1l; Local_set i ]
+    @ [ Block
+          [ Loop
+              ([ Local_get i; I32_const 17l; I32_eq; Br_if 1 ]
+              @ put_value [ Local_get p; Local_get i; I32_add; I32_load8_u ]
+              @ bump i 1l @ [ Br 0 ]) ] ]
+    @ put 'e'
+    @ [ Local_get exponent; I32_const 0l; I32_lt_s;
+        If (put '-' @ [ I32_const 0l; Local_get exponent; I32_sub; Local_set exponent ], put '+') ]
+    @ [ Local_get exponent; I32_const 100l; I32_ge_u;
+        when_true
+          (put_digit [ Local_get exponent; I32_const 100l; I32_div_u ]
+          @ [ Local_get exponent; I32_const 100l; I32_rem_u; Local_set exponent ]) ]
+    @ put_digit [ Local_get exponent; I32_const 10l; I32_div_u ]
+    @ put_digit [ Local_get exponent; I32_const 10l; I32_rem_u ]
+  in
+  let finite =
+    [ Local_get x; I64_const 0L; I64_lt_s; when_true (put '-') ]
+    @ [ Local_get x; I64_const Int64.max_int; I64_and; Local_set x ]
+    @ [ Local_get x; I64_eqz; when_true (put_text "0.0000000000000000e+00" @ [ Br 1 ]) ]
+    @ [ Local_get x; I64_const 52L; I64_shr_u; I32_wrap_i64; Local_set exponent ]
+    @ [ Local_get x; I64_const fraction_mask; I64_and; Local_set mantissa ]
+    @ [ Local_get exponent; I32_eqz;
+        If
+          ( [ I32_const (-1074l); Local_set exponent ],
+            [ Local_get mantissa; I64_const 0x10000000000000L; I64_or; Local_set mantissa;
+              Local_get exponent; I32_const 1075l; I32_sub; Local_set exponent ] ) ]
+    @ [ Local_get exponent; I32_const 0l; I32_lt_s;
+        If
+          ( [ I64_const 5L; Local_set factor; I32_const 0l; Local_get exponent; I32_sub; Local_tee count; Local_set shift ],
+            [ I64_const 2L; Local_set factor; Local_get exponent; Local_set count; I32_const 0l; Local_set shift ] ) ]
+    @ [ Print_scratch; Local_get mantissa; I64_const billion; I64_rem_u; I64_store 0 ]
+    @ [ Print_scratch; Local_get mantissa; I64_const billion; I64_div_u; I64_store 8 ]
+    @ [ I32_const 2l; Local_set n ]
+    @ scale
+    @ digits_at @ [ I32_const 48l; I32_store8 ]
+    @ digits_at @ [ I32_const 1l; I32_add; Local_set q ]
+    @ write_limbs @ first_digit @ rounded @ shown
+  in
+  {
+    locals = [ I64; I32; I32; I64; I32; I32; I64; I64; I32; I32; I32; I32; I32; I64; I32 ];
+    code =
+      f64_text_at @ [ Local_set t ]
+      @ [ Block
+            ([ Local_get x; I64_const exponent_mask; I64_and; I64_const exponent_mask; I64_eq;
+               when_true
+                 ([ Local_get x; I64_const fraction_mask; I64_and; I64_eqz;
+                    If ([ Local_get x; I64_const 0L; I64_lt_s; when_true (put '-') ] @ put_text "inf", put_text "nan") ]
+                 @ [ Br 1 ]) ]
+            @ finite) ]
+      @ [ Local_get t ];
+  }
+
+let print_f64 channel =
+  let t = 1 in
+  let fd, ending =
+    match channel with
+    | Out Check.Newline -> (1l, [ Local_get t; I32_const 10l; I32_store8; Local_get t; I32_const 1l; I32_add; Local_set t ])
+    | Out Check.Same_line -> (1l, [])
+    | Diagnostic -> (2l, [])
+  in
+  {
+    locals = [ I32 ];
+    code =
+      [ Local_get 0; Call (Own F64_text); Local_set t ]
+      @ ending
+      @ [ I32_const iovec ] @ f64_text_at @ [ I32_store 0; I32_const iovec; Local_get t ] @ f64_text_at @ [ I32_sub; I32_store 4 ]
       @ write fd;
   }
 
@@ -477,12 +686,16 @@ let lower ({ Check.functions; main } as checked) =
     globals = Check.main_globals checked;
     arrays =
       List.map
-        (function Check.Some_scalar (Check.Integer_scalar integer), length -> { width = width integer; slots = reserved length })
+        (function
+          | Check.Some_scalar (Check.Integer_scalar integer), length -> { width = width integer; slots = reserved length }
+          | Check.Some_scalar Check.F64_scalar, length -> { width = Eight; slots = reserved length })
         (Check.main_arrays checked);
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
     push_routines = List.map (fun w -> (w, push_routine w)) widths;
+    text_routine = f64_text;
+    print_routines = List.map (fun c -> (c, print_f64 c)) outputs;
     messages;
   }
 
@@ -505,7 +718,7 @@ let rec signed64 bytes n =
     signed64 bytes rest)
 
 type defined = Start | Routine of routine | Kava_function of int
-type signature = Fd_write_type | Proc_exit_type | I64s of { taking : int; giving : int }
+type signature = Fd_write_type | Proc_exit_type | I64s of { taking : int; giving : int } | Text_end_type
 
 let imports = [ Fd_write; Proc_exit ]
 let global_index = function Depth -> 0 | Global k -> 1 + k
@@ -514,13 +727,15 @@ let shape = function
   | Fd_write_type -> ([ I32; I32; I32; I32 ], [ I32 ])
   | Proc_exit_type -> ([ I32 ], [])
   | I64s { taking; giving } -> (List.init taking (fun _ -> I64), List.init giving (fun _ -> I64))
+  | Text_end_type -> ([ I64 ], [ I32 ])
 
 let import_name = function Fd_write -> "fd_write" | Proc_exit -> "proc_exit"
 let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_exit_type
 
 let defined_signature functions = function
   | Start | Routine (Trap _) -> I64s { taking = 0; giving = 0 }
-  | Routine (Digits _) -> I64s { taking = 1; giving = 0 }
+  | Routine (Digits _ | Print_f64 _) -> I64s { taking = 1; giving = 0 }
+  | Routine F64_text -> Text_end_type
   | Routine (Array_push _) -> I64s { taking = 2; giving = 0 }
   | Kava_function i ->
       let { arguments; giving; body = _ } = List.assoc i functions in
@@ -543,22 +758,25 @@ let rec traps_in code =
     (function
       | Trap_if t -> [ t ]
       | If (chosen, otherwise) | If_i64 (chosen, otherwise) | If_i32 (chosen, otherwise) -> traps_in chosen @ traps_in otherwise
-      | Loop body -> traps_in body
+      | Loop body | Block body -> traps_in body
       | I32_const _ | I64_const _ | Array_reference _ | Local_get _ | Local_set _ | Local_tee _ | Global_get _ | Global_set _
       | I64_add | I64_sub | I64_mul | I64_eq | I64_eqz | I64_xor | I64_and | I64_lt_s | I64_lt_u | I64_gt_s | I64_gt_u
       | I64_le_s | I64_le_u | I64_ge_s | I64_ge_u | I64_ne | I64_rem_s | I64_div_s | I64_div_u | I64_rem_u | I32_add
       | I32_sub | I32_gt_s | I32_eq | I32_or | I32_and | I32_wrap_i64 | I32_eqz | I32_mul | I64_extend_i32_u | Memory_grow
+      | I64_or | I64_shr_u | I32_ne | I32_lt_u | I32_lt_s | I32_gt_u | I32_ge_u | I32_div_u | I32_rem_u | I32_load8_u | F64_add | F64_sub | F64_mul
+      | F64_div | F64_sqrt | F64_eq | F64_ne | F64_lt | F64_gt | F64_le | F64_ge | F64_convert_i64_s | F64_convert_i64_u
+      | F64_reinterpret_i64 | I64_reinterpret_f64 | Print_scratch
       | I32_store _ | I32_store8 | I64_load _ | I64_load8_u _ | I64_load32_s _ | I64_load32_u _ | I64_store _
       | I64_store8 _ | I64_store32 _ | Call _ | Drop | Select | Br _ | Br_if _ | Return | Unreachable
       | Elements_pointer _ | Element_address _ | Copy_elements _ ->
           [])
     code
 
-let rec instr array_at index scope bytes =
+let rec instr array_at scratch_at index scope bytes =
   let byte n = Buffer.add_char bytes (Char.chr n) in
   let block kind body =
     byte kind;
-    List.iter (instr array_at index { scope with depth = scope.depth + 1 } bytes) body
+    List.iter (instr array_at scratch_at index { scope with depth = scope.depth + 1 } bytes) body
   in
   function
   | I32_const n ->
@@ -572,13 +790,13 @@ let rec instr array_at index scope bytes =
       signed64 bytes (Int64.of_int (array_at k))
   | Elements_pointer header ->
       let at = match header with Array_header (Check.Some_held held) -> address held | Header_local local -> [ Local_get local ] in
-      List.iter (instr array_at index scope bytes) (at @ [ I64_load elements_at; I32_wrap_i64 ])
+      List.iter (instr array_at scratch_at index scope bytes) (at @ [ I64_load elements_at; I32_wrap_i64 ])
   | Element_address { elements; index = i; width = w } ->
       let pointer = match elements with Hoisted local -> Local_get local | Behind header -> Elements_pointer header in
-      List.iter (instr array_at index scope bytes)
+      List.iter (instr array_at scratch_at index scope bytes)
         [ pointer; Local_get i; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul; I32_add ]
   | Copy_elements { header; block; counter; length; width = w } ->
-      List.iter (instr array_at index scope bytes)
+      List.iter (instr array_at scratch_at index scope bytes)
         [ I64_const 0L; Local_set counter;
           Loop
             [ Local_get block; I32_wrap_i64; Local_get counter; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul;
@@ -629,6 +847,37 @@ let rec instr array_at index scope bytes =
   | I32_eqz -> byte 0x45
   | I32_mul -> byte 0x6c
   | I64_extend_i32_u -> byte 0xad
+  | I64_or -> byte 0x84
+  | I64_shr_u -> byte 0x88
+  | I32_ne -> byte 0x47
+  | I32_lt_u -> byte 0x49
+  | I32_lt_s -> byte 0x48
+  | I32_gt_u -> byte 0x4b
+  | I32_ge_u -> byte 0x4f
+  | I32_div_u -> byte 0x6e
+  | I32_rem_u -> byte 0x70
+  | I32_load8_u ->
+      byte 0x2d;
+      unsigned bytes 0;
+      unsigned bytes 0
+  | F64_add -> byte 0xa0
+  | F64_sub -> byte 0xa1
+  | F64_mul -> byte 0xa2
+  | F64_div -> byte 0xa3
+  | F64_sqrt -> byte 0x9f
+  | F64_eq -> byte 0x61
+  | F64_ne -> byte 0x62
+  | F64_lt -> byte 0x63
+  | F64_gt -> byte 0x64
+  | F64_le -> byte 0x65
+  | F64_ge -> byte 0x66
+  | F64_convert_i64_s -> byte 0xb9
+  | F64_convert_i64_u -> byte 0xba
+  | I64_reinterpret_f64 -> byte 0xbd
+  | F64_reinterpret_i64 -> byte 0xbf
+  | Print_scratch ->
+      byte 0x41;
+      signed64 bytes (Int64.of_int scratch_at)
   | Memory_grow ->
       byte 0x40;
       byte 0x00
@@ -692,6 +941,10 @@ let rec instr array_at index scope bytes =
       byte 0x03;
       block 0x40 body;
       byte 0x0b
+  | Block body ->
+      byte 0x02;
+      block 0x40 body;
+      byte 0x0b
   | Br depth ->
       byte 0x0c;
       unsigned bytes depth
@@ -729,32 +982,32 @@ let functype bytes (params, results) =
   vector bytes params (fun b t -> Buffer.add_char b (valtype t));
   vector bytes results (fun b t -> Buffer.add_char b (valtype t))
 
-let with_trap_blocks array_at index bytes results code =
+let with_trap_blocks array_at scratch_at index bytes results code =
   match List.filter (fun t -> List.mem t (traps_in code)) Check.traps with
-  | [] -> List.iter (instr array_at index outside bytes) code
+  | [] -> List.iter (instr array_at scratch_at index outside bytes) code
   | used ->
       let k = List.length used in
       for _ = 0 to k do
         Buffer.add_string bytes "\x02\x40"
       done;
       let inner = { depth = k + 1; traps = List.mapi (fun i t -> (t, k - i)) used } in
-      List.iter (instr array_at index inner bytes) code;
-      instr array_at index outside bytes (Br k);
+      List.iter (instr array_at scratch_at index inner bytes) code;
+      instr array_at scratch_at index outside bytes (Br k);
       List.iter
         (fun t ->
           Buffer.add_char bytes '\x0b';
-          instr array_at index outside bytes (Call (Own (Trap t)));
-          instr array_at index outside bytes Unreachable)
+          instr array_at scratch_at index outside bytes (Call (Own (Trap t)));
+          instr array_at scratch_at index outside bytes Unreachable)
         used;
       Buffer.add_char bytes '\x0b';
-      (match results with [] -> () | _ :: _ -> instr array_at index outside bytes Unreachable)
+      (match results with [] -> () | _ :: _ -> instr array_at scratch_at index outside bytes Unreachable)
 
-let function_body array_at index bytes (results, { locals; code }) =
+let function_body array_at scratch_at index bytes (results, { locals; code }) =
   let content = Buffer.create 64 in
   vector content locals (fun b t ->
       unsigned b 1;
       Buffer.add_char b (valtype t));
-  with_trap_blocks array_at index content results code;
+  with_trap_blocks array_at scratch_at index content results code;
   Buffer.add_char content '\x0b';
   unsigned bytes (Buffer.length content);
   Buffer.add_buffer bytes content
@@ -769,15 +1022,19 @@ let array_places messages arrays =
   in
   (data_end, List.rev places)
 
-let encode { main; globals; arrays; functions; digit_routines; trap_routines; push_routines; messages } =
+let encode { main; globals; arrays; functions; digit_routines; trap_routines; push_routines; text_routine; print_routines; messages } =
   let data_end, places = array_places messages arrays in
   let array_at k = List.nth places k in
+  let scratch_at = data_end in
+  let memory_end = scratch_at + scratch_bytes_of_any_f64 in
   let defined =
     [ Start ]
     @ List.map (fun (c, _) -> Routine (Digits c)) digit_routines
     @ List.map (fun (t, _) -> Routine (Trap t)) trap_routines
     @ List.map (fun (w, _) -> Routine (Array_push w)) push_routines
     @ List.map (fun (i, _) -> Kava_function i) functions
+    @ [ Routine F64_text ]
+    @ List.map (fun (c, _) -> Routine (Print_f64 c)) print_routines
   in
   let defined_index d = List.length imports + position d defined in
   let index = function
@@ -790,6 +1047,8 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
     | Routine (Digits c) -> List.assoc c digit_routines
     | Routine (Trap t) -> List.assoc t trap_routines
     | Routine (Array_push w) -> List.assoc w push_routines
+    | Routine F64_text -> text_routine
+    | Routine (Print_f64 c) -> List.assoc c print_routines
     | Kava_function i -> (List.assoc i functions).body
   in
   let signatures =
@@ -811,13 +1070,13 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
   section out 5 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
-      unsigned b ((data_end + 65535) / 65536));
+      unsigned b ((memory_end + 65535) / 65536));
   section out 6 (fun b ->
       vector b (Depth :: List.init globals (fun k -> Global k)) (fun b g ->
           let kind, zero = match g with Depth -> (I32, I32_const 0l) | Global _ -> (I64, I64_const 0L) in
           Buffer.add_char b (valtype kind);
           Buffer.add_char b '\x01';
-          instr array_at index outside b zero;
+          instr array_at scratch_at index outside b zero;
           Buffer.add_char b '\x0b'));
   section out 7 (fun b ->
       vector b [ ("_start", '\x00', defined_index Start); ("memory", '\x02', 0) ] (fun b (field, kind, i) ->
@@ -825,11 +1084,11 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
           Buffer.add_char b kind;
           unsigned b i));
   section out 10 (fun b ->
-      vector b (List.map (fun d -> (snd (shape (defined_signature functions d)), body d)) defined) (function_body array_at index));
+      vector b (List.map (fun d -> (snd (shape (defined_signature functions d)), body d)) defined) (function_body array_at scratch_at index));
   section out 11 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
-      instr array_at index outside b (I32_const message_at);
+      instr array_at scratch_at index outside b (I32_const message_at);
       Buffer.add_char b '\x0b';
       name b (String.concat "" messages));
   Buffer.contents out
