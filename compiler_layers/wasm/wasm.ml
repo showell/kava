@@ -425,7 +425,14 @@ let top messages a = function
       address held @ [ I64_const (Int64.of_int length); I64_store length_at ]
       @ address held @ [ I64_const (Int64.of_int (reserved length)); I64_store capacity_at ]
       @ address held @ reference held @ [ I64_const (Int64.of_int header_bytes); I64_add; I64_store elements_at ]
-      @ List.concat (List.mapi (fun k item -> address held @ expr [] a item @ [ stored w (header_bytes + (width_bytes w * k)) ]) items)
+      @ List.concat
+          (List.mapi
+             (fun k item ->
+               expr [] a item
+               @ [ Local_set (a + 1); I64_const (Int64.of_int k); Local_set a;
+                   Element_address { elements = Behind (Array_header held); index = a; width = w };
+                   Local_get (a + 1); stored w 0 ])
+             items)
   | Check.Statement s -> statement never messages a s
 
 let lower ({ Check.functions; main } as checked) =
