@@ -29,5 +29,7 @@ targets: x86-64 executables, wasm, and kava's own VM.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.
+- `benchmark_races/`: the fib race, kava against its Roc twin:
+  `shale benchmark_races/run_fib_race.shale` (its header has the rules).
 - `ideas/`: brainstorms a queue item will revisit; nothing in them is decided
   except where Steve's replies say so.
