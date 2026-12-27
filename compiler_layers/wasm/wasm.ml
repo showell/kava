@@ -70,7 +70,6 @@ type instr =
   | Return
   | Unreachable
   | Trap_if of Check.trap
-  | With_traps of instr list
   | Elements_pointer of header
   | Element_address of { elements : elements; index : int; width : width }
   | Copy_elements of { header : int; block : int; counter : int; length : int; width : width }
@@ -319,8 +318,8 @@ let statement returning messages a = function
       @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) h
       @ (match guard with
         | Check.Unguarded -> loop body
-        | Check.Guarded_by held ->
-            let holds, fast = Check.guarded ~counter:counter_local ~limit:limit_local held body in
+        | Check.Guarded_by guard ->
+            let holds, fast = Check.guarded_loop ~limit:limit_local guard body in
             comparison [] a holds @ [ If (loop fast, loop body) ])
 
 let pointer_locals most = List.init most (fun _ -> I32)
@@ -419,8 +418,8 @@ let kava_function messages f =
   in
   let giving, code =
     match f with
-    | Check.Valued { id = _; body } -> (1, [ With_traps (enter @ List.concat_map (statement returned messages a) body); Unreachable ])
-    | Check.Void { id = _; body } -> (0, [ With_traps (enter @ List.concat_map (statement left messages a) body @ leave) ])
+    | Check.Valued { id = _; body } -> (1, enter @ List.concat_map (statement returned messages a) body)
+    | Check.Void { id = _; body } -> (0, enter @ List.concat_map (statement left messages a) body @ leave)
   in
   { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch @ pointer_locals (Check.function_most_indexed f); code } }
 
@@ -453,7 +452,7 @@ let lower ({ Check.functions; main } as checked) =
           List.init a (fun _ -> I64)
           @ scratch
           @ pointer_locals (Check.main_most_indexed checked);
-        code = [ With_traps (List.concat_map (top messages a) main) ] };
+        code = List.concat_map (top messages a) main };
     globals = Check.main_globals checked;
     arrays = List.map (fun (integer, length) -> { width = width integer; slots = reserved length }) (Check.main_arrays checked);
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
@@ -520,7 +519,7 @@ let rec traps_in code =
     (function
       | Trap_if t -> [ t ]
       | If (chosen, otherwise) | If_i64 (chosen, otherwise) | If_i32 (chosen, otherwise) -> traps_in chosen @ traps_in otherwise
-      | Loop body | With_traps body -> traps_in body
+      | Loop body -> traps_in body
       | I32_const _ | I64_const _ | Array_reference _ | Local_get _ | Local_set _ | Local_tee _ | Global_get _ | Global_set _
       | I64_add | I64_sub | I64_mul | I64_eq | I64_eqz | I64_xor | I64_and | I64_lt_s | I64_lt_u | I64_gt_s | I64_gt_u
       | I64_le_s | I64_le_u | I64_ge_s | I64_ge_u | I64_ne | I64_rem_s | I64_div_s | I64_div_u | I64_rem_u | I32_add
@@ -682,26 +681,7 @@ let rec instr array_at index scope bytes =
       | Some level ->
           byte 0x0d;
           unsigned bytes (scope.depth - level - 1)
-      | None -> failwith "wasm: a Trap_if outside its function's With_traps")
-  | With_traps body ->
-      let used = List.filter (fun t -> List.mem t (traps_in body)) Check.traps in
-      let k = List.length used in
-      let d = scope.depth in
-      for _ = 0 to k do
-        byte 0x02;
-        byte 0x40
-      done;
-      let inner = { depth = d + k + 1; traps = List.mapi (fun i t -> (t, d + k - i)) used } in
-      List.iter (instr array_at index inner bytes) body;
-      byte 0x0c;
-      unsigned bytes k;
-      List.iter
-        (fun t ->
-          byte 0x0b;
-          instr array_at index scope bytes (Call (Own (Trap t)));
-          byte 0x00)
-        used;
-      byte 0x0b
+      | None -> failwith "wasm: a trap its function's blocks never opened")
 
 let valtype = function I32 -> '\x7f' | I64 -> '\x7e'
 
@@ -725,12 +705,32 @@ let functype bytes (params, results) =
   vector bytes params (fun b t -> Buffer.add_char b (valtype t));
   vector bytes results (fun b t -> Buffer.add_char b (valtype t))
 
-let function_body array_at index bytes { locals; code } =
+let with_trap_blocks array_at index bytes results code =
+  match List.filter (fun t -> List.mem t (traps_in code)) Check.traps with
+  | [] -> List.iter (instr array_at index outside bytes) code
+  | used ->
+      let k = List.length used in
+      for _ = 0 to k do
+        Buffer.add_string bytes "\x02\x40"
+      done;
+      let inner = { depth = k + 1; traps = List.mapi (fun i t -> (t, k - i)) used } in
+      List.iter (instr array_at index inner bytes) code;
+      instr array_at index outside bytes (Br k);
+      List.iter
+        (fun t ->
+          Buffer.add_char bytes '\x0b';
+          instr array_at index outside bytes (Call (Own (Trap t)));
+          instr array_at index outside bytes Unreachable)
+        used;
+      Buffer.add_char bytes '\x0b';
+      (match results with [] -> () | _ :: _ -> instr array_at index outside bytes Unreachable)
+
+let function_body array_at index bytes (results, { locals; code }) =
   let content = Buffer.create 64 in
   vector content locals (fun b t ->
       unsigned b 1;
       Buffer.add_char b (valtype t));
-  List.iter (instr array_at index outside content) code;
+  with_trap_blocks array_at index content results code;
   Buffer.add_char content '\x0b';
   unsigned bytes (Buffer.length content);
   Buffer.add_buffer bytes content
@@ -800,7 +800,8 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
           name b field;
           Buffer.add_char b kind;
           unsigned b i));
-  section out 10 (fun b -> vector b (List.map body defined) (function_body array_at index));
+  section out 10 (fun b ->
+      vector b (List.map (fun d -> (snd (shape (defined_signature functions d)), body d)) defined) (function_body array_at index));
   section out 11 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';

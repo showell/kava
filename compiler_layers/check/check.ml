@@ -196,6 +196,20 @@ end = struct
   let held { counter = _; held } = held
 end
 
+module Guard : sig
+  type t
+
+  val make : Proof.t -> held -> t
+  val counter : t -> Local.t
+  val held : t -> held
+end = struct
+  type t = { counter : Local.t; held : held }
+
+  let make proof held = { counter = Proof.counter proof; held }
+  let counter { counter; held = _ } = counter
+  let held { counter = _; held } = held
+end
+
 type operator = Add | Subtract | Multiply | Divide | Remainder
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 type position = { line : int; column : int }
@@ -237,7 +251,7 @@ type store = { local : Local.t; init : expr }
 type 'returns looped = Bind_each of store | Each of 'returns step
 
 type lengths = Lengths_may_change | Lengths_fixed of held list
-type guard = Unguarded | Guarded_by of held
+type guard = Unguarded | Guarded_by of Guard.t
 
 type 'returns statement =
   | Bind of store
@@ -1046,15 +1060,15 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
 
   let looped counter = function Bind_each { local = _; init } -> expr counter init | Each s -> step counter s
 
-  let walk counter proved_held body =
-    match List.filter (fun held -> held <> proved_held) (List.concat_map (looped counter) body) with
-    | first :: _ -> Guarded_by first
+  let walk proof body =
+    match List.filter (fun held -> held <> Proof.held proof) (List.concat_map (looped (Proof.counter proof)) body) with
+    | first :: _ -> Guarded_by (Guard.make proof first)
     | [] -> Unguarded
 end
 
-let guard_holds limit held = Compare (Greater_equal, Operand (Length held), Operand (Read limit))
+let guard_condition limit guard = Compare (Greater_equal, Operand (Length (Guard.held guard)), Operand (Read limit))
 
-module Walk_loop_body_to_rebuild_it_with_the_guarded_arrays_counter_indexes_proved = struct
+module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = struct
   let rec operand counter guarded = function
     | (Constant _ | Read _ | Read_global _ | Length _ | Index_proved _) as o -> o
     | Index { held; index } ->
@@ -1121,8 +1135,8 @@ module Walk_loop_body_to_rebuild_it_with_the_guarded_arrays_counter_indexes_prov
   let walk counter guarded body = List.map (looped counter guarded) body
 end
 
-let guarded ~counter ~limit held body =
-  (guard_holds limit held, Walk_loop_body_to_rebuild_it_with_the_guarded_arrays_counter_indexes_proved.walk counter held body)
+let guarded_loop ~limit guard body =
+  (guard_condition limit guard, Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter.walk (Guard.counter guard) (Guard.held guard) body)
 
 let proof_of counter lo hi =
   match (lo, hi) with
@@ -1157,7 +1171,7 @@ let statement scope returning local = function
         let range_proof = proof_of counter lo hi in
         let bound = Bound_counter (match range_proof with Some proof -> Proved proof | None -> Unproved counter) in
         let* body, local = looped_body ((named.Parse.spelling, bound) :: scope) returning (local + 2) body in
-        let guard = match range_proof with Some proof -> Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof.walk counter (Proof.held proof) body | None -> Unguarded in
+        let guard = match range_proof with Some proof -> Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof.walk proof body | None -> Unguarded in
         Ok (scope, local, Range { counter; limit; lo; hi; body; lengths = Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change.walk returning.values body; guard }, None)
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> Error (Nested_function named)
 

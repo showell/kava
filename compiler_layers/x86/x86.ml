@@ -12,7 +12,7 @@ type label =
   | Push_room
   | Otherwise of int
   | Joined of int
-  | Loop_entry of int
+  | Loop_region of int
   | Loop_top of int
   | Loop_exit of int
   | Divides of int
@@ -386,7 +386,7 @@ let statement base returning next = function
       let k = next in
       let test, next = unless [] (next + 1) condition (Loop_exit k) in
       let body, next = in_order (looped returning []) next body in
-      ( [ Here (Loop_entry k); Here (Loop_top k) ]
+      ( [ Here (Loop_region k); Here (Loop_top k) ]
         @ test
         @ body
         @ [ Jump (Always, Loop_top k); Here (Loop_exit k) ],
@@ -407,21 +407,21 @@ let statement base returning next = function
           next )
       in
       let setup =
-        [ Here (Loop_entry k) ] @ from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
+        [ Here (Loop_region k) ] @ from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
         @ List.concat_map (fun (held, s) -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ]) h
       in
       (match guard with
       | Check.Unguarded ->
           let code, next = loop_code k body next in
           (setup @ code, next)
-      | Check.Guarded_by held ->
+      | Check.Guarded_by guard ->
           let j = next in
-          let holds, fast_body = Check.guarded ~counter ~limit held body in
+          let holds, fast_body = Check.guarded_loop ~limit guard body in
           let test, next = unless h (next + 1) holds (Otherwise j) in
           let fast, next = loop_code k fast_body next in
           let slow_k = next in
           let slow, next = loop_code slow_k body (next + 1) in
-          ( setup @ test @ fast @ [ Jump (Always, Joined j); Here (Otherwise j); Here (Loop_entry k) ] @ slow @ [ Here (Joined j) ],
+          ( setup @ test @ fast @ [ Jump (Always, Joined j); Here (Otherwise j); Here (Loop_region k) ] @ slow @ [ Here (Joined j) ],
             next ))
 
 let never _ _ (n : Check.nothing) = match n with _ -> .
@@ -511,7 +511,7 @@ let conflicts a b =
 let homes code =
   let touched (span, heat, found) i =
     match i with
-    | Here (Loop_entry k) -> (Within k, heat, found)
+    | Here (Loop_region k) -> (Within k, heat, found)
     | Here (Loop_top _) -> (span, 16, found)
     | Here (Loop_exit _) -> (Function_wide, 1, found)
     | Here (Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Epilogue) -> (span, heat, found)
