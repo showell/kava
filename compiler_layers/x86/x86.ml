@@ -386,12 +386,13 @@ let statement base returning next = function
         @ body
         @ [ Jump (Always, Loop_top k); Here (Loop_exit k) ],
         next )
-  | Check.Range { counter; limit; lo; hi; body; steady } ->
+  | Check.Range { counter; limit; lo; hi; body; lengths } ->
       let k = next in
       let integer = Check.arithmetic_integer lo in
       let from, next = arithmetic [] (next + 1) lo in
       let upto, next = arithmetic [] next hi in
-      let h = List.mapi (fun j held -> (held, Slot (base + j))) steady in
+      let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
+      let h = List.mapi (fun j held -> (held, Slot (base + j))) fixed in
       let body, next = in_order (looped returning h) next body in
       ( [ Here (Loop_entry k) ] @ from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
         @ List.concat_map (fun (held, s) -> elements [] held @ [ Store (s, Rdx) ]) h
@@ -551,10 +552,11 @@ let parameter_slot = function
 let kava_function f =
   let parameters = Check.function_parameters f in
   let base = Check.function_locals f in
-  let body, hoisted =
+  let hoisted = Check.function_most_indexed f in
+  let body =
     match f with
-    | Check.Valued { id = _; body } -> (fst (in_order (statement base returned) 0 body), Check.most_steady body)
-    | Check.Void { id = _; body } -> (fst (in_order (statement base left) 0 body), Check.most_steady body)
+    | Check.Valued { id = _; body } -> fst (in_order (statement base returned) 0 body)
+    | Check.Void { id = _; body } -> fst (in_order (statement base left) 0 body)
   in
   let copies =
     List.concat
@@ -583,8 +585,7 @@ let lower ({ Check.functions; main } as checked) =
             Sub_imm
               ( Rsp,
                 8
-                * (Check.main_locals checked
-                  + Check.most_steady (List.filter_map (function Check.Statement s -> Some s | Check.Set_global _ | Check.Set_array_global _ -> None) main)) );
+                * (Check.main_locals checked + Check.main_most_indexed checked) );
             Zero Rbx ]
           @ snd (registers (fst (in_order (top (Check.main_locals checked)) 0 main)))
           @ exit_with 0 );

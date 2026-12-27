@@ -1,6 +1,6 @@
-// range_not_steady: a body that pushes, runs a function that pushes, or
-// binds a const to a call that pushes reads each array afresh, past every
-// reallocation.
+// range_lengths_change: a body that pushes, runs a function that pushes, or
+// binds a const to a call that pushes still reads each array's current
+// elements.
 const TEN: i64 = 10;
 const THREE: i64 = 3;
 

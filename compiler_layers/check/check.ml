@@ -236,6 +236,8 @@ type piece = Text of string | Got | Expected
 type store = { local : Local.t; init : expr }
 type 'returns looped = Bind_each of store | Each of 'returns step
 
+type lengths = Lengths_may_change | Lengths_fixed of held list
+
 type 'returns statement =
   | Bind of store
   | Step of 'returns step
@@ -246,7 +248,7 @@ type 'returns statement =
       lo : arithmetic;
       hi : arithmetic;
       body : 'returns looped list;
-      steady : held list;
+      lengths : lengths;
     }
 
 type func =
@@ -448,7 +450,7 @@ let looped_texts = function Each s -> step_texts s | Bind_each _ -> []
 let statement_texts = function
   | Step s -> step_texts s
   | While { condition = _; body } -> List.concat_map looped_texts body
-  | Range { counter = _; limit = _; lo = _; hi = _; body; steady = _ } -> List.concat_map looped_texts body
+  | Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _ } -> List.concat_map looped_texts body
   | Bind _ -> []
 
 let top_texts = function Statement s -> statement_texts s | Set_global _ | Set_array_global _ -> []
@@ -471,14 +473,25 @@ let statement_binds = function
   | Bind _ -> 1
   | Step _ -> 0
   | While { condition = _; body } -> looped_binds body
-  | Range { counter = _; limit = _; lo = _; hi = _; body; steady = _ } -> 2 + looped_binds body
+  | Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _ } -> 2 + looped_binds body
 
 let binds statements = List.fold_left (fun count statement -> count + statement_binds statement) 0 statements
 
-let main_locals { main; functions = _ } =
+let main_statements main = List.filter_map (function Statement s -> Some s | Set_global _ | Set_array_global _ -> None) main
+
+let main_locals { main; functions = _ } = binds (main_statements main)
+
+let indexed_count = function Lengths_may_change -> 0 | Lengths_fixed held -> List.length held
+
+let most_indexed statements =
   List.fold_left
-    (fun count top -> match top with Statement s -> count + statement_binds s | Set_global _ | Set_array_global _ -> count)
-    0 main
+    (fun most statement ->
+      match statement with
+      | Range { counter = _; limit = _; lo = _; hi = _; body = _; lengths } -> max most (indexed_count lengths)
+      | Bind _ | Step _ | While _ -> most)
+    0 statements
+
+let main_most_indexed { main; functions = _ } = most_indexed (main_statements main)
 
 let main_globals { main; functions = _ } =
   List.fold_left (fun count top -> match top with Set_global _ -> count + 1 | Set_array_global _ | Statement _ -> count) 0 main
@@ -500,6 +513,10 @@ let function_locals = function
   | Valued { id; body } -> List.length (Func.parameters id) + binds body
   | Void { id; body } -> List.length (Func.parameters id) + binds body
 
+let function_most_indexed = function
+  | Valued { id = _; body } -> most_indexed body
+  | Void { id = _; body } -> most_indexed body
+
 type counter = Unproved of Local.t | Proved of Proof.t
 
 let counter_local = function Unproved local -> local | Proved proof -> Proof.counter proof
@@ -515,8 +532,7 @@ type binding =
   | Bound_void of unit Func.t
   | Bound_print of ending
 
-type array_effect = Pushes | Calls
-type touch = Effect of array_effect | Indexes of held
+type touch = Changes_length | Indexes of held
 
 type 'returns returning = {
   value : (string * binding) list -> Parse.position -> Parse.expr -> ('returns, refusal) result;
@@ -777,10 +793,14 @@ let rec step_returns = function
   | If { condition = _; chosen; otherwise } -> list_returns chosen && list_returns otherwise
   | Print _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ -> false
 
-and list_returns steps = match List.rev steps with last :: _ -> step_returns last | [] -> false
+and list_returns steps = latest_step_returns (List.rev steps)
+
+and latest_step_returns = function last :: _ -> step_returns last | [] -> false
 
 let statement_returns = function Step s -> step_returns s | Bind _ | While _ | Range _ -> false
-let looped_returns body = match List.rev body with Each last :: _ -> step_returns last | Bind_each _ :: _ | [] -> false
+let latest_statement_returns = function last :: _ -> statement_returns last | [] -> false
+let latest_looped_returns = function Each last :: _ -> step_returns last | Bind_each _ :: _ | [] -> false
+let looped_returns body = latest_looped_returns (List.rev body)
 
 let step_at = function
   | Parse.Assign { target; value = _ } -> target.Parse.at
@@ -871,8 +891,7 @@ let rec step scope returning = function
 and steps scope returning acc = function
   | [] -> Ok (List.rev acc)
   | found :: rest -> (
-      let ended = match acc with last :: _ -> step_returns last | [] -> false in
-      if ended then Error (Unreachable (step_at found))
+      if latest_step_returns acc then Error (Unreachable (step_at found))
       else
         let* found = step scope returning found in
         steps scope returning (found :: acc) rest)
@@ -888,7 +907,7 @@ let statement_assigns found = function
   | Bind _ -> found
   | Step s -> step_assigns found s
   | While { condition = _; body } -> List.fold_left looped_assigns found body
-  | Range { counter = _; limit = _; lo = _; hi = _; body; steady = _ } -> List.fold_left looped_assigns found body
+  | Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _ } -> List.fold_left looped_assigns found body
 
 let assigned lets assigns =
   let reassigned (_, local) = List.exists (fun l -> Local.index l = Local.index local) assigns in
@@ -917,8 +936,7 @@ let looped_body scope returning local body =
   let rec go scope local acc = function
     | [] -> Ok (List.rev acc, local)
     | found :: rest -> (
-        let ended = match acc with Each last :: _ -> step_returns last | Bind_each _ :: _ | [] -> false in
-        if ended then Error (Unreachable (looped_at found))
+        if latest_looped_returns acc then Error (Unreachable (looped_at found))
         else
           match found with
           | Parse.Const_each b ->
@@ -934,7 +952,7 @@ let rec operand_touches = function
   | Constant _ | Read _ | Read_global _ | Length _ -> []
   | Index_proved proof -> [ Indexes (Proof.held proof) ]
   | Index { held; index } -> Indexes held :: arithmetic_touches index
-  | Call { func = _; arguments } -> Effect Calls :: List.concat_map argument_touches arguments
+  | Call { func = _; arguments } -> Changes_length :: List.concat_map argument_touches arguments
 
 and argument_touches = function
   | Integer_argument e -> expr_touches e
@@ -960,37 +978,26 @@ let rec step_touches returned = function
   | Assign { local = _; value } -> expr_touches value
   | Assign_index { held; index; value } -> (Indexes held :: arithmetic_touches index) @ expr_touches value
   | Assign_proved { proof; value } -> Indexes (Proof.held proof) :: expr_touches value
-  | Push { held = _; value } -> expr_touches value @ [ Effect Pushes ]
+  | Push { held = _; value } -> expr_touches value @ [ Changes_length ]
   | Expect { at = _; relation = _; actual; expected } -> arithmetic_touches actual @ arithmetic_touches expected
   | If { condition; chosen; otherwise } ->
       comparison_touches condition @ List.concat_map (step_touches returned) chosen
       @ List.concat_map (step_touches returned) otherwise
-  | Run { func = _; arguments } -> List.concat_map argument_touches arguments @ [ Effect Calls ]
+  | Run { func = _; arguments } -> List.concat_map argument_touches arguments @ [ Changes_length ]
   | Return r -> returned r
 
 let looped_touches returned = function
   | Bind_each { local = _; init } -> expr_touches init
   | Each s -> step_touches returned s
 
-let steady returned body =
-  let touches = List.concat_map (looped_touches returned) body in
-  match List.filter_map (function Effect e -> Some e | Indexes _ -> None) touches with
-  | _ :: _ -> []
-  | [] ->
-      List.fold_left
-        (fun found touch ->
-          match touch with
-          | Indexes held -> if List.mem held found then found else found @ [ held ]
-          | Effect (Pushes | Calls) -> found)
-        [] touches
-
-let most_steady statements =
+let lengths returned body =
   List.fold_left
-    (fun most statement ->
-      match statement with
-      | Range { counter = _; limit = _; lo = _; hi = _; body = _; steady } -> max most (List.length steady)
-      | Bind _ | Step _ | While _ -> most)
-    0 statements
+    (fun found touch ->
+      match (found, touch) with
+      | Lengths_may_change, (Changes_length | Indexes _) | Lengths_fixed _, Changes_length -> Lengths_may_change
+      | Lengths_fixed indexed, Indexes held -> if List.mem held indexed then found else Lengths_fixed (indexed @ [ held ]))
+    (Lengths_fixed [])
+    (List.concat_map (looped_touches returned) body)
 
 let proof_of counter lo hi =
   match (lo, hi) with
@@ -1024,15 +1031,14 @@ let statement scope returning local = function
         let limit = Local.make (local + 1) integer in
         let bound = Bound_counter (match proof_of counter lo hi with Some proof -> Proved proof | None -> Unproved counter) in
         let* body, local = looped_body ((named.Parse.spelling, bound) :: scope) returning (local + 2) body in
-        Ok (scope, local, Range { counter; limit; lo; hi; body; steady = steady returning.touches body }, None)
+        Ok (scope, local, Range { counter; limit; lo; hi; body; lengths = lengths returning.touches body }, None)
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> Error (Nested_function named)
 
 let block scope returning local body =
   let rec go scope local acc lets = function
     | [] -> Ok (List.rev acc, List.rev lets)
     | found :: rest -> (
-        let ended = match acc with last :: _ -> statement_returns last | [] -> false in
-        if ended then Error (Unreachable (statement_at found))
+        if latest_statement_returns acc then Error (Unreachable (statement_at found))
         else
           let* scope, local, found, bound = statement scope returning local found in
           go scope local (found :: acc) (Option.to_list bound @ lets) rest)
@@ -1078,8 +1084,7 @@ let run program =
         if main = [] then Error Nothing_runs
         else
           let main = List.rev main in
-          let statements = List.filter_map (function Statement s -> Some s | Set_global _ | Set_array_global _ -> None) main in
-          let* () = assigned (List.rev lets) (List.fold_left statement_assigns [] statements) in
+          let* () = assigned (List.rev lets) (List.fold_left statement_assigns [] (main_statements main)) in
           Ok { functions = List.rev functions; main }
     | Parse.Function { named; parameters; gives; body } :: rest -> (
         if Option.is_some (lookup scope named) then Error (Bound_twice named)
@@ -1100,8 +1105,7 @@ let run program =
                 }
               in
               let* body = block inner returning (List.length locals) body in
-              let ends = match List.rev body with last :: _ -> statement_returns last | [] -> false in
-              if ends then go scope local global array (func + 1) (Valued { id; body } :: functions) main lets rest
+              if latest_statement_returns (List.rev body) then go scope local global array (func + 1) (Valued { id; body } :: functions) main lets rest
               else Error (Missing_return named)
           | Parse.Gives_nothing ->
               let id = Func.make func takes () in

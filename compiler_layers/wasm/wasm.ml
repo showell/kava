@@ -300,9 +300,10 @@ let statement returning messages a = function
   | Check.Step s -> step returning messages [] a s
   | Check.While { condition; body } ->
       [ Loop (comparison [] a condition @ [ when_true (List.concat_map (looped returning messages [] a) body @ [ Br 1 ]) ]) ]
-  | Check.Range { counter; limit; lo; hi; body; steady } ->
+  | Check.Range { counter; limit; lo; hi; body; lengths } ->
       let counter = Check.Local.index counter and limit = Check.Local.index limit in
-      let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) steady in
+      let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
+      let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) fixed in
       arithmetic [] a lo @ [ Local_set counter ] @ arithmetic [] a hi @ [ Local_set limit ]
       @ List.concat_map (fun (held, pointer) -> elements [] held @ [ Local_set pointer ]) h
       @ [ Loop
@@ -311,7 +312,7 @@ let statement returning messages a = function
                   (List.concat_map (looped returning messages h a) body
                   @ [ Local_get counter; I64_const 1L; I64_add; Local_set counter; Br 1 ]) ]) ]
 
-let pointer_locals statements = List.init (Check.most_steady statements) (fun _ -> I32)
+let pointer_locals most = List.init most (fun _ -> I32)
 
 let leave = [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
 let returned h a value = expr h a value @ leave @ [ Return ]
@@ -412,12 +413,12 @@ let kava_function messages f =
       Global_get Depth; I32_const (Int32.of_int Check.depth_limit); I32_gt_s;
       when_true [ Call (Own (Trap Check.Call_too_deep)) ] ]
   in
-  let giving, code, hoisted =
+  let giving, code =
     match f with
-    | Check.Valued { id = _; body } -> (1, enter @ List.concat_map (statement returned messages a) body @ [ Unreachable ], pointer_locals body)
-    | Check.Void { id = _; body } -> (0, enter @ List.concat_map (statement left messages a) body @ leave, pointer_locals body)
+    | Check.Valued { id = _; body } -> (1, enter @ List.concat_map (statement returned messages a) body @ [ Unreachable ])
+    | Check.Void { id = _; body } -> (0, enter @ List.concat_map (statement left messages a) body @ leave)
   in
-  { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch @ hoisted; code } }
+  { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch @ pointer_locals (Check.function_most_indexed f); code } }
 
 let top messages a = function
   | Check.Set_global { global; init } -> expr [] a init @ [ Global_set (Global (Check.Global.index global)) ]
@@ -440,7 +441,7 @@ let lower ({ Check.functions; main } as checked) =
         locals =
           List.init a (fun _ -> I64)
           @ scratch
-          @ pointer_locals (List.filter_map (function Check.Statement s -> Some s | Check.Set_global _ | Check.Set_array_global _ -> None) main);
+          @ pointer_locals (Check.main_most_indexed checked);
         code = List.concat_map (top messages a) main };
     globals = Check.main_globals checked;
     arrays = List.map (fun (integer, length) -> { width = width integer; slots = reserved length }) (Check.main_arrays checked);

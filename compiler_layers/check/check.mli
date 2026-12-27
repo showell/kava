@@ -123,6 +123,8 @@ type piece = Text of string | Got | Expected
 type store = { local : Local.t; init : expr }
 type 'returns looped = Bind_each of store | Each of 'returns step
 
+type lengths = Lengths_may_change | Lengths_fixed of held list
+
 type 'returns statement =
   | Bind of store
   | Step of 'returns step
@@ -133,7 +135,7 @@ type 'returns statement =
       lo : arithmetic;
       hi : arithmetic;
       body : 'returns looped list;
-      steady : held list;
+      lengths : lengths;
     }
 
 type func =
@@ -155,7 +157,6 @@ val depth_limit : int
 val arithmetic_integer : arithmetic -> integer
 val expr_integer : expr -> integer
 val as_constant : expr -> value option
-val most_steady : 'returns statement list -> int
 val looped_returns : 'returns looped list -> bool
 
 type kind = Integer_kind | Array_kind
@@ -192,9 +193,11 @@ val refusal_text : refusal -> string
 
 val texts : checked -> string list
 val main_locals : checked -> int
+val main_most_indexed : checked -> int
 val main_globals : checked -> int
 val main_arrays : checked -> (integer * int) list
 val function_index : func -> int
 val function_parameters : func -> parameter list
 val function_locals : func -> int
+val function_most_indexed : func -> int
 val run : Parse.program -> (checked, refusal) result
