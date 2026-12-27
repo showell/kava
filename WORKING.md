@@ -77,6 +77,13 @@ with 8 as a caution"; Steve added the tenth later that day):
   column. The row-by-row philosophy simply didn't work out once we hit the
   middle layer."). Each layer's types hold only what the built columns
   need: a family with no column has no constructor.
+- **A new type constructor composes with every type there is** (12-27,
+  after `i64[]` landed as kava's one array type: "When we introduce arrays,
+  we can't go column by column adding back in each integer type one by one.
+  We need natural composition of types."). "Nothing the program doesn't
+  need" stops new facts; it never narrows a new way of building types to
+  fewer types than already exist. Narrowing one is a special case, and a
+  special case is Steve's call.
 - **The layer rule, enforced by dune** (12-26: "yes, carry the layer rule
   over with dune enforcing it"). Steve, 12-22: "Each layer transforms
   values of one OCaml type into values of the next layer's input type.
@@ -260,6 +267,8 @@ The session fills each slot. The reviewer answers slot 1 before anything else.
 #### 1. Nothing the program doesn't need
 
 The column's program is named, in full. The reviewer lists every constructor, field, function, module, file, folder, test, oracle and doc line the change adds that this program doesn't use. Each one is a finding. So is anything shaped for a later column ("room for", "ready for"), whether a general mechanism with one case or an option nobody sets.
+
+The other way round is a finding too: a new type constructor that takes fewer of the existing types than exist (an array of one integer type when there are five), unless Steve chose the narrowing.
 
 #### 2. Simplicity
 
