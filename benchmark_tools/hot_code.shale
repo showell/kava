@@ -24,15 +24,14 @@
 -- executable's offset is its entry's. Either way the totals include
 -- wasmtime's own start, so the hot loop's share says how much is the race.
 --
--- kava-wasm-v8 and kava-wasm-v8-defaults run under node with V8's
+-- kava-wasm-v8 runs under node with V8's
 -- --print-wasm-code, which prints each function's machine code as V8
 -- compiles it, at the address it runs from, with each instruction's bytes;
 -- valgrind follows that code with --smc-check=all, since a JIT writes the
 -- code it runs. Each function's bytes, from the listing, are an image of
 -- their own (xxd), which objdump reads as raw bytes at the function's
 -- address, so the code callgrind counts is the code listed, and its name is
--- V8's, wasm-function[i], with the compiler that made it: TurboFan, or under
--- node's defaults Liftoff for a function called only once (TOOLS.md). node's
+-- V8's, wasm-function[i], with the compiler that made it. node's
 -- own start runs more often than the race at a small N, so for V8 the hot
 -- code is taken from the code V8 listed alone; the totals are the run's.
 
@@ -258,6 +257,7 @@ end
 
 function hot_code(chosen, n, share)
   local who = chosen.name
+  if who == "kava-wasm-v8-defaults" then hot_fail("who=kava-wasm-v8-defaults: under valgrind its hot loop is Liftoff's code, which a real run doesn't run hot (TOOLS.md); count kava-wasm-v8, and time the defaults with run_fib_race.shale") end
   local image = chosen.image
   local jit = chosen.listing == "jit"
   local objdump_flags = {}

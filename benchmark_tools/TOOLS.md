@@ -51,25 +51,25 @@ all the caveats."
 - **`hot_loop.shale`**, where the instructions go: a contestant under
   callgrind, its totals, its instructions a pass of the hot loop, and the hot
   code disassembled with each instruction's count and simulated
-  mispredicts. Run it as `shale benchmark_tools/hot_loop.shale who=kava-x86|kava-wasm|kava-wasm-v8|kava-wasm-v8-defaults|roc n=5000`.
+  mispredicts. Run it as `shale benchmark_tools/hot_loop.shale who=kava-x86|kava-wasm|kava-wasm-v8|roc n=5000`.
   kava-wasm runs from Cranelift's code compiled ahead, so the counted code
   is the code it prints, by wasm function. Its totals include wasmtime's own
   start, which varies a little run to run (about 0.05% at F(5000)), and its
   code lands at a new address each run, so read its hot loop's figures, which
   repeat exactly, not its total.
-- **V8's code, in the same tools.** kava-wasm-v8 and kava-wasm-v8-defaults'
-  code is listed as Cranelift's is, named `wasm-function[i]` with its
-  compiler, TurboFan or Liftoff; hot_code.shale's header says how it is read
-  from V8's own listing. Three things differ from wasmtime:
+- **V8's code, in the same tools.** kava-wasm-v8's code is listed as
+  Cranelift's is, named `wasm-function[i]` with its compiler; hot_code.shale's
+  header says how it is read from V8's own listing. Three things differ from
+  wasmtime:
   - **node's own start runs more often than the race at F(5000),** so the hot
     code is taken from the code V8 listed alone. The totals are the whole
     run's, and the hot loop is a small share of them (6% at F(5000)).
   - **Under valgrind, V8's tier-up comes late.** valgrind runs one thread at a
     time, so TurboFan's background compile of a function lands late in a
-    short run. kava-wasm-v8-defaults' hot loop is then Liftoff's code (its
-    figures are in the bar), though a real run reaches TurboFan:
-    timed, the defaults match `--no-liftoff`. So its counts study
-    Liftoff's code, and kava-wasm-v8's are TurboFan's.
+    short run, and kava-wasm-v8-defaults' hot loop is Liftoff's code, though
+    a real run reaches TurboFan: timed, the defaults match `--no-liftoff`.
+    So the tools refuse to count the defaults (Steve 12-27: "yes, drop
+    both"); they are timed, never counted.
   - **TurboFan's loop checks the stack on every pass** (`cmp rsp,[r13-0x60]`),
     V8's interrupt check, which Cranelift's code has no counterpart for.
 - **`loop_cycles.shale`**, what the hot loop costs a pass on this CPU, by

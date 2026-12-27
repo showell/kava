@@ -28,9 +28,6 @@ dcc44ca	changed	hot_loop	kava-wasm-v8	5000	mispredicts_per_100_passes	1.3
 dcc44ca	changed	loop_cycles	kava-wasm-v8	5000	uica_cycles_lowest	9.52
 dcc44ca	changed	loop_cycles	kava-wasm-v8	5000	uica_cycles_highest	9.83
 dcc44ca	changed	loop_cycles	kava-wasm-v8	5000	taken_jumps_left_out	1
-763dbd3	changed	hot_loop	kava-wasm-v8-defaults	5000	instructions_a_pass	90.9
-763dbd3	changed	hot_loop	kava-wasm-v8-defaults	5000	branches_a_pass	6.9
-763dbd3	changed	hot_loop	kava-wasm-v8-defaults	5000	mispredicts_per_100_passes	1.3
 b476c90	changed	range_loop_two_arrays	kava-wasm	16	median_wall_ms_3_rounds	769
 b476c90	changed	range_loop_two_arrays	kava-wasm-v8	16	median_wall_ms_3_rounds	546
 b476c90	changed	range_loop_two_arrays	kava-x86	16	median_wall_ms_3_rounds	612
