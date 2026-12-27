@@ -5,6 +5,8 @@ val integer_text : integer -> string
 type signedness = Signed | Unsigned
 
 val signedness : integer -> signedness
+val signednesses : signedness list
+val listed : ('a -> 'a option) -> 'a -> 'a list
 
 module Local : sig
   type t

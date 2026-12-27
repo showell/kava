@@ -1,6 +1,9 @@
 type integer = U8 | U32 | I32 | U64 | I64
 
-let integers = [ U8; U32; I32; U64; I64 ]
+let integer_after = function U8 -> Some U32 | U32 -> Some I32 | I32 -> Some U64 | U64 -> Some I64 | I64 -> None
+
+let rec listed after first = first :: (match after first with Some next -> listed after next | None -> [])
+
 
 let integer_of = function
   | Parse.U8 -> U8
@@ -21,6 +24,7 @@ let integer_text integer = Parse.annotation_text (annotation_of integer)
 type signedness = Signed | Unsigned
 
 let signedness = function I32 | I64 -> Signed | U8 | U32 | U64 -> Unsigned
+let signednesses = listed (function Signed -> Some Unsigned | Unsigned -> None) Signed
 
 let largest_bits = function
   | U8 -> 255L
@@ -216,7 +220,14 @@ type top =
 type checked = { functions : func list; main : top list }
 type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory
 
-let traps = List.map (fun integer -> Overflow integer) integers @ [ Division_by_zero; Call_too_deep; Index_out_of_bounds; Out_of_memory ]
+let trap_after = function
+  | Overflow integer -> Some (match integer_after integer with Some next -> Overflow next | None -> Division_by_zero)
+  | Division_by_zero -> Some Call_too_deep
+  | Call_too_deep -> Some Index_out_of_bounds
+  | Index_out_of_bounds -> Some Out_of_memory
+  | Out_of_memory -> None
+
+let traps = listed trap_after (Overflow U8)
 
 let trap_text = function
   | Overflow integer -> "kava: " ^ integer_text integer ^ " overflow\n"

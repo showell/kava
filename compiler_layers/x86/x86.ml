@@ -326,7 +326,10 @@ let digits (signedness, channel) =
   @ [ Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
       Mov_imm (Rax, 1L); Mov_imm (Rdi, fd); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
 
-let channels = [ (Check.Signed, Line); (Check.Unsigned, Line); (Check.Signed, Bare); (Check.Unsigned, Bare) ]
+let channels =
+  List.concat_map
+    (fun channel -> List.map (fun signedness -> (signedness, channel)) Check.signednesses)
+    (Check.listed (function Line -> Some Bare | Bare -> None) Line)
 
 let push_routine =
   [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);

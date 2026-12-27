@@ -91,7 +91,10 @@ let message_offset messages wanted =
   in
   go message_at messages
 
-let channels = [ (Check.Signed, Line); (Check.Unsigned, Line); (Check.Signed, Bare); (Check.Unsigned, Bare) ]
+let channels =
+  List.concat_map
+    (fun channel -> List.map (fun signedness -> (signedness, channel)) Check.signednesses)
+    (Check.listed (function Line -> Some Bare | Bare -> None) Line)
 
 let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
 let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
