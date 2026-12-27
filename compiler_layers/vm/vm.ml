@@ -52,7 +52,7 @@ let byte_relation byte = List.find_opt (fun relation -> relation_byte relation =
 let ending_byte = function Check.Newline -> '\000' | Check.Same_line -> '\001'
 let byte_ending byte = List.find_opt (fun ending -> ending_byte ending = byte) Check.endings
 
-let op_of operator integer =
+let op_of (operator : Check.integer_valued Check.operator) integer =
   match operator with
   | Check.Add -> Add integer
   | Check.Subtract -> Subtract integer
@@ -64,7 +64,7 @@ let reference = function
   | Check.Local_held local -> [ Load (Check.Array_local.index local) ]
   | Check.Global_held global -> [ Constant (Int64.of_int (Check.Array_global.index global)) ]
 
-let rec operand = function
+let rec operand : type k. k Check.operand -> op list = function
   | Check.Constant value -> [ Constant (Check.value_bits value) ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
@@ -73,27 +73,29 @@ let rec operand = function
   | Check.Index_proved proof -> reference (Check.Proof.held proof) @ [ Load (slot (Check.Proof.counter proof)); Index_array ]
   | Check.Length held -> reference held @ [ Array_length ]
 
-and argument = function Check.Integer_argument e -> expr e | Check.Array_argument chosen -> array_expr chosen
+and argument = function Check.Scalar_argument e -> expr e | Check.Array_argument chosen -> array_expr chosen
 
-and array_expr = function
+and array_expr : type k. k Check.array_expr -> op list = function
   | Check.Held held -> reference held
   | Check.Choose_held { condition; chosen; otherwise } ->
       let integer, relation, test = comparison condition in
       test @ [ Choose { integer; relation; chosen = array_expr chosen; otherwise = array_expr otherwise } ]
 
-and arithmetic = function
+and arithmetic : type k. k Check.arithmetic -> op list = function
   | Check.Operand o -> operand o
-  | Check.Binary (operator, left, right) ->
-      arithmetic left @ arithmetic right @ [ op_of operator (Check.arithmetic_integer left) ]
+  | Check.Binary (operator, left, right) -> (
+      arithmetic left @ arithmetic right
+      @ match Check.arithmetic_scalar left with Check.Integer_scalar integer -> [ op_of operator integer ])
 
-and expr = function
+and expr : type k. k Check.expr -> op list = function
   | Check.Arithmetic s -> arithmetic s
   | Check.Choose { condition; chosen; otherwise } ->
       let integer, relation, test = comparison condition in
       test @ [ Choose { integer; relation; chosen = expr chosen; otherwise = expr otherwise } ]
 
-and comparison (Check.Compare (relation, left, right)) =
-  (Check.arithmetic_integer left, relation, arithmetic left @ arithmetic right)
+and comparison = function
+  | Check.Compare (relation, left, right) -> (
+      match Check.arithmetic_scalar left with Check.Integer_scalar integer -> (integer, relation, arithmetic left @ arithmetic right))
 
 let store local value = expr value @ [ Store (slot local) ]
 
@@ -108,29 +110,31 @@ let rec step returning = function
               chosen = List.concat_map (step returning) chosen;
               otherwise = List.concat_map (step returning) otherwise;
             } ]
-  | Check.Print { ending; value } -> expr value @ [ Print { integer = Check.expr_integer value; ending } ]
+  | Check.Print { ending; value } -> (
+      expr value @ match Check.expr_scalar value with Check.Integer_scalar integer -> [ Print { integer; ending } ])
   | Check.Assign { local; value } -> store local value
   | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
   | Check.Assign_proved { proof; value } ->
       reference (Check.Proof.held proof) @ [ Load (slot (Check.Proof.counter proof)) ] @ expr value @ [ Store_index ]
   | Check.Push { held; value } -> reference held @ expr value @ [ Push_array ]
   | Check.Expect { at; relation; actual; expected } ->
-      arithmetic actual @ arithmetic expected @ [ Expect { integer = Check.arithmetic_integer actual; relation; at } ]
+      arithmetic actual @ arithmetic expected
+      @ (match Check.arithmetic_scalar actual with Check.Integer_scalar integer -> [ Expect { integer; relation; at } ])
   | Check.Run { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
   | Check.Return r -> returning r
 
 let looped returning = function
-  | Check.Bind_each { local; init } -> store local init
+  | Check.Bind_each (Check.Store { local; init }) -> store local init
   | Check.Each s -> step returning s
 
 let statement returning = function
-  | Check.Bind { local; init } -> store local init
+  | Check.Bind (Check.Store { local; init }) -> store local init
   | Check.Step s -> step returning s
   | Check.While { condition; body } ->
       let integer, relation, test = comparison condition in
       [ While { integer; relation; test; body = List.concat_map (looped returning) body } ]
   | Check.Range { counter; limit; lo; hi; body; lengths = _; guard } -> (
-      let integer = Check.arithmetic_integer lo in
+      let integer = match Check.arithmetic_scalar lo with Check.Integer_scalar integer -> integer in
       let loop body =
         [ While
             {

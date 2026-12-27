@@ -6,7 +6,7 @@ type room = { width : width; slots : int }
 type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width
 type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
-type header = Array_header of Check.held | Header_local of int
+type header = Array_header of Check.some_held | Header_local of int
 type elements = Hoisted of int | Behind of header
 
 type instr =
@@ -112,7 +112,7 @@ let channels =
 let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
 let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
 
-let binary a integer operator =
+let binary a integer (operator : Check.integer_valued Check.operator) =
   let b = a + 1 in
   let result = a + 2 in
   let overflow = Trap_if (Check.Overflow integer) in
@@ -186,47 +186,61 @@ let width = function Check.U8 -> One | Check.U32 | Check.I32 -> Four | Check.U64
 let widths = Check.listed (function One -> Some Four | Four -> Some Eight | Eight -> None) One
 let width_bytes = function One -> 1 | Four -> 4 | Eight -> 8
 
-let loaded integer offset =
-  match integer with
-  | Check.U8 -> I64_load8_u offset
-  | Check.U32 -> I64_load32_u offset
-  | Check.I32 -> I64_load32_s offset
-  | Check.U64 | Check.I64 -> I64_load offset
+let loaded : type k. k Check.held -> int -> instr =
+ fun held offset ->
+  match Check.held_scalar held with
+  | Check.Integer_scalar Check.U8 -> I64_load8_u offset
+  | Check.Integer_scalar Check.U32 -> I64_load32_u offset
+  | Check.Integer_scalar Check.I32 -> I64_load32_s offset
+  | Check.Integer_scalar (Check.U64 | Check.I64) -> I64_load offset
 
 let copied w offset = match w with One -> I64_load8_u offset | Four -> I64_load32_u offset | Eight -> I64_load offset
 let stored w offset = match w with One -> I64_store8 offset | Four -> I64_store32 offset | Eight -> I64_store offset
-let held_width held = width (Check.held_integer held)
+let held_width : type k. k Check.held -> width =
+ fun held -> match Check.held_scalar held with Check.Integer_scalar integer -> width integer
+
+let hoisted h held = List.find_map (fun (found, pointer) -> if Check.same_array found (Check.Some_held held) then Some pointer else None) h
+
 let element h held index =
-  let elements = match List.assoc_opt held h with Some pointer -> Hoisted pointer | None -> Behind (Array_header held) in
+  let elements =
+    match hoisted h held with
+    | Some pointer -> Hoisted pointer
+    | None -> Behind (Array_header (Check.Some_held held))
+  in
   [ Element_address { elements; index; width = held_width held } ]
 
 let within held index =
   [ Local_get index ] @ address held @ [ I64_load length_at; I64_ge_u; Trap_if Check.Index_out_of_bounds ]
 
-let rec operand h a = function
+let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand -> instr list =
+ fun h a -> function
   | Check.Constant value -> [ I64_const (Check.value_bits value) ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
   | Check.Call { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
-  | Check.Index { held; index } -> arithmetic h a index @ [ Local_set a ] @ within held a @ element h held a @ [ loaded (Check.held_integer held) 0 ]
+  | Check.Index { held; index } -> arithmetic h a index @ [ Local_set a ] @ within held a @ element h held a @ [ loaded held 0 ]
   | Check.Index_proved proof ->
       let held = Check.Proof.held proof in
-      element h held (Check.Local.index (Check.Proof.counter proof)) @ [ loaded (Check.held_integer held) 0 ]
+      element h held (Check.Local.index (Check.Proof.counter proof)) @ [ loaded held 0 ]
   | Check.Length held -> address held @ [ I64_load length_at ]
 
-and argument h a = function Check.Integer_argument e -> expr h a e | Check.Array_argument chosen -> array_expr h a chosen
+and argument h a = function Check.Scalar_argument e -> expr h a e | Check.Array_argument chosen -> array_expr h a chosen
 
-and array_expr h a = function
+and array_expr : type k. (Check.some_held * int) list -> int -> k Check.array_expr -> instr list =
+ fun h a -> function
   | Check.Held held -> reference held
   | Check.Choose_held { condition; chosen; otherwise } ->
       comparison h a condition @ [ If_i64 (array_expr h a chosen, array_expr h a otherwise) ]
 
-and arithmetic h a = function
+and arithmetic : type k. (Check.some_held * int) list -> int -> k Check.arithmetic -> instr list =
+ fun h a -> function
   | Check.Operand o -> operand h a o
-  | Check.Binary (operator, left, right) ->
-      arithmetic h a left @ arithmetic h a right @ binary a (Check.arithmetic_integer left) operator
+  | Check.Binary (operator, left, right) -> (
+      arithmetic h a left @ arithmetic h a right
+      @ match Check.arithmetic_scalar left with Check.Integer_scalar integer -> binary a integer operator)
 
-and expr h a = function
+and expr : type k. (Check.some_held * int) list -> int -> k Check.expr -> instr list =
+ fun h a -> function
   | Check.Arithmetic s -> arithmetic h a s
   | Check.Choose { condition; chosen; otherwise } -> (
       match (Check.as_constant chosen, Check.as_constant otherwise) with
@@ -234,8 +248,10 @@ and expr h a = function
           [ I64_const (Check.value_bits chosen); I64_const (Check.value_bits otherwise) ] @ comparison h a condition @ [ Select ]
       | None, (Some _ | None) | Some _, None -> comparison h a condition @ [ If_i64 (expr h a chosen, expr h a otherwise) ])
 
-and comparison h a (Check.Compare (relation, left, right)) =
-  arithmetic h a left @ arithmetic h a right @ [ test (Check.arithmetic_integer left) relation ]
+and comparison h a = function
+  | Check.Compare (relation, left, right) -> (
+      arithmetic h a left @ arithmetic h a right
+      @ match Check.arithmetic_scalar left with Check.Integer_scalar integer -> [ test integer relation ])
 
 and test integer relation =
   match (Check.signedness integer, relation) with
@@ -266,7 +282,10 @@ let rec step returning messages h a = function
       @ [ If (List.concat_map (step returning messages h a) chosen, List.concat_map (step returning messages h a) otherwise) ]
   | Check.Run { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
   | Check.Return r -> returning h a r
-  | Check.Print { ending; value } -> expr h a value @ [ Call (Own (Digits (Check.signedness (Check.expr_integer value), Out ending))) ]
+  | Check.Print { ending; value } -> (
+      expr h a value
+      @ match Check.expr_scalar value with
+        | Check.Integer_scalar integer -> [ Call (Own (Digits (Check.signedness integer, Out ending))) ])
   | Check.Assign { local; value } -> store h a local value
   | Check.Assign_index { held; index; value } ->
       arithmetic h a index @ expr h a value
@@ -281,7 +300,7 @@ let rec step returning messages h a = function
       @ [ Local_get (a + 1); stored (held_width held) 0 ]
   | Check.Push { held; value } -> expr h a value @ reference held @ [ Call (Own (Array_push (held_width held))) ]
   | Check.Expect { at; relation; actual; expected } ->
-      let integer = Check.arithmetic_integer actual in
+      let integer = match Check.arithmetic_scalar actual with Check.Integer_scalar integer -> integer in
       let shown local = [ Local_get local; Call (Own (Digits (Check.signedness integer, Diagnostic))) ] in
       let piece = function
         | Check.Text text -> write_text messages 2l text
@@ -295,11 +314,11 @@ let rec step returning messages h a = function
             @ [ I32_const (Int32.of_int Check.failure_status); Call (Host Proc_exit) ]) ]
 
 let looped returning messages h a = function
-  | Check.Bind_each { local; init } -> store h a local init
+  | Check.Bind_each (Check.Store { local; init }) -> store h a local init
   | Check.Each s -> step returning messages h a s
 
 let statement returning messages a = function
-  | Check.Bind { local; init } -> store [] a local init
+  | Check.Bind (Check.Store { local; init }) -> store [] a local init
   | Check.Step s -> step returning messages [] a s
   | Check.While { condition; body } ->
       [ Loop (comparison [] a condition @ [ when_true (List.concat_map (looped returning messages [] a) body @ [ Br 1 ]) ]) ]
@@ -307,9 +326,10 @@ let statement returning messages a = function
       let counter = Check.Local.index counter_local and limit = Check.Local.index limit_local in
       let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
       let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) fixed in
+      let integer = match Check.arithmetic_scalar lo with Check.Integer_scalar integer -> integer in
       let loop body =
         [ Loop
-            ([ Local_get counter; Local_get limit; test (Check.arithmetic_integer lo) Check.Less ]
+            ([ Local_get counter; Local_get limit; test integer Check.Less ]
             @ [ when_true
                   (List.concat_map (looped returning messages h a) body
                   @ [ Local_get counter; I64_const 1L; I64_add; Local_set counter; Br 1 ]) ]) ]
@@ -428,6 +448,7 @@ let top messages a = function
   | Check.Set_array_global { global; elements = items } ->
       let held = Check.Global_held global in
       let w = held_width held in
+      let header = Array_header (Check.Some_held held) in
       let length = List.length items in
       address held @ [ I64_const (Int64.of_int length); I64_store length_at ]
       @ address held @ [ I64_const (Int64.of_int (reserved length)); I64_store capacity_at ]
@@ -437,7 +458,7 @@ let top messages a = function
              (fun k item ->
                expr [] a item
                @ [ Local_set (a + 1); I64_const (Int64.of_int k); Local_set a;
-                   Element_address { elements = Behind (Array_header held); index = a; width = w };
+                   Element_address { elements = Behind header; index = a; width = w };
                    Local_get (a + 1); stored w 0 ])
              items)
   | Check.Statement s -> statement never messages a s
@@ -454,7 +475,10 @@ let lower ({ Check.functions; main } as checked) =
           @ pointer_locals (Check.main_most_indexed checked);
         code = List.concat_map (top messages a) main };
     globals = Check.main_globals checked;
-    arrays = List.map (fun (integer, length) -> { width = width integer; slots = reserved length }) (Check.main_arrays checked);
+    arrays =
+      List.map
+        (function Check.Some_scalar (Check.Integer_scalar integer), length -> { width = width integer; slots = reserved length })
+        (Check.main_arrays checked);
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
@@ -547,7 +571,7 @@ let rec instr array_at index scope bytes =
       byte 0x42;
       signed64 bytes (Int64.of_int (array_at k))
   | Elements_pointer header ->
-      let at = match header with Array_header held -> address held | Header_local local -> [ Local_get local ] in
+      let at = match header with Array_header (Check.Some_held held) -> address held | Header_local local -> [ Local_get local ] in
       List.iter (instr array_at index scope bytes) (at @ [ I64_load elements_at; I32_wrap_i64 ])
   | Element_address { elements; index = i; width = w } ->
       let pointer = match elements with Hoisted local -> Local_get local | Behind header -> Elements_pointer header in

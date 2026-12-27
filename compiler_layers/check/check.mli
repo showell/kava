@@ -9,31 +9,34 @@ val signednesses : signedness list
 val integers : integer list
 val listed : ('a -> 'a option) -> 'a -> 'a list
 
+type integer_valued = Integer_valued
+type _ scalar = Integer_scalar : integer -> integer_valued scalar
+type some_scalar = Some_scalar : 'k scalar -> some_scalar
 module Local : sig
-  type t
+  type 'k t
 
-  val index : t -> int
+  val index : 'k t -> int
 end
 
 module Global : sig
-  type t
+  type 'k t
 
-  val index : t -> int
+  val index : 'k t -> int
 end
 
 module Array_local : sig
-  type t
+  type 'k t
 
-  val index : t -> int
+  val index : 'k t -> int
 end
 
 module Array_global : sig
-  type t
+  type 'k t
 
-  val index : t -> int
+  val index : 'k t -> int
 end
 
-type parameter = Integer_parameter of Local.t | Array_parameter of Array_local.t
+type parameter = Scalar_parameter : 'k Local.t -> parameter | Array_parameter : 'k Array_local.t -> parameter
 
 module Func : sig
   type 'gives t
@@ -71,39 +74,55 @@ val largest : integer -> value
 val least : integer -> value
 val value_text : value -> string
 val value_bits : value -> Int64.t
-type operator = Add | Subtract | Multiply | Divide | Remainder
-type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 
-val relations : relation list
-type position = { line : int; column : int }
-type held = Local_held of Array_local.t | Global_held of Array_global.t
+type 'k held = Local_held of 'k Array_local.t | Global_held of 'k Array_global.t
+type some_held = Some_held : 'k held -> some_held
 
-val held_integer : held -> integer
+val held_scalar : 'k held -> 'k scalar
+val same_array : some_held -> some_held -> bool
 
 module Proof : sig
-  type t
+  type 'k t
 
-  val counter : t -> Local.t
-  val held : t -> held
+  val counter : 'k t -> integer_valued Local.t
+  val held : 'k t -> 'k held
 end
 
 module Guard : sig
   type t
 end
 
-type operand =
-  | Constant of value
-  | Read of Local.t
-  | Read_global of Global.t
-  | Call of { func : integer Func.t; arguments : argument list }
-  | Index of { held : held; index : arithmetic }
-  | Index_proved of Proof.t
-  | Length of held
-and argument = Integer_argument of expr | Array_argument of array_expr
-and array_expr = Held of held | Choose_held of { condition : comparison; chosen : array_expr; otherwise : array_expr }
-and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
-and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
-and comparison = Compare of relation * arithmetic * arithmetic
+type _ operator =
+  | Add : 'k operator
+  | Subtract : 'k operator
+  | Multiply : 'k operator
+  | Divide : 'k operator
+  | Remainder : integer_valued operator
+
+type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
+
+val relations : relation list
+type position = { line : int; column : int }
+
+type _ operand =
+  | Constant : value -> integer_valued operand
+  | Read : 'k Local.t -> 'k operand
+  | Read_global : 'k Global.t -> 'k operand
+  | Call : { func : 'k scalar Func.t; arguments : argument list } -> 'k operand
+  | Index : { held : 'k held; index : integer_valued arithmetic } -> 'k operand
+  | Index_proved : 'k Proof.t -> 'k operand
+  | Length : 'h held -> integer_valued operand
+and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
+and _ array_expr =
+  | Held : 'k held -> 'k array_expr
+  | Choose_held : { condition : comparison; chosen : 'k array_expr; otherwise : 'k array_expr } -> 'k array_expr
+and _ arithmetic =
+  | Operand : 'k operand -> 'k arithmetic
+  | Binary : 'k operator * 'k arithmetic * 'k arithmetic -> 'k arithmetic
+and _ expr =
+  | Arithmetic : 'k arithmetic -> 'k expr
+  | Choose : { condition : comparison; chosen : 'k expr; otherwise : 'k expr } -> 'k expr
+and comparison = Compare : relation * 'k arithmetic * 'k arithmetic -> comparison
 
 type nothing = |
 
@@ -112,22 +131,22 @@ type ending = Newline | Same_line
 val endings : ending list
 
 type 'returns step =
-  | Print of { ending : ending; value : expr }
-  | Assign of { local : Local.t; value : expr }
-  | Assign_index of { held : held; index : arithmetic; value : expr }
-  | Assign_proved of { proof : Proof.t; value : expr }
-  | Push of { held : held; value : expr }
-  | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
-  | If of { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list }
-  | Run of { func : unit Func.t; arguments : argument list }
-  | Return of 'returns
+  | Print : { ending : ending; value : 'k expr } -> 'returns step
+  | Assign : { local : 'k Local.t; value : 'k expr } -> 'returns step
+  | Assign_index : { held : 'k held; index : integer_valued arithmetic; value : 'k expr } -> 'returns step
+  | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
+  | Push : { held : 'k held; value : 'k expr } -> 'returns step
+  | Expect : { at : position; relation : relation; actual : 'k arithmetic; expected : 'k arithmetic } -> 'returns step
+  | If : { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list } -> 'returns step
+  | Run : { func : unit Func.t; arguments : argument list } -> 'returns step
+  | Return : 'returns -> 'returns step
 
 type piece = Text of string | Got | Expected
 
-type store = { local : Local.t; init : expr }
+type store = Store : { local : 'k Local.t; init : 'k expr } -> store
 type 'returns looped = Bind_each of store | Each of 'returns step
 
-type lengths = Lengths_may_change | Lengths_fixed of held list
+type lengths = Lengths_may_change | Lengths_fixed of some_held list
 type guard = Unguarded | Guarded_by of Guard.t
 
 type 'returns statement =
@@ -135,22 +154,22 @@ type 'returns statement =
   | Step of 'returns step
   | While of { condition : comparison; body : 'returns looped list }
   | Range of {
-      counter : Local.t;
-      limit : Local.t;
-      lo : arithmetic;
-      hi : arithmetic;
+      counter : integer_valued Local.t;
+      limit : integer_valued Local.t;
+      lo : integer_valued arithmetic;
+      hi : integer_valued arithmetic;
       body : 'returns looped list;
       lengths : lengths;
       guard : guard;
     }
 
 type func =
-  | Valued of { id : integer Func.t; body : expr statement list }
-  | Void of { id : unit Func.t; body : unit statement list }
+  | Valued : { id : 'k scalar Func.t; body : 'k expr statement list } -> func
+  | Void : { id : unit Func.t; body : unit statement list } -> func
 type top =
-  | Set_global of { global : Global.t; init : expr }
-  | Set_array_global of { global : Array_global.t; elements : expr list }
-  | Statement of nothing statement
+  | Set_global : { global : 'k Global.t; init : 'k expr } -> top
+  | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
+  | Statement : nothing statement -> top
 type checked = { functions : func list; main : top list }
 type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory
 
@@ -160,9 +179,9 @@ val trap_status : trap -> int
 val failure_status : int
 val expect_message : position -> relation -> piece list
 val depth_limit : int
-val arithmetic_integer : arithmetic -> integer
-val expr_integer : expr -> integer
-val as_constant : expr -> value option
+val arithmetic_scalar : 'k arithmetic -> 'k scalar
+val expr_scalar : 'k expr -> 'k scalar
+val as_constant : 'k expr -> value option
 val looped_returns : 'returns looped list -> bool
 
 type kind = Integer_kind | Array_kind
@@ -177,7 +196,7 @@ type refusal =
   | Nothing_runs
   | Not_assignable of Parse.name
   | Never_assigned of Parse.name
-  | Type_mismatch of { at : Parse.name; wanted : integer; found : integer }
+  | Type_mismatch of { at : Parse.name; wanted : some_scalar; found : some_scalar }
   | Literal_too_large of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
   | Zero_divisor of Parse.position
@@ -190,9 +209,9 @@ type refusal =
   | Return_value_in_void of Parse.position
   | Kind_mismatch of { at : Parse.position; wanted : kind }
   | Array_binding of Parse.name
-  | Array_gives of { at : Parse.name; wanted : integer; found : integer }
-  | Length_gives of { at : Parse.name; wanted : integer }
-  | Array_mismatch of { at : Parse.name; wanted : integer; found : integer }
+  | Array_gives of { at : Parse.name; wanted : some_scalar; found : some_scalar }
+  | Length_gives of { at : Parse.name; wanted : some_scalar }
+  | Array_mismatch of { at : Parse.name; wanted : some_scalar; found : some_scalar }
   | Array_assigned of Parse.name
 
 val refusal_text : refusal -> string
@@ -201,10 +220,10 @@ val texts : checked -> string list
 val main_locals : checked -> int
 val main_most_indexed : checked -> int
 val main_globals : checked -> int
-val main_arrays : checked -> (integer * int) list
+val main_arrays : checked -> (some_scalar * int) list
 val function_index : func -> int
 val function_parameters : func -> parameter list
 val function_locals : func -> int
 val function_most_indexed : func -> int
 val run : Parse.program -> (checked, refusal) result
-val guarded_loop : limit:Local.t -> Guard.t -> 'returns looped list -> comparison * 'returns looped list
+val guarded_loop : limit:integer_valued Local.t -> Guard.t -> 'returns looped list -> comparison * 'returns looped list
