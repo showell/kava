@@ -1,0 +1,1 @@
+kava: refused: `a` is an array; for now an array is a top-level const (line 3, column 9)

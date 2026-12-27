@@ -90,6 +90,7 @@ type 'returns step =
   | Print_line of expr
   | Assign of { local : Local.t; value : expr }
   | Assign_index of { held : held; index : arithmetic; value : expr }
+  | Push of { held : held; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
   | If of { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list }
   | Run of { func : unit Func.t; arguments : argument list }
@@ -113,7 +114,7 @@ type top =
   | Set_array_global of { global : Array_global.t; first : expr; rest : expr list }
   | Statement of nothing statement
 type checked = { functions : func list; main : top list }
-type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds
+type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory
 
 val traps : trap list
 val trap_text : trap -> string

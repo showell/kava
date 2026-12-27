@@ -1,11 +1,13 @@
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
 type channel = Line | Bare
-type routine = Digits of (Check.signedness * channel) | Trap of Check.trap
+type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Push
 type callee = Routine of routine | Defined of int
 type label =
   | Digit_loop
   | Digit_positive
   | Positive
+  | Push_copy
+  | Push_room
   | Otherwise of int
   | Joined of int
   | Loop_top of int
@@ -30,7 +32,7 @@ type condition =
   | Below_or_equal
 type slot = Slot of int
 type global_slot = Global of int
-type memory = Length_at of reg | Element_at of reg * reg
+type memory = Length_at of reg | Capacity_at of reg | Elements_at of reg | Element_at of reg * reg
 
 type instr =
   | Mov_imm of reg * Int64.t
@@ -78,8 +80,12 @@ type program = { blocks : (entry * instr list) list; messages : string list; glo
 type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot | Array_place of int
 
 let buffer_bytes = 32
-let header_bytes = 8
+let length_at = 0
+let capacity_at = 8
+let elements_at = 16
+let header_bytes = 24
 let element_bytes = 8
+let brk = 12L
 
 let slot local = Slot (Check.Local.index local)
 
@@ -106,7 +112,7 @@ let rec operand next = function
   | Check.Call { func; arguments } -> invoke next (Check.Func.index func) arguments
   | Check.Index { held; index } ->
       let code, next = arithmetic next index in
-      (code @ [ Mov (Rcx, Rax) ] @ within Rcx held @ [ Load_memory (Rax, Element_at (Rdx, Rcx)) ], next)
+      (code @ [ Mov (Rcx, Rax) ] @ within Rcx held @ [ Load_memory (Rdx, Elements_at Rdx); Load_memory (Rax, Element_at (Rdx, Rcx)) ], next)
   | Check.Length held -> ([ reference Rdx held; Load_memory (Rax, Length_at Rdx) ], next)
 
 and argument next = function
@@ -234,7 +240,10 @@ let rec step returning next = function
   | Check.Assign_index { held; index; value } ->
       let index, next = arithmetic next index in
       let value, next = expr next value in
-      (pair index value @ within Rax held @ [ Store_memory (Element_at (Rdx, Rax), Rcx) ], next)
+      (pair index value @ within Rax held @ [ Load_memory (Rdx, Elements_at Rdx); Store_memory (Element_at (Rdx, Rax), Rcx) ], next)
+  | Check.Push { held; value } ->
+      let code, next = expr next value in
+      (code @ [ reference Rdx held; Call (Routine Push) ], next)
   | Check.Expect { at; relation; actual; expected } ->
       let integer = Check.arithmetic_integer actual in
       let k = next in
@@ -279,11 +288,16 @@ let top next = function
         in_order
           (fun next (j, item) ->
             let code, next = expr next item in
-            (code @ [ Lea_array (Rdx, k); Mov_imm (Rcx, Int64.of_int j); Store_memory (Element_at (Rdx, Rcx), Rax) ], next))
+            ( code
+              @ [ Lea_array (Rdx, k); Load_memory (Rdx, Elements_at Rdx); Mov_imm (Rcx, Int64.of_int j);
+                  Store_memory (Element_at (Rdx, Rcx), Rax) ],
+              next ))
           next
           (List.mapi (fun j item -> (j, item)) items)
       in
-      ( [ Lea_array (Rdx, k); Mov_imm (Rax, Int64.of_int (List.length items)); Store_memory (Length_at Rdx, Rax) ] @ stored,
+      ( [ Lea_array (Rdx, k); Mov_imm (Rax, Int64.of_int (List.length items)); Store_memory (Length_at Rdx, Rax);
+          Store_memory (Capacity_at Rdx, Rax); Mov (Rax, Rdx); Add_imm (Rax, header_bytes); Store_memory (Elements_at Rdx, Rax) ]
+        @ stored,
         next )
   | Check.Statement s -> statement never next s
 
@@ -321,6 +335,18 @@ let digits (signedness, channel) =
 
 let channels = [ (Check.Signed, Line); (Check.Unsigned, Line); (Check.Signed, Bare); (Check.Unsigned, Bare) ]
 
+let push_routine =
+  [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);
+    Mov_imm (Rax, brk); Zero Rdi; Syscall; Mov (Rsi, Rax);
+    Load_memory (Rdi, Capacity_at Rdx); Mov_imm (Rcx, Int64.of_int (2 * element_bytes)); Imul (Rdi, Rcx); Add (Rdi, Rsi);
+    Mov_imm (Rax, brk); Syscall; Cmp (Rax, Rdi); Trap_if (Below, Check.Out_of_memory);
+    Load_memory (Rdi, Elements_at Rdx); Zero Rcx;
+    Here Push_copy; Load_memory (Rax, Element_at (Rdi, Rcx)); Store_memory (Element_at (Rsi, Rcx), Rax); Inc Rcx;
+    Cmp_memory (Rcx, Length_at Rdx); Jump (Below, Push_copy);
+    Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax);
+    Here Push_room; Load_memory (Rcx, Length_at Rdx); Load_memory (Rdi, Elements_at Rdx); Pop Rax;
+    Store_memory (Element_at (Rdi, Rcx), Rax); Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
+
 let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
 let parameter_slot = function
@@ -355,6 +381,7 @@ let lower ({ Check.functions; main } as checked) =
       ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
       @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Check.traps
+      @ [ (Entry (Routine Push), push_routine) ]
       @ List.map (fun f -> (Entry (Defined (Check.function_index f)), kava_function f)) functions;
     messages;
     globals = Check.main_globals checked;
@@ -407,13 +434,17 @@ let instruction i =
     byte rex_w;
     byte op;
     byte (0x44 lor (number reg lsl 3));
+    let header base displacement =
+      byte (0x20 lor number base);
+      byte displacement
+    in
     match memory with
-    | Length_at base ->
-        byte (0x20 lor number base);
-        byte 0
+    | Length_at base -> header base length_at
+    | Capacity_at base -> header base capacity_at
+    | Elements_at base -> header base elements_at
     | Element_at (base, index) ->
         byte (0xc0 lor (number index lsl 3) lor number base);
-        byte header_bytes
+        byte 0
   in
   let relative_to place =
     int32 0;

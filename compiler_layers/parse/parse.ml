@@ -53,6 +53,7 @@ and comparison = Compare of relation * arithmetic * arithmetic
 type step =
   | Assign of { target : name; value : expr }
   | Assign_index of { array : name; index : arithmetic; value : expr }
+  | Push of { array : name; value : expr }
   | Invoke of call
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
   | If of { at : position; condition : comparison; chosen : step list; otherwise : step list }
@@ -318,7 +319,20 @@ let rec step end_at tokens =
           let* value, rest = expr end_at rest in
           let* rest = semicolon end_at rest in
           Ok (Assign_index { array = named; index; value }, rest)
-      | Opens_call | Selects _ | Operates _ | Compares _ | Ends ->
+      | Selects rest -> (
+          let* member, rest = next end_at rest in
+          match member.Lex.kind with
+          | Lex.Name "push" ->
+              let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
+              let* value, rest = expr end_at rest in
+              let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
+              let* rest = semicolon end_at rest in
+              Ok (Push { array = named; value }, rest)
+          | Lex.Name _ | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.If | Lex.Else | Lex.Expect | Lex.Void
+          | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word)
+          | Lex.Integer _ | Lex.Punctuation _ ->
+              Error (Unexpected member))
+      | Opens_call | Operates _ | Compares _ | Ends ->
           let* found, rest = call end_at named rest in
           let* rest = semicolon end_at rest in
           Ok (Invoke found, rest))

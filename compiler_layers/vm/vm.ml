@@ -8,6 +8,7 @@ type op =
   | Index_array
   | Store_index
   | Array_length
+  | Push_array
   | Add of Check.integer
   | Subtract of Check.integer
   | Multiply of Check.integer
@@ -120,6 +121,7 @@ let rec step returning = function
   | Check.Print_line e -> expr e @ [ Print_line (Check.expr_integer e) ]
   | Check.Assign { local; value } -> store local value
   | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
+  | Check.Push { held; value } -> reference held @ expr value @ [ Push_array ]
   | Check.Expect { at; relation; actual; expected } ->
       arithmetic actual @ arithmetic expected @ [ Expect { integer = Check.arithmetic_integer actual; relation; at } ]
   | Check.Run { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
@@ -192,6 +194,7 @@ let rec encode_ops bytes ops =
       | Index_array -> Buffer.add_char bytes '\019'
       | Store_index -> Buffer.add_char bytes '\020'
       | Array_length -> Buffer.add_char bytes '\021'
+      | Push_array -> Buffer.add_char bytes '\022'
       | Add w ->
           Buffer.add_char bytes '\004';
           Buffer.add_char bytes (type_byte w)
@@ -259,6 +262,48 @@ let encode { functions; main; globals; arrays } =
 let run checked = encode (lower checked)
 let ( let* ) = Result.bind
 
+exception Trap of Check.trap
+
+module Growable : sig
+  type t
+
+  val make : Int64.t -> Int64.t list -> t
+  val length : t -> int
+  val get : t -> Int64.t -> Int64.t
+  val set : t -> Int64.t -> Int64.t -> unit
+  val push : t -> Int64.t -> unit
+end = struct
+  type t = { mutable length : int; mutable elements : Int64.t array }
+
+  let make first rest =
+    let elements = Array.of_list (first :: rest) in
+    { length = Array.length elements; elements }
+
+  let length grown = grown.length
+
+  let within grown index =
+    if Int64.unsigned_compare index (Int64.of_int grown.length) >= 0 then raise (Trap Check.Index_out_of_bounds)
+    else Int64.to_int index
+
+  let get grown index = grown.elements.(within grown index)
+  let set grown index value = grown.elements.(within grown index) <- value
+
+  let larger elements =
+    let capacity = Array.length elements in
+    if capacity > Sys.max_array_length / 2 then raise (Trap Check.Out_of_memory)
+    else
+      match Array.make (2 * capacity) 0L with
+      | exception Out_of_memory -> raise (Trap Check.Out_of_memory)
+      | block ->
+          Array.blit elements 0 block 0 capacity;
+          block
+
+  let push grown value =
+    if grown.length = Array.length grown.elements then grown.elements <- larger grown.elements;
+    grown.elements.(grown.length) <- value;
+    grown.length <- grown.length + 1
+end
+
 type reach = Falls of int | Ends
 type role = In_main | In_valued | In_void
 
@@ -278,6 +323,7 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
         | Index_array -> if depth >= 2 then Some (Falls (depth - 1)) else None
         | Store_index -> if depth >= 3 then Some (Falls (depth - 3)) else None
         | Array_length -> if depth >= 1 then Some (Falls depth) else None
+        | Push_array -> if depth >= 2 then Some (Falls (depth - 2)) else None
         | Add (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
         | Subtract (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
         | Multiply (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
@@ -353,6 +399,7 @@ let read bytes =
       | '\019' -> ops (i + 1) stop (Index_array :: acc)
       | '\020' -> ops (i + 1) stop (Store_index :: acc)
       | '\021' -> ops (i + 1) stop (Array_length :: acc)
+      | '\022' -> ops (i + 1) stop (Push_array :: acc)
       | '\004' -> sized (fun w -> Add w)
       | '\005' -> sized (fun integer -> Print_line integer)
       | '\006' -> sized (fun w -> Subtract w)
@@ -444,7 +491,6 @@ let read bytes =
     let* () = fits ~role:In_main ~endings:[ Falls 0 ] (main_at, main) in
     Ok { functions = List.map snd functions; main; globals; arrays }
 
-exception Trap of Check.trap
 exception Returned of Int64.t
 exception Left
 
@@ -535,10 +581,6 @@ let execute { functions; main; globals; arrays } =
     in
     match made with Some elements -> elements | None -> failwith "kava_vm: a reference to no array"
   in
-  let within elements index =
-    if Int64.unsigned_compare index (Int64.of_int (Array.length elements)) >= 0 then raise (Trap Check.Index_out_of_bounds)
-    else Int64.to_int index
-  in
   let rec run depth frame stack = function
     | [] -> stack
     | op :: ops -> run depth frame (step depth frame stack op) ops
@@ -558,31 +600,38 @@ let execute { functions; main; globals; arrays } =
             frame.(slot) <- value;
             stack
         | [] -> stuck ())
-    | New_array { index; count } ->
+    | New_array { index; count } -> (
         let rec take left items stack =
           if left = 0 then (items, stack)
           else match stack with value :: stack -> take (left - 1) (value :: items) stack | [] -> stuck ()
         in
         let items, stack = take count [] stack in
-        heap.(index) <- Some (Array.of_list items);
-        stack
+        match items with
+        | first :: rest ->
+            heap.(index) <- Some (Growable.make first rest);
+            stack
+        | [] -> failwith "kava_vm: an array literal with no items")
     | Index_array -> (
         match stack with
         | index :: reference :: stack ->
-            let elements = entry reference in
-            elements.(within elements index) :: stack
+            Growable.get (entry reference) index :: stack
         | [ _ ] | [] -> stuck ())
     | Store_index -> (
         match stack with
         | value :: index :: reference :: stack ->
-            let elements = entry reference in
-            elements.(within elements index) <- value;
+            Growable.set (entry reference) index value;
             stack
         | [ _; _ ] | [ _ ] | [] -> stuck ())
     | Array_length -> (
         match stack with
-        | reference :: stack -> Int64.of_int (Array.length (entry reference)) :: stack
+        | reference :: stack -> Int64.of_int (Growable.length (entry reference)) :: stack
         | [] -> stuck ())
+    | Push_array -> (
+        match stack with
+        | value :: reference :: stack ->
+            Growable.push (entry reference) value;
+            stack
+        | [ _ ] | [] -> stuck ())
     | Add integer -> binary stack (add integer)
     | Subtract integer -> binary stack (subtract integer)
     | Multiply integer -> binary stack (multiply integer)

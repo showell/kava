@@ -183,6 +183,7 @@ type 'returns step =
   | Print_line of expr
   | Assign of { local : Local.t; value : expr }
   | Assign_index of { held : held; index : arithmetic; value : expr }
+  | Push of { held : held; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
   | If of { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list }
   | Run of { func : unit Func.t; arguments : argument list }
@@ -206,19 +207,20 @@ type top =
   | Set_array_global of { global : Array_global.t; first : expr; rest : expr list }
   | Statement of nothing statement
 type checked = { functions : func list; main : top list }
-type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds
+type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory
 
-let traps = List.map (fun integer -> Overflow integer) integers @ [ Division_by_zero; Call_too_deep; Index_out_of_bounds ]
+let traps = List.map (fun integer -> Overflow integer) integers @ [ Division_by_zero; Call_too_deep; Index_out_of_bounds; Out_of_memory ]
 
 let trap_text = function
   | Overflow integer -> "kava: " ^ integer_text integer ^ " overflow\n"
   | Division_by_zero -> "kava: division by zero\n"
   | Call_too_deep -> "kava: call stack too deep\n"
   | Index_out_of_bounds -> "kava: index out of bounds\n"
+  | Out_of_memory -> "kava: out of memory\n"
 
 let failure_status = 1
 let trap_status = function
-  | Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep | Index_out_of_bounds -> failure_status
+  | Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory -> failure_status
 let position_text { line; column } = Parse.line_column_text ~line ~column
 
 let relation_text = function
@@ -343,7 +345,7 @@ let rec step_texts = function
         (function Text text -> Some text | Got | Expected -> None)
         (expect_message at relation)
   | If { condition = _; chosen; otherwise } -> List.concat_map step_texts chosen @ List.concat_map step_texts otherwise
-  | Print_line _ | Assign _ | Assign_index _ | Run _ | Return _ -> []
+  | Print_line _ | Assign _ | Assign_index _ | Push _ | Run _ | Return _ -> []
 
 let looped_texts = function Each s -> step_texts s | Bind_each _ -> []
 
@@ -617,7 +619,7 @@ let printed scope e =
 let rec step_returns = function
   | Return _ -> true
   | If { condition = _; chosen; otherwise } -> list_returns chosen && list_returns otherwise
-  | Print_line _ | Assign _ | Assign_index _ | Expect _ | Run _ -> false
+  | Print_line _ | Assign _ | Assign_index _ | Push _ | Expect _ | Run _ -> false
 
 and list_returns steps = match List.rev steps with last :: _ -> step_returns last | [] -> false
 
@@ -626,6 +628,7 @@ let statement_returns = function Step s -> step_returns s | Bind _ | While _ -> 
 let step_at = function
   | Parse.Assign { target; value = _ } -> target.Parse.at
   | Parse.Assign_index { array; index = _; value = _ } -> array.Parse.at
+  | Parse.Push { array; value = _ } -> array.Parse.at
   | Parse.Invoke { callee; arguments = _ } -> callee.Parse.at
   | Parse.Expect { at; relation = _; actual = _; expected = _ } -> at
   | Parse.If { at; condition = _; chosen = _; otherwise = _ } -> at
@@ -696,6 +699,10 @@ let rec step scope returning = function
       let* index = declared_arithmetic scope I64 index in
       let* value = declared scope I64 value in
       Ok (Assign_index { held; index; value })
+  | Parse.Push { array; value } ->
+      let* held = held scope array in
+      let* value = declared scope I64 value in
+      Ok (Push { held; value })
 
 and steps scope returning acc = function
   | [] -> Ok (List.rev acc)
@@ -709,7 +716,7 @@ and steps scope returning acc = function
 let rec step_assigns found = function
   | Assign { local; value = _ } -> local :: found
   | If { condition = _; chosen; otherwise } -> List.fold_left step_assigns (List.fold_left step_assigns found chosen) otherwise
-  | Print_line _ | Assign_index _ | Expect _ | Run _ | Return _ -> found
+  | Print_line _ | Assign_index _ | Push _ | Expect _ | Run _ | Return _ -> found
 
 let looped_assigns found = function Bind_each _ -> found | Each s -> step_assigns found s
 

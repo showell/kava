@@ -1,7 +1,7 @@
 type valtype = I32 | I64
 type import = Fd_write | Proc_exit
 type channel = Line | Bare
-type routine = Digits of (Check.signedness * channel) | Trap of Check.trap
+type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Push
 type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
 
@@ -37,11 +37,14 @@ type instr =
   | I32_add
   | I32_sub
   | I32_gt_s
+  | I32_eq
   | I32_or
   | I32_and
   | I32_wrap_i64
   | I32_eqz
   | I32_mul
+  | I64_extend_i32_u
+  | Memory_grow
   | I32_store of int
   | I32_store8
   | I64_load of int
@@ -71,6 +74,7 @@ type wasm_module = {
   functions : (int * kava_function) list;
   digit_routines : ((Check.signedness * channel) * body) list;
   trap_routines : (Check.trap * body) list;
+  push_routine : body;
   messages : string list;
 }
 
@@ -160,20 +164,25 @@ let reference = function
   | Check.Global_held global -> [ Array_reference (Check.Array_global.index global) ]
 
 let address held = reference held @ [ I32_wrap_i64 ]
-let header_bytes = 8
+let length_at = 0
+let capacity_at = 8
+let elements_at = 16
+let header_bytes = 24
 let element_bytes = 8
-let element held index = address held @ [ Local_get index; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add ]
+let page_bytes = 65536L
+let elements held = address held @ [ I64_load elements_at; I32_wrap_i64 ]
+let element held index = elements held @ [ Local_get index; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add ]
 
 let within held index =
-  [ Local_get index ] @ address held @ [ I64_load 0; I64_ge_u; when_true [ Call (Own (Trap Check.Index_out_of_bounds)) ] ]
+  [ Local_get index ] @ address held @ [ I64_load length_at; I64_ge_u; when_true [ Call (Own (Trap Check.Index_out_of_bounds)) ] ]
 
 let rec operand a = function
   | Check.Constant value -> [ I64_const (bits value) ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
   | Check.Call { func; arguments } -> List.concat_map (argument a) arguments @ [ Call (Kava (Check.Func.index func)) ]
-  | Check.Index { held; index } -> arithmetic a index @ [ Local_set a ] @ within held a @ element held a @ [ I64_load header_bytes ]
-  | Check.Length held -> address held @ [ I64_load 0 ]
+  | Check.Index { held; index } -> arithmetic a index @ [ Local_set a ] @ within held a @ element held a @ [ I64_load 0 ]
+  | Check.Length held -> address held @ [ I64_load length_at ]
 
 and argument a = function Check.Integer_argument e -> expr a e | Check.Array_argument held -> reference held
 
@@ -225,7 +234,8 @@ let rec step returning messages a = function
       arithmetic a index @ expr a value
       @ [ Local_set (a + 1); Local_set a ]
       @ within held a @ element held a
-      @ [ Local_get (a + 1); I64_store header_bytes ]
+      @ [ Local_get (a + 1); I64_store 0 ]
+  | Check.Push { held; value } -> expr a value @ reference held @ [ Call (Own Push) ]
   | Check.Expect { at; relation; actual; expected } ->
       let integer = Check.arithmetic_integer actual in
       let shown local = [ Local_get local; Call (Own (Digits (Check.signedness integer, Bare))) ] in
@@ -301,6 +311,44 @@ let trap_routine messages trap =
       @ [ I32_const (Int32.of_int (Check.trap_status trap)); Call (Host Proc_exit) ];
   }
 
+let push_routine =
+  let value = 0 in
+  let header = 2 in
+  let length = 3 in
+  let capacity = 4 in
+  let pages = 5 in
+  let grown = 6 in
+  let block = 7 in
+  let k = 8 in
+  let out_of_memory = [ Call (Own (Trap Check.Out_of_memory)) ] in
+  let grow =
+    [ Local_get capacity; I64_const (Int64.of_int (2 * element_bytes)); I64_mul;
+      I64_const (Int64.pred page_bytes); I64_add; I64_const page_bytes; I64_div_u; Local_set pages;
+      Local_get pages; I32_wrap_i64; Memory_grow; Local_tee grown; I32_const (-1l); I32_eq; when_true out_of_memory;
+      Local_get grown; I64_extend_i32_u; I64_const page_bytes; I64_mul; Local_set block;
+      I64_const 0L; Local_set k;
+      Loop
+        [ Local_get block; I32_wrap_i64; Local_get k; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add;
+          Local_get header; I64_load elements_at; I32_wrap_i64; Local_get k; I32_wrap_i64;
+          I32_const (Int32.of_int element_bytes); I32_mul; I32_add; I64_load 0;
+          I64_store 0;
+          Local_get k; I64_const 1L; I64_add; Local_tee k; Local_get length; I64_lt_u; Br_if 0 ];
+      Local_get header; Local_get block; I64_store elements_at;
+      Local_get header; Local_get capacity; Local_get capacity; I64_add; I64_store capacity_at ]
+  in
+  {
+    locals = [ I32; I64; I64; I64; I32; I64; I64 ];
+    code =
+      [ Local_get 1; I32_wrap_i64; Local_set header;
+        Local_get header; I64_load length_at; Local_set length;
+        Local_get header; I64_load capacity_at; Local_set capacity;
+        Local_get length; Local_get capacity; I64_eq; when_true grow;
+        Local_get header; I64_load elements_at; I32_wrap_i64;
+        Local_get length; I32_wrap_i64; I32_const (Int32.of_int element_bytes); I32_mul; I32_add;
+        Local_get value; I64_store 0;
+        Local_get header; Local_get length; I64_const 1L; I64_add; I64_store length_at ];
+  }
+
 let kava_function messages f =
   let a = Check.function_locals f in
   let arguments = List.length (Check.function_parameters f) in
@@ -321,7 +369,10 @@ let top messages a = function
   | Check.Set_array_global { global; first; rest } ->
       let held = Check.Global_held global in
       let items = first :: rest in
-      address held @ [ I64_const (Int64.of_int (List.length items)); I64_store 0 ]
+      let count = [ I64_const (Int64.of_int (List.length items)) ] in
+      address held @ count @ [ I64_store length_at ]
+      @ address held @ count @ [ I64_store capacity_at ]
+      @ address held @ reference held @ [ I64_const (Int64.of_int header_bytes); I64_add; I64_store elements_at ]
       @ List.concat (List.mapi (fun k item -> address held @ expr a item @ [ I64_store (header_bytes + (element_bytes * k)) ]) items)
   | Check.Statement s -> statement never messages a s
 
@@ -336,6 +387,7 @@ let lower ({ Check.functions; main } as checked) =
     functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Check.traps;
+    push_routine;
     messages;
   }
 
@@ -374,6 +426,7 @@ let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_ex
 let defined_signature functions = function
   | Start | Routine (Trap _) -> I64s { taking = 0; giving = 0 }
   | Routine (Digits _) -> I64s { taking = 1; giving = 0 }
+  | Routine Push -> I64s { taking = 2; giving = 0 }
   | Kava_function i ->
       let { arguments; giving; body = _ } = List.assoc i functions in
       I64s { taking = arguments; giving }
@@ -440,11 +493,16 @@ let rec instr array_at index bytes =
   | I32_add -> byte 0x6a
   | I32_sub -> byte 0x6b
   | I32_gt_s -> byte 0x4a
+  | I32_eq -> byte 0x46
   | I32_or -> byte 0x72
   | I32_and -> byte 0x71
   | I32_wrap_i64 -> byte 0xa7
   | I32_eqz -> byte 0x45
   | I32_mul -> byte 0x6c
+  | I64_extend_i32_u -> byte 0xad
+  | Memory_grow ->
+      byte 0x40;
+      byte 0x00
   | I64_load offset ->
       byte 0x29;
       unsigned bytes 3;
@@ -534,13 +592,14 @@ let array_places messages arrays =
   in
   (data_end, List.rev places)
 
-let encode { main; globals; arrays; functions; digit_routines; trap_routines; messages } =
+let encode { main; globals; arrays; functions; digit_routines; trap_routines; push_routine; messages } =
   let data_end, places = array_places messages arrays in
   let array_at k = List.nth places k in
   let defined =
     [ Start ]
     @ List.map (fun (c, _) -> Routine (Digits c)) digit_routines
     @ List.map (fun (t, _) -> Routine (Trap t)) trap_routines
+    @ [ Routine Push ]
     @ List.map (fun (i, _) -> Kava_function i) functions
   in
   let defined_index d = List.length imports + position d defined in
@@ -553,6 +612,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; me
     | Start -> main
     | Routine (Digits c) -> List.assoc c digit_routines
     | Routine (Trap t) -> List.assoc t trap_routines
+    | Routine Push -> push_routine
     | Kava_function i -> (List.assoc i functions).body
   in
   let signatures =
