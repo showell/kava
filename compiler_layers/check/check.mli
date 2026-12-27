@@ -122,8 +122,10 @@ type _ operand =
   | Index : { held : 'k held; index : integer_valued arithmetic } -> 'k operand
   | Index_proved : 'k Proof.t -> 'k operand
   | Length : 'h held -> integer_valued operand
-  | F64_of : integer_valued arithmetic -> f64_valued operand
   | Sqrt : f64_valued expr -> f64_valued operand
+  | To_f64 : integer_valued expr -> f64_valued operand
+  | Widened : { argument : integer_valued expr; wider : integer } -> integer_valued operand
+  | Rounded_to_i64 : f64_valued expr -> integer_valued operand
 and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
 and _ array_expr =
   | Held : 'k held -> 'k array_expr
@@ -183,7 +185,7 @@ type top =
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
   | Statement : nothing statement -> top
 type checked = { functions : func list; main : top list }
-type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory
+type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_nearest_i64
 
 val traps : trap list
 val trap_text : trap -> string
@@ -222,7 +224,7 @@ type refusal =
   | Scalar_where_array of { at : Parse.position; found : some_scalar }
   | F64_where_integer of { at : Parse.position; wanted : integer }
   | Integer_literal_where_f64 of Parse.position
-  | F64_of_f64 of Parse.position
+  | No_conversion of { at : Parse.name; found : some_scalar }
   | F64_remainder of Parse.position
   | F64_bare_literal of Parse.position
   | Range_f64_bounds of Parse.position

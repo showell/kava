@@ -5,7 +5,7 @@ const counts: i64[] = [1, 2, 3];
 const weights: f64[] = [0.5, 0.25, 2.0, 8.0];
 let total: f64 = 0.0;
 for (const i of range(0, counts.length)) {
-  total = total + f64(counts[i]) * weights[i];
+  total = total + to_f64(counts[i]) * weights[i];
   weights[i] = weights[i] + 1.0;
 }
 print_line(total);

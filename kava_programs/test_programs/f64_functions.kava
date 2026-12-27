@@ -2,7 +2,7 @@
 // function is called inside an f64 expression and recurses, and a void
 // function takes an f64.
 function scaled(count: u8, factor: f64, offset: i64): f64 {
-  return f64(count) * factor + f64(offset);
+  return to_f64(count) * factor + to_f64(offset);
 }
 function power(base: f64, times: u8): f64 {
   if (times == 0) {

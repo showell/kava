@@ -19,7 +19,10 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   JavaScript number.
 - **`f64`**: IEEE 754 binary64, named as in Rust and Zig. NaN and the
   infinities are values, and nothing traps, as in every IEEE language.
-- **`f64(i)`**: Go's conversion, the type spelled as a function.
+- **Conversions**: Rust's `From` for widening, spelled `to_T` (`to_i64`,
+  `to_f64`), and a function named for its meaning where the value changes
+  (`round_to_i64`, to nearest with ties to even, as IEEE rounds). Nothing
+  converts implicitly or by default: a conversion with no function is refused.
 - **`sqrt(x)`**: C's and GLSL's name, a first-class builtin, not
   JavaScript's `Math.sqrt`.
 - **The printer**: C's `%.16e`, 17 digits that read back as the same f64,

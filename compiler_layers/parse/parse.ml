@@ -57,7 +57,6 @@ type call = { callee : name; arguments : expr list }
 and operand =
   | Integer of { value : Magnitude.t; at : position }
   | F64_literal of { value : F64.t; at : position }
-  | F64_of of { at : position; argument : arithmetic }
   | Variable of name
   | Call of call
   | Index of { array : name; index : arithmetic }
@@ -219,14 +218,6 @@ let rec operand end_at tokens =
   match token.Lex.kind with
   | Lex.Integer value -> Ok (Integer { value = Magnitude.of_lex value; at = token.Lex.at }, rest)
   | Lex.F64_literal value -> Ok (F64_literal { value = F64.of_lex value; at = token.Lex.at }, rest)
-  | Lex.Type Lex.F64_word -> (
-      match continuation rest with
-      | Opens_call ->
-          let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
-          let* argument, rest = arithmetic end_at rest in
-          let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
-          Ok (F64_of { at = token.Lex.at; argument }, rest)
-      | Opens_index _ | Selects _ | Operates _ | Compares _ | Assigns _ | Ends -> Error (Unexpected token))
   | Lex.Name spelling -> (
       let named = { spelling; at = token.Lex.at } in
       match continuation rest with
@@ -247,7 +238,7 @@ let rec operand end_at tokens =
               Error (Unexpected member))
       | Operates _ | Compares _ | Assigns _ | Ends -> Ok (Variable named, rest))
   | Lex.Punctuation Lex.Open_bracket -> Error (Array_literal_here token.Lex.at)
-  | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else | Lex.Expect | Lex.Void | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word)
+  | Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else | Lex.Expect | Lex.Void | Lex.Type (Lex.U8_word | Lex.U32_word | Lex.I32_word | Lex.U64_word | Lex.I64_word | Lex.F64_word)
   | Lex.Punctuation
       ( Lex.Equals | Lex.Plus | Lex.Minus | Lex.Star | Lex.Slash | Lex.Percent | Lex.Less | Lex.Less_equal | Lex.Greater
       | Lex.Greater_equal | Lex.Double_equal | Lex.Not_equal | Lex.Question | Lex.Colon | Lex.Semicolon | Lex.Comma

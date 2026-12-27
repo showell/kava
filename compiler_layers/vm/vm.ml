@@ -18,6 +18,7 @@ type op =
   | Remainder of Check.integer
   | Sqrt
   | F64_of of Check.integer
+  | Round_to_i64
   | Print of { number : number; ending : Check.ending }
   | Call of int
   | Return
@@ -79,8 +80,10 @@ let reference = function
 let rec operand : type k. k Check.operand -> op list = function
   | Check.Constant value -> [ Constant (Check.value_bits value) ]
   | Check.F64_constant f -> [ Constant (Check.F64.bits f) ]
-  | Check.F64_of argument -> (
-      arithmetic argument @ match Check.arithmetic_scalar argument with Check.Integer_scalar integer -> [ F64_of integer ])
+  | Check.To_f64 argument -> (
+      expr argument @ match Check.expr_scalar argument with Check.Integer_scalar integer -> [ F64_of integer ])
+  | Check.Widened { argument; wider = _ } -> expr argument
+  | Check.Rounded_to_i64 argument -> expr argument @ [ Round_to_i64 ]
   | Check.Sqrt argument -> expr argument @ [ Sqrt ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
@@ -215,6 +218,7 @@ type opcode =
   | Op_remainder
   | Op_sqrt
   | Op_f64_of
+  | Op_round_to_i64
   | Op_print
   | Op_call
   | Op_return
@@ -241,6 +245,7 @@ let opcode = function
   | Remainder _ -> Op_remainder
   | Sqrt -> Op_sqrt
   | F64_of _ -> Op_f64_of
+  | Round_to_i64 -> Op_round_to_i64
   | Print _ -> Op_print
   | Call _ -> Op_call
   | Return -> Op_return
@@ -267,6 +272,7 @@ let opcode_byte = function
   | Op_remainder -> '\012'
   | Op_sqrt -> '\023'
   | Op_f64_of -> '\024'
+  | Op_round_to_i64 -> '\025'
   | Op_print -> '\005'
   | Op_call -> '\007'
   | Op_return -> '\014'
@@ -292,7 +298,8 @@ let opcode_after = function
   | Op_divide -> Some Op_remainder
   | Op_remainder -> Some Op_sqrt
   | Op_sqrt -> Some Op_f64_of
-  | Op_f64_of -> Some Op_print
+  | Op_f64_of -> Some Op_round_to_i64
+  | Op_round_to_i64 -> Some Op_print
   | Op_print -> Some Op_call
   | Op_call -> Some Op_return
   | Op_return -> Some Op_leave
@@ -320,7 +327,7 @@ let rec encode_ops bytes ops =
       | Index_array | Store_index | Array_length | Push_array | Return | Leave -> ()
       | Add n | Subtract n | Multiply n | Divide n -> Buffer.add_char bytes (number_byte n)
       | Remainder w | F64_of w -> Buffer.add_char bytes (type_byte w)
-      | Sqrt -> ()
+      | Sqrt | Round_to_i64 -> ()
       | Print { number; ending } ->
           Buffer.add_char bytes (number_byte number);
           Buffer.add_char bytes (ending_byte ending)
@@ -436,7 +443,7 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
         | Divide (Integer_number (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) | F64_number)
         | Remainder (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
             if depth >= 2 then Some (Falls (depth - 1)) else None
-        | Sqrt | F64_of (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
+        | Sqrt | Round_to_i64 | F64_of (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
             if depth >= 1 then Some (Falls depth) else None
         | Print
             {
@@ -530,6 +537,7 @@ let read bytes =
       | Some Op_divide -> numbered (fun n -> Divide n)
       | Some Op_remainder -> sized (fun w -> Remainder w)
       | Some Op_sqrt -> ops (i + 1) stop (Sqrt :: acc)
+      | Some Op_round_to_i64 -> ops (i + 1) stop (Round_to_i64 :: acc)
       | Some Op_f64_of -> sized (fun w -> F64_of w)
       | Some Op_call -> indexed (fun n -> Call n)
       | Some Op_return -> ops (i + 1) stop (Return :: acc)
@@ -710,6 +718,14 @@ let shown number value = match number with Integer_number integer -> text intege
 
 let f64 operation a b = Int64.bits_of_float (operation (Int64.float_of_bits a) (Int64.float_of_bits b))
 
+let nearest_i64 value =
+  let x = Int64.float_of_bits value in
+  let below = Float.floor x in
+  let part = x -. below in
+  let nearest = if part > 0.5 then below +. 1.0 else if part < 0.5 then below else if Float.rem below 2.0 = 0.0 then below else below +. 1.0 in
+  if nearest >= -9223372036854775808.0 && nearest < 9223372036854775808.0 then Int64.of_float nearest
+  else raise (Trap Check.No_nearest_i64)
+
 let f64_of integer value =
   match integer with
   | Check.U64 when Int64.compare value 0L < 0 ->
@@ -789,6 +805,7 @@ let execute { functions; main; globals; arrays } =
     | Remainder integer -> binary stack (remainder integer)
     | Sqrt -> ( match stack with value :: stack -> Int64.bits_of_float (Float.sqrt (Int64.float_of_bits value)) :: stack | [] -> stuck ())
     | F64_of integer -> ( match stack with value :: stack -> f64_of integer value :: stack | [] -> stuck ())
+    | Round_to_i64 -> ( match stack with value :: stack -> nearest_i64 value :: stack | [] -> stuck ())
     | Print { number; ending } -> (
         match stack with
         | value :: stack ->

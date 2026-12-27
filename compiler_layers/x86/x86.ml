@@ -131,6 +131,8 @@ type instr =
   | Sqrtsd of xmm * xmm
   | Ucomisd of xmm * xmm
   | Cvtsi2sd of xmm * reg
+  | Roundsd of xmm * xmm
+  | Cvttsd2si of reg * xmm
   | Shr_imm of reg * int
   | Or of reg * reg
   | And of reg * reg
@@ -162,7 +164,9 @@ type _ shape =
   | Leaf : 'k leaf -> 'k shape
   | Called : { func : 'k Check.scalar Check.Func.t; arguments : Check.argument list } -> 'k shape
   | Indexed : { held : 'k Check.held; index : Check.integer_valued Check.arithmetic } -> 'k shape
-  | Converted_from : Check.integer_valued Check.arithmetic -> Check.f64_valued shape
+  | Converted_from : Check.integer_valued Check.expr -> Check.f64_valued shape
+  | Widened_from : Check.integer_valued Check.expr -> Check.integer_valued shape
+  | Rounded_from : Check.f64_valued Check.expr -> Check.integer_valued shape
   | Rooted : Check.f64_valued Check.expr -> Check.f64_valued shape
 type region = Function_wide | Within of int
 
@@ -242,7 +246,9 @@ let leaf : type k. reg -> (Check.some_held * slot) list -> k leaf -> instr list 
 let shape : type k. k Check.operand -> k shape = function
   | Check.Constant value -> Leaf (Constant_leaf value)
   | Check.F64_constant f -> Leaf (F64_constant_leaf f)
-  | Check.F64_of argument -> Converted_from argument
+  | Check.To_f64 argument -> Converted_from argument
+  | Check.Widened { argument; wider = _ } -> Widened_from argument
+  | Check.Rounded_to_i64 argument -> Rounded_from argument
   | Check.Sqrt argument -> Rooted argument
   | Check.Read local -> Leaf (Read_leaf local)
   | Check.Read_global global -> Leaf (Global_leaf global)
@@ -262,8 +268,8 @@ let rec operand : type k. (Check.some_held * slot) list -> int -> k Check.operan
         next )
   | Converted_from argument -> (
       let k = next in
-      let code, next = arithmetic h (next + 1) argument in
-      match Check.arithmetic_scalar argument with
+      let code, next = expr h (next + 1) argument in
+      match Check.expr_scalar argument with
       | Check.Integer_scalar Check.U64 ->
           ( code
             @ [ Test (Rax, Rax); Jump (Not_negative, Unhalved k); Mov (Rcx, Rax); Shr_imm (Rax, 1); And_imm (Rcx, 1); Or (Rax, Rcx);
@@ -272,6 +278,14 @@ let rec operand : type k. (Check.some_held * slot) list -> int -> k Check.operan
             next )
       | Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.I64) ->
           (code @ [ Cvtsi2sd (Xmm0, Rax); Movq_from_xmm (Rax, Xmm0) ], next))
+  | Widened_from argument -> expr h next argument
+  | Rounded_from argument ->
+      let code, next = expr h next argument in
+      ( code
+        @ [ Movq_to_xmm (Xmm0, Rax); Roundsd (Xmm0, Xmm0); Mov_imm (Rcx, 0x43E0000000000000L); Movq_to_xmm (Xmm1, Rcx);
+            Ucomisd (Xmm1, Xmm0); Trap_if (Below_or_equal, Check.No_nearest_i64); Mov_imm (Rcx, 0xC3E0000000000000L);
+            Movq_to_xmm (Xmm1, Rcx); Ucomisd (Xmm0, Xmm1); Trap_if (Below, Check.No_nearest_i64); Cvttsd2si (Rax, Xmm0) ],
+        next )
   | Rooted argument ->
       let code, next = expr h next argument in
       (code @ [ Movq_to_xmm (Xmm0, Rax); Sqrtsd (Xmm0, Xmm0); Movq_from_xmm (Rax, Xmm0) ], next)
@@ -282,7 +296,7 @@ and right_side : type k. (Check.some_held * slot) list -> k Check.arithmetic -> 
   | Check.Operand o -> (
       match shape o with
       | Leaf found -> Into_rcx (leaf Rcx h found)
-      | Called _ | Converted_from _ | Rooted _ -> Through_rax
+      | Called _ | Converted_from _ | Widened_from _ | Rounded_from _ | Rooted _ -> Through_rax
       | Indexed { held; index } -> (
           match right_side h index with
           | Into_rcx code ->
@@ -780,7 +794,7 @@ let homes code =
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
+  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
         (span, heat, found)
   in
   let _, _, found = List.fold_left touched (Function_wide, 1, []) code in
@@ -822,7 +836,7 @@ let homed held i =
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
+  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       i
 
 let registers code =
@@ -1235,6 +1249,17 @@ let rec instruction i =
     | Cvtsi2sd (x, reg) ->
         sse 0xf2 true 0x2a (xmm x) (number reg);
         None
+    | Roundsd (a, b) ->
+        byte 0x66;
+        byte 0x0f;
+        byte 0x3a;
+        byte 0x0b;
+        byte (0xc0 lor (xmm a lsl 3) lor xmm b);
+        byte 0x00;
+        None
+    | Cvttsd2si (reg, x) ->
+        sse 0xf2 true 0x2c (number reg) (xmm x);
+        None
     | Shr_imm (reg, n) ->
         extended 0xc1 5 reg;
         byte n;
@@ -1299,7 +1324,7 @@ let here = function
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
+  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       None
 
 let base = 0x400000

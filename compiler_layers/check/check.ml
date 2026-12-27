@@ -335,8 +335,10 @@ type _ operand =
   | Index : { held : 'k held; index : integer_valued arithmetic } -> 'k operand
   | Index_proved : 'k Proof.t -> 'k operand
   | Length : 'h held -> integer_valued operand
-  | F64_of : integer_valued arithmetic -> f64_valued operand
   | Sqrt : f64_valued expr -> f64_valued operand
+  | To_f64 : integer_valued expr -> f64_valued operand
+  | Widened : { argument : integer_valued expr; wider : integer } -> integer_valued operand
+  | Rounded_to_i64 : f64_valued expr -> integer_valued operand
 and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
 and _ array_expr =
   | Held : 'k held -> 'k array_expr
@@ -396,14 +398,15 @@ type top =
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
   | Statement : nothing statement -> top
 type checked = { functions : func list; main : top list }
-type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory
+type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_nearest_i64
 
 let trap_after = function
   | Overflow integer -> Some (match integer_after integer with Some next -> Overflow next | None -> Division_by_zero)
   | Division_by_zero -> Some Call_too_deep
   | Call_too_deep -> Some Index_out_of_bounds
   | Index_out_of_bounds -> Some Out_of_memory
-  | Out_of_memory -> None
+  | Out_of_memory -> Some No_nearest_i64
+  | No_nearest_i64 -> None
 
 let traps = listed trap_after (Overflow U8)
 
@@ -413,10 +416,11 @@ let trap_text = function
   | Call_too_deep -> "kava: call stack too deep\n"
   | Index_out_of_bounds -> "kava: index out of bounds\n"
   | Out_of_memory -> "kava: out of memory\n"
+  | No_nearest_i64 -> "kava: round_to_i64 of nan, an infinity or a value past i64\n"
 
 let failure_status = 1
 let trap_status = function
-  | Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory -> failure_status
+  | Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_nearest_i64 -> failure_status
 let position_text { line; column } = Parse.line_column_text ~line ~column
 
 let relations =
@@ -464,8 +468,10 @@ let value_integer = function
 let rec operand_scalar : type k. k operand -> k scalar = function
   | Constant value -> Integer_scalar (value_integer value)
   | F64_constant _ -> F64_scalar
-  | F64_of _ -> F64_scalar
   | Sqrt _ -> F64_scalar
+  | To_f64 _ -> F64_scalar
+  | Widened { argument = _; wider } -> Integer_scalar wider
+  | Rounded_to_i64 _ -> i64_scalar
   | Read local -> Local.scalar local
   | Read_global global -> Global.scalar global
   | Call { func; arguments = _ } -> Func.gives func
@@ -487,7 +493,7 @@ let as_constant : type k. k expr -> Int64.t option = function
       match o with
       | Constant value -> Some (value_bits value)
       | F64_constant f -> Some (F64.bits f)
-      | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ | F64_of _ | Sqrt _ -> None)
+      | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _ -> None)
 
 type refusal =
   | Unknown_name of Parse.name
@@ -514,7 +520,7 @@ type refusal =
   | Scalar_where_array of { at : Parse.position; found : some_scalar }
   | F64_where_integer of { at : Parse.position; wanted : integer }
   | Integer_literal_where_f64 of Parse.position
-  | F64_of_f64 of Parse.position
+  | No_conversion of { at : Parse.name; found : some_scalar }
   | F64_remainder of Parse.position
   | F64_bare_literal of Parse.position
   | Range_f64_bounds of Parse.position
@@ -559,7 +565,8 @@ let refusal_text = function
   | Scalar_where_array { at; found } -> Parse.refused_at (scalar_article_text found ^ " is here where an array is wanted") at
   | F64_where_integer { at; wanted } -> Parse.refused_at ("an f64 is here where " ^ integer_text wanted ^ " is wanted") at
   | Integer_literal_where_f64 at -> Parse.refused_at "an integer literal is here where an f64 is wanted; an f64 literal has a point, as in 1.0" at
-  | F64_of_f64 at -> Parse.refused_at "f64(...) converts an integer, and this is already an f64" at
+  | No_conversion { at = name; found } ->
+      Parse.refused_at (Printf.sprintf "`%s` takes no %s: kava has no such conversion" name.Parse.spelling (scalar_text found)) name.Parse.at
   | F64_remainder at -> Parse.refused_at "% is an integer operator; kava has no % for f64" at
   | F64_bare_literal at -> Parse.refused_at "inside an operation only 0.0, 1.0 and 2.0 stand bare; name this number with a const" at
   | Range_f64_bounds at -> Parse.refused_at "a range counts with an integer" at
@@ -685,10 +692,17 @@ type binding =
   | Bound_function : 'k scalar Func.t -> binding
   | Bound_void : unit Func.t -> binding
   | Bound_print : ending -> binding
-  | Bound_sqrt : binding
+  | Bound_builtin : builtin -> binding
+
+and builtin = Takes_sqrt | Converts_to_f64 | Widens_to of integer | Rounds_to_i64
 
 type some_local = Some_local : 'k Local.t -> some_local
 type touch = Changes_length | Indexes of some_held
+
+let builtin_scalar = function
+  | Takes_sqrt | Converts_to_f64 -> Some_scalar F64_scalar
+  | Widens_to wider -> Some_scalar (Integer_scalar wider)
+  | Rounds_to_i64 -> Some_scalar i64_scalar
 
 type ('returns, 'k) returning = {
   value : (string * binding) list -> Parse.position -> Parse.expr -> ('returns, refusal) result;
@@ -701,18 +715,18 @@ let lookup scope name = List.assoc_opt name.Parse.spelling scope
 
 let rec operand_type scope = function
   | Parse.Integer _ -> None
-  | Parse.F64_literal _ | Parse.F64_of _ -> Some (Some_scalar F64_scalar)
+  | Parse.F64_literal _ -> Some (Some_scalar F64_scalar)
   | Parse.Variable name -> (
       match lookup scope name with
       | Some (Bound_let local) -> Some (Some_scalar (Local.scalar local))
       | Some (Bound_const local) -> Some (Some_scalar (Local.scalar local))
       | Some (Bound_counter counter) -> Some (Some_scalar (Local.scalar (counter_local counter)))
       | Some (Bound_global global) -> Some (Some_scalar (Global.scalar global))
-      | Some (Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt) | None -> None)
+      | Some (Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _) | None -> None)
   | Parse.Call { callee; arguments = _ } -> (
       match lookup scope callee with
       | Some (Bound_function func) -> Some (Some_scalar (Func.gives func))
-      | Some Bound_sqrt -> Some (Some_scalar F64_scalar)
+      | Some (Bound_builtin builtin) -> Some (builtin_scalar builtin)
       | Some (Bound_void _) -> None
       | Some
           ( Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _
@@ -723,7 +737,7 @@ let rec operand_type scope = function
       match lookup scope array with
       | Some (Bound_array_global global) -> Some (Some_scalar (Array_global.scalar global))
       | Some (Bound_array_parameter local) -> Some (Some_scalar (Array_local.scalar local))
-      | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt)
+      | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _)
       | None ->
           None)
   | Parse.Length _ -> Some (Some_scalar i64_scalar)
@@ -740,7 +754,7 @@ and expr_type scope = function
 
 let operand_literal = function
   | Parse.Integer { value = _; at } -> Some at
-  | Parse.F64_literal _ | Parse.F64_of _ -> None
+  | Parse.F64_literal _ -> None
   | Parse.Variable _ -> None
   | Parse.Call { callee = _; arguments = _ } -> None
   | Parse.Index { array = _; index = _ } | Parse.Length _ -> None
@@ -770,6 +784,9 @@ let f64_constant : type k. k scalar -> Parse.F64.t -> Parse.position -> (k opera
   | Integer_scalar integer -> Error (F64_where_integer { at; wanted = integer })
   | F64_scalar -> Ok (F64_constant (F64.of_parse value))
 
+let widens narrower wider =
+  List.mem (narrower, wider) [ (U8, U32); (U8, U64); (U8, I32); (U8, I64); (U32, U64); (U32, I64); (I32, I64) ]
+
 let small value = Int64.unsigned_compare (Parse.Magnitude.bits value) 2L <= 0
 let small_f64 value = List.mem (Parse.F64.bits value) [ 0L; 0x3FF0000000000000L; 0x4000000000000000L ]
 
@@ -777,7 +794,7 @@ let divisor operator right =
   match (operator, right) with
   | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.Integer { value; at }) ->
       if Int64.equal (Parse.Magnitude.bits value) 0L then Error (Zero_divisor at) else Ok ()
-  | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.F64_literal _ | Parse.F64_of _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
+  | (Parse.Divide | Parse.Remainder), Parse.Operand (Parse.F64_literal _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
   | (Parse.Divide | Parse.Remainder), Parse.Binary _
   | (Parse.Add | Parse.Subtract | Parse.Multiply), (Parse.Operand _ | Parse.Binary _) ->
       Ok ()
@@ -791,7 +808,7 @@ let held scope name =
   | Some (Bound_counter counter) ->
       Error (Scalar_where_array { at = name.Parse.at; found = Some_scalar (Local.scalar (counter_local counter)) })
   | Some (Bound_global global) -> Error (Scalar_where_array { at = name.Parse.at; found = Some_scalar (Global.scalar global) })
-  | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt) -> Error (Not_a_value name)
+  | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _) -> Error (Not_a_value name)
   | None -> Error (Unknown_name name)
 
 let gives : type h k. h held -> Parse.name -> k scalar -> ((h, k) same, refusal) result =
@@ -808,7 +825,7 @@ let length_gives : type k. Parse.name -> k scalar -> ((integer_valued, k) same, 
   | None -> Error (Length_gives { at = array; wanted = Some_scalar want })
 
 let operand_at = function
-  | Parse.Integer { value = _; at } | Parse.F64_literal { value = _; at } | Parse.F64_of { at; argument = _ } -> at
+  | Parse.Integer { value = _; at } | Parse.F64_literal { value = _; at } -> at
   | Parse.Variable name | Parse.Length name -> name.Parse.at
   | Parse.Call { callee; arguments = _ } -> callee.Parse.at
   | Parse.Index { array; index = _ } -> array.Parse.at
@@ -832,10 +849,10 @@ let proved : type k. (string * binding) list -> k held -> Parse.arithmetic -> k 
       | Some (Bound_counter (Unproved _))
       | Some
           ( Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_function _
-          | Bound_void _ | Bound_print _ | Bound_sqrt )
+          | Bound_void _ | Bound_print _ | Bound_builtin _ )
       | None ->
           None)
-  | Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.F64_of _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
+  | Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.Call _ | Parse.Index _ | Parse.Length _)
   | Parse.Binary _ ->
       None
 
@@ -859,18 +876,6 @@ let rec operand : type k. (string * binding) list -> k scalar -> Parse.operand -
       match want with
       | Integer_scalar integer -> Error (F64_where_integer { at; wanted = integer })
       | F64_scalar -> if small_f64 value then f64_constant want value at else Error (F64_bare_literal at))
-  | Parse.F64_of { at; argument } -> (
-      match want with
-      | Integer_scalar integer -> Error (F64_where_integer { at; wanted = integer })
-      | F64_scalar -> (
-          match arithmetic_type scope argument with
-          | Some (Some_scalar (Integer_scalar _ as scalar)) ->
-              let* argument = arithmetic scope scalar argument in
-              Ok (F64_of argument)
-          | Some (Some_scalar F64_scalar) -> Error (F64_of_f64 at)
-          | None ->
-              let* argument = untyped (arithmetic scope i64_scalar argument) (arithmetic_literal argument) in
-              Ok (F64_of argument)))
   | Parse.Variable name -> (
       let read : type j. j Local.t -> (k operand, refusal) result =
        fun local ->
@@ -889,7 +894,7 @@ let rec operand : type k. (string * binding) list -> k scalar -> Parse.operand -
           | Some Same -> Ok (Read_global global)
           | None -> Error (Type_mismatch { at = name; wanted = Some_scalar want; found = Some_scalar found }))
       | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Array_where_scalar { at = name.Parse.at; wanted = Some_scalar want })
-      | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt) -> Error (Not_a_value name)
+      | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _) -> Error (Not_a_value name)
       | None -> Error (Unknown_name name))
   | Parse.Call { callee; arguments } -> (
       match lookup scope callee with
@@ -900,15 +905,7 @@ let rec operand : type k. (string * binding) list -> k scalar -> Parse.operand -
           | Some Same ->
               let* arguments = passed scope callee (Func.parameters func) arguments in
               Ok (Call { func; arguments }))
-      | Some Bound_sqrt -> (
-          match want with
-          | Integer_scalar integer -> Error (F64_where_integer { at = callee.Parse.at; wanted = integer })
-          | F64_scalar -> (
-              match arguments with
-              | [ argument ] ->
-                  let* argument = declared scope want argument in
-                  Ok (Sqrt argument)
-              | [] | _ :: _ :: _ -> Error (Argument_count { at = callee; wanted = 1; found = List.length arguments })))
+      | Some (Bound_builtin builtin) -> builtin_call scope want callee arguments builtin
       | Some (Bound_print _ | Bound_void _) -> Error (No_value callee)
       | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _)
       | None ->
@@ -996,10 +993,65 @@ and declared_arithmetic : type k. (string * binding) list -> k scalar -> Parse.a
   | Parse.Operand (Parse.F64_literal { value; at }) ->
       let* found = f64_constant want value at in
       Ok (Operand found)
-  | Parse.Operand (Parse.F64_of _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _) | Parse.Binary _ -> (
+  | Parse.Operand (Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _) | Parse.Binary _ -> (
       match arithmetic_type scope s with
       | Some _ -> arithmetic scope want s
       | None -> untyped (arithmetic scope want s) (arithmetic_literal s))
+
+and builtin_call : type k. (string * binding) list -> k scalar -> Parse.name -> Parse.expr list -> builtin -> (k operand, refusal) result =
+ fun scope want callee arguments builtin ->
+  let one () =
+    match arguments with
+    | [ argument ] -> Ok argument
+    | [] | _ :: _ :: _ -> Error (Argument_count { at = callee; wanted = 1; found = List.length arguments })
+  in
+  let mismatch found = Error (Type_mismatch { at = callee; wanted = Some_scalar want; found }) in
+  match builtin with
+  | Takes_sqrt -> (
+      match want with
+      | Integer_scalar integer -> Error (F64_where_integer { at = callee.Parse.at; wanted = integer })
+      | F64_scalar ->
+          let* argument = one () in
+          let* argument = declared scope want argument in
+          Ok (Sqrt argument))
+  | Converts_to_f64 -> (
+      match want with
+      | Integer_scalar integer -> Error (F64_where_integer { at = callee.Parse.at; wanted = integer })
+      | F64_scalar -> (
+          let* argument = one () in
+          match expr_type scope argument with
+          | Some (Some_scalar (Integer_scalar _ as scalar)) ->
+              let* argument = declared scope scalar argument in
+              Ok (To_f64 argument)
+          | Some (Some_scalar F64_scalar as found) -> Error (No_conversion { at = callee; found })
+          | None ->
+              let* argument = untyped (expr scope i64_scalar argument) (branch_literal argument) in
+              Ok (To_f64 argument)))
+  | Widens_to wider -> (
+      match same_scalar (Integer_scalar wider) want with
+      | None -> mismatch (Some_scalar (Integer_scalar wider))
+      | Some Same -> (
+          let* argument = one () in
+          match expr_type scope argument with
+          | Some (Some_scalar (Integer_scalar narrower as scalar)) ->
+              if widens narrower wider then
+                let* argument = declared scope scalar argument in
+                Ok (Widened { argument; wider })
+              else Error (No_conversion { at = callee; found = Some_scalar scalar })
+          | Some (Some_scalar F64_scalar as found) -> Error (No_conversion { at = callee; found })
+          | None ->
+              let* argument = untyped (expr scope i64_scalar argument) (branch_literal argument) in
+              Ok (Widened { argument; wider })))
+  | Rounds_to_i64 -> (
+      match same_scalar i64_scalar want with
+      | None -> mismatch (Some_scalar i64_scalar)
+      | Some Same -> (
+          let* argument = one () in
+          match expr_type scope argument with
+          | Some (Some_scalar (Integer_scalar _) as found) -> Error (No_conversion { at = callee; found })
+          | Some (Some_scalar F64_scalar) | None ->
+              let* argument = declared scope F64_scalar argument in
+              Ok (Rounded_to_i64 argument)))
 
 and passed scope callee parameters arguments =
   let wanted = List.length parameters and found = List.length arguments in
@@ -1031,7 +1083,7 @@ and array_argument : type k. (string * binding) list -> k scalar -> Parse.expr -
       let* chosen = array_argument scope wanted chosen in
       let* otherwise = array_argument scope wanted otherwise in
       Ok (Choose_held { condition; chosen; otherwise })
-  | ( Parse.Arithmetic (Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.F64_of _ | Parse.Call _ | Parse.Index _ | Parse.Length _))
+  | ( Parse.Arithmetic (Parse.Operand (Parse.Integer _ | Parse.F64_literal _ | Parse.Call _ | Parse.Index _ | Parse.Length _))
     | Parse.Arithmetic (Parse.Binary _) ) as e ->
       let found = match expr_type scope e with Some found -> found | None -> Some_scalar i64_scalar in
       Error (Scalar_where_array { at = expr_at e; found })
@@ -1103,7 +1155,7 @@ let rec step scope returning = function
           match arguments with
           | [ argument ] -> printed scope ending argument
           | [] | _ :: _ :: _ -> Error (Argument_count { at = callee; wanted = 1; found = List.length arguments }))
-      | Some (Bound_function _ | Bound_sqrt) -> Error (Value_dropped callee)
+      | Some (Bound_function _ | Bound_builtin _) -> Error (Value_dropped callee)
       | Some (Bound_void func) ->
           let* arguments = passed scope callee (Func.parameters func) arguments in
           Ok (Run { func; arguments })
@@ -1125,7 +1177,7 @@ let rec step scope returning = function
           let* value = declared scope (Local.scalar local) value in
           Ok (Assign { local; value })
       | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Array_assigned target)
-      | Some (Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt) ->
+      | Some (Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _) ->
           Error (Not_assignable target)
       | None -> Error (Unknown_name target))
   | Parse.Assign_index { array; index; value } -> (
@@ -1225,8 +1277,10 @@ let looped_body scope returning local body =
 module Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change = struct
   let rec operand : type k. k operand -> touch list = function
     | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ -> []
-    | F64_of argument -> arithmetic argument
     | Sqrt argument -> expr argument
+    | To_f64 argument -> expr argument
+    | Rounded_to_i64 argument -> expr argument
+    | Widened { argument; wider = _ } -> expr argument
     | Index_proved proof -> [ Indexes (Some_held (Proof.held proof)) ]
     | Index { held; index } -> Indexes (Some_held held) :: arithmetic index
     | Call { func = _; arguments } -> Changes_length :: List.concat_map argument arguments
@@ -1274,14 +1328,16 @@ end
 let by_counter counter index =
   match index with
   | Operand (Read l) -> Local.index l = Local.index counter
-  | Operand (Constant _ | Read_global _ | Length _ | Call _ | Index _ | Index_proved _) | Binary _ -> false
+  | Operand (Constant _ | Read_global _ | Length _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _) | Binary _ -> false
 
 module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof = struct
   let rec operand : type k. integer_valued Local.t -> k operand -> some_held list =
    fun counter -> function
     | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ | Index_proved _ -> []
-    | F64_of argument -> arithmetic counter argument
     | Sqrt argument -> expr counter argument
+    | To_f64 argument -> expr counter argument
+    | Rounded_to_i64 argument -> expr counter argument
+    | Widened { argument; wider = _ } -> expr counter argument
     | Index { held; index } -> (if by_counter counter index then [ Some_held held ] else []) @ arithmetic counter index
     | Call { func = _; arguments } -> List.concat_map (argument counter) arguments
 
@@ -1345,8 +1401,10 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
    fun counter guarded o ->
     match o with
     | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ | Index_proved _ -> o
-    | F64_of argument -> F64_of (arithmetic counter guarded argument)
     | Sqrt argument -> Sqrt (expr counter guarded argument)
+    | To_f64 argument -> To_f64 (expr counter guarded argument)
+    | Widened { argument; wider } -> Widened { argument = expr counter guarded argument; wider }
+    | Rounded_to_i64 argument -> Rounded_to_i64 (expr counter guarded argument)
     | Index { held; index } -> (
         match proving counter guarded held index with
         | Some proof -> Index_proved proof
@@ -1422,9 +1480,9 @@ let guarded_loop ~limit guard body =
 let proof_of counter lo hi =
   match (lo, hi) with
   | Operand (Constant _ | Length _), Operand (Length held) -> Proved (Proof.make counter held)
-  | Operand (Constant _ | Length _), Operand (Constant _ | Read _ | Read_global _ | Call _ | Index _ | Index_proved _)
+  | Operand (Constant _ | Length _), Operand (Constant _ | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _)
   | Operand (Constant _ | Length _), Binary _
-  | Operand (Read _ | Read_global _ | Call _ | Index _ | Index_proved _), (Operand _ | Binary _)
+  | Operand (Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _), (Operand _ | Binary _)
   | Binary _, (Operand _ | Binary _) ->
       Unproved counter
 
@@ -1491,7 +1549,7 @@ let outside =
 
 let callable (_, binding) =
   match binding with
-  | Bound_function _ | Bound_void _ | Bound_print _ | Bound_sqrt | Bound_global _ | Bound_array_global _ -> true
+  | Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _ | Bound_global _ | Bound_array_global _ -> true
   | Bound_let _ | Bound_const _ | Bound_counter _ | Bound_array_parameter _ -> false
 
 let rec bound_parameters scope = function
@@ -1563,4 +1621,6 @@ let run program =
         let* scope, local, found, bound = statement scope outside local found in
         go scope local global array func functions (Statement found :: main) (Option.to_list bound @ lets) rest
   in
-  go [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line); ("sqrt", Bound_sqrt) ] 0 0 0 0 [] [] [] program
+  go [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line); ("sqrt", Bound_builtin Takes_sqrt); ("to_f64", Bound_builtin Converts_to_f64);
+      ("to_u32", Bound_builtin (Widens_to U32)); ("to_u64", Bound_builtin (Widens_to U64)); ("to_i32", Bound_builtin (Widens_to I32));
+      ("to_i64", Bound_builtin (Widens_to I64)); ("round_to_i64", Bound_builtin Rounds_to_i64) ] 0 0 0 0 [] [] [] program

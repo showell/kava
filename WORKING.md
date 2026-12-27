@@ -106,6 +106,22 @@ what other OCaml compilers learned (Steve 12-26):
   node, or a node's last step, takes no `Walk_` name, and nor does a fold
   over a block's statements and its loops' items that never reaches an
   expression (counting the locals a body binds, say).
+- **Types don't convert until kava has the function** (12-27: "Err on
+  refusing. When widening is available, always do to_u64 or similar.
+  Everything else is driven by demand. We can have to_f64 for all int
+  types, even u64 (it's a special case where it's so close to being valid
+  that we don't need to get nitpicky)"; and "round_to_i64, ties to even,
+  trap on NaN"). Between two types there is a `to_T` function when the
+  conversion always works, a function named for its meaning (`round_to_i64`)
+  when the result is a different semantic version, and nothing when the
+  conversion is nonsense; anything without a function is refused. Functions
+  of one family land together, in one spelling (12-27: "all the integer
+  widening functions should be written at the same time with the same
+  spelling conventions"). So the integer widenings are all `to_T`; `to_f64`
+  takes all five integer types, rounding to nearest above 2^53; and
+  `round_to_i64` rounds an f64 to nearest with ties to even and traps on NaN,
+  an infinity or a value past i64's range. Narrowing and every other
+  conversion wait for a program that needs them.
 - **kava's arrays never gain pop** (12-27: "I'll make the ruling now that
   kava-native arrays will never gain pop. When we need special data
   structures like deques, we will write them without sugar."). A length only

@@ -1,4 +1,4 @@
-// An integer never stands where an f64 is wanted; f64(i) converts it.
+// An integer never stands where an f64 is wanted; to_f64(i) converts it.
 const END: u8 = 6;
 for (const i of range(1, END)) {
   const leg: f64 = i;

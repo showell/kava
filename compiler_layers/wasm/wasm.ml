@@ -63,6 +63,8 @@ type instr =
   | F64_mul
   | F64_div
   | F64_sqrt
+  | F64_nearest
+  | I64_trunc_f64_s
   | F64_eq
   | F64_ne
   | F64_lt
@@ -248,12 +250,21 @@ let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand
  fun h a -> function
   | Check.Constant value -> [ I64_const (Check.value_bits value) ]
   | Check.F64_constant f -> [ I64_const (Check.F64.bits f) ]
-  | Check.F64_of argument -> (
-      arithmetic h a argument
+  | Check.To_f64 argument -> (
+      expr h a argument
       @
-      match Check.arithmetic_scalar argument with
+      match Check.expr_scalar argument with
       | Check.Integer_scalar Check.U64 -> [ F64_convert_i64_u; I64_reinterpret_f64 ]
       | Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.I64) -> [ F64_convert_i64_s; I64_reinterpret_f64 ])
+  | Check.Widened { argument; wider = _ } -> expr h a argument
+  | Check.Rounded_to_i64 argument ->
+      let f64 bits = [ I64_const bits; F64_reinterpret_i64 ] in
+      let nearest = [ Local_get a; F64_reinterpret_i64 ] in
+      expr h a argument
+      @ [ F64_reinterpret_i64; F64_nearest; I64_reinterpret_f64; Local_set a ]
+      @ nearest @ f64 0xC3E0000000000000L @ [ F64_ge ]
+      @ nearest @ f64 0x43E0000000000000L @ [ F64_lt; I32_and; I32_eqz; Trap_if Check.No_nearest_i64 ]
+      @ nearest @ [ I64_trunc_f64_s ]
   | Check.Sqrt argument -> expr h a argument @ [ F64_reinterpret_i64; F64_sqrt; I64_reinterpret_f64 ]
   | Check.Read local -> [ Local_get (Check.Local.index local) ]
   | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
@@ -765,7 +776,7 @@ let rec traps_in code =
       | I64_le_s | I64_le_u | I64_ge_s | I64_ge_u | I64_ne | I64_rem_s | I64_div_s | I64_div_u | I64_rem_u | I32_add
       | I32_sub | I32_gt_s | I32_eq | I32_or | I32_and | I32_wrap_i64 | I32_eqz | I32_mul | I64_extend_i32_u | Memory_grow
       | I64_or | I64_shr_u | I32_ne | I32_lt_u | I32_lt_s | I32_gt_u | I32_ge_u | I32_div_u | I32_rem_u | I32_load8_u | F64_add | F64_sub | F64_mul
-      | F64_div | F64_sqrt | F64_eq | F64_ne | F64_lt | F64_gt | F64_le | F64_ge | F64_convert_i64_s | F64_convert_i64_u
+      | F64_div | F64_sqrt | F64_nearest | I64_trunc_f64_s | F64_eq | F64_ne | F64_lt | F64_gt | F64_le | F64_ge | F64_convert_i64_s | F64_convert_i64_u
       | F64_reinterpret_i64 | I64_reinterpret_f64 | Print_scratch
       | I32_store _ | I32_store8 | I64_load _ | I64_load8_u _ | I64_load32_s _ | I64_load32_u _ | I64_store _
       | I64_store8 _ | I64_store32 _ | Call _ | Drop | Select | Br _ | Br_if _ | Return | Unreachable
@@ -866,6 +877,8 @@ let rec instr array_at scratch_at index scope bytes =
   | F64_mul -> byte 0xa2
   | F64_div -> byte 0xa3
   | F64_sqrt -> byte 0x9f
+  | F64_nearest -> byte 0x9e
+  | I64_trunc_f64_s -> byte 0xb0
   | F64_eq -> byte 0x61
   | F64_ne -> byte 0x62
   | F64_lt -> byte 0x63
