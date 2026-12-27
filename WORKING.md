@@ -273,6 +273,10 @@ what other OCaml compilers learned (Steve 12-26):
   writing, the gates and the commits stay with the session. Its first
   question is whether the change builds anything the column's program
   doesn't need. The brief is below.
+- **A column's program reaches Steve checked.** Before Steve sees a
+  proposed program, the session compiles and runs the part kava already
+  accepts, so a rule kava holds today (such as `range` refusing two bare
+  literals) never surprises the proposal.
 - **One fast gate, no ceremony** (12-26: "Yes, avoid gate ceremony."). One
   Shale script, `quality_assurance/gate.shale`, runs before every commit
   and push. It checks what the standing calls name, and each `ok` line it
