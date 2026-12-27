@@ -108,6 +108,18 @@ with 8 as a caution"; Steve added the tenth later that day):
   for all three"). A program's expected output is written by a person who
   knows what the program means, never captured from a run; the gate runs
   it on wasm, x86 and the VM and holds each to it byte for byte.
+- **Performance is tuned from first principles, one layer at a time** (12-27,
+  the fib race, q369). Steve: "I would obviously first look at the real hot
+  loops and see what is happening. When we start making fixes, we want to be
+  super careful about which layer we touch." A backend's choices stay in
+  that backend; a fact about the program goes higher, once, for every
+  backend. "If we get a clear win on the x86 side, immediately go to wasm and
+  try to get the same win there", unless the win is about the machine
+  alone. "It's totally fair for us to just try to produce roughly the same
+  instructions that Roc does", then win from fewer constraints; no SIMD or
+  "fancy math tricks" for fib. "Instructions" are what a backend emits (wasm
+  instructions, x86 machine instructions, VM opcodes). How a change is
+  measured, and what to trust, is benchmark_races/TOOLS.md.
 - **Cruft costs more than building; nothing is pending** (12-26: "Resist
   the temptation to have "pending" at all. You vastly underestimate how
   much more costly cruft is versus building. Cruft weighs us down over and
