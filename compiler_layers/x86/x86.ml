@@ -421,7 +421,7 @@ let top base next = function
           (fun next (j, item) ->
             let code, next = expr [] next item in
             ( code
-              @ [ Lea_array (Rdx, k); Load_memory (Rdx, Elements_at Rdx); Mov_imm (Rcx, Int64.of_int j);
+              @ [ Mov_imm (Rcx, Int64.of_int j); Lea_array (Rdx, k); Load_memory (Rdx, Elements_at Rdx);
                   Store_element { base = Rdx; index = Rcx; from = Rax; width = width integer } ],
               next ))
           next
@@ -482,7 +482,7 @@ let push_routine w =
     Store_element { base = Rsi; index = Rcx; from = Rax; width = w }; Inc Rcx;
     Cmp_memory (Rcx, Length_at Rdx); Jump (Below, Push_copy);
     Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax);
-    Here Push_room; Load_memory (Rcx, Length_at Rdx); Load_memory (Rdi, Elements_at Rdx); Pop Rax;
+    Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax; Load_memory (Rdi, Elements_at Rdx);
     Store_element { base = Rdi; index = Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
 
 let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.trap_status trap)
