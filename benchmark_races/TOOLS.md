@@ -3,6 +3,9 @@
 What each tool answers, and how to run it, from the repository's root.
 Steve 12-27: "I would mostly distrust wall time for any real precision on
 this box." So the numbers to trust are exact counts; wall time is a sanity check.
+And: "With the exception of dedicated machines (not quite ready for that yet),
+I want us to do whatever we can to have a good feel for performance. Even with
+all the caveats."
 
 ## The box, as of 12-27
 
@@ -33,7 +36,9 @@ this box." So the numbers to trust are exact counts; wall time is a sanity check
   mispredicts. Run it as `shale benchmark_races/hot_loop.shale who=kava-x86|kava-wasm|roc n=5000`.
   kava-wasm runs from Cranelift's code compiled ahead, so the counted code
   is the code it prints, by wasm function. Its totals include wasmtime's own
-  start, so read its hot loop's share, not its total.
+  start, which varies a little run to run (about 0.05% at F(5000)), and its
+  code lands at a new address each run, so read its hot loop's figures, which
+  repeat exactly, not its total.
 - **`ab_time.shale`**, whether a change made a build faster: two builds of one
   contestant, `a=` and `b=` (a .wasm runs under wasmtime), alternating on
   CPU 1, each side's median and the median of b over a. Calibrate the box's
@@ -52,7 +57,8 @@ this box." So the numbers to trust are exact counts; wall time is a sanity check
   from a model of a predictor, not this CPU's, so they rank branches but
   don't price them.
 - **objdump** (`-M intel`): kava's executable has no sections, so it is read
-  as raw bytes (`-b binary -m i386:x86-64 --adjust-vma=0x400000`).
+  as raw bytes at its load address, which `readelf -l` gives
+  (`-b binary -m i386:x86-64 --adjust-vma=`).
 - **wasmtime compile** (`-o x.cwasm`) writes Cranelift's machine code as an
   ELF with one symbol for each wasm function. `wasmtime run --allow-precompiled`
   runs it, under valgrind too.

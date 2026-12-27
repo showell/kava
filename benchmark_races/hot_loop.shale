@@ -26,6 +26,7 @@
 use("./fib_contestants.shale")
 
 const WHO = "hot_loop.shale"
+const DIR = "_build/hot_loop"
 const HEX = "0123456789abcdef"
 
 function hot_fail(what)
@@ -138,6 +139,14 @@ function image_symbols(path)
   return found
 end
 
+-- An executable's load address: its first LOAD segment's, the one at offset 0.
+function load_address(path)
+  local r = run({"readelf", "-l", path}, {timeout_ms = 10000, whole = 20000})
+  local m = re_find(r.out, "LOAD\\s+0x0+\\s+(0x[0-9a-f]+)")
+  if m == nil then hot_fail("readelf names no load address for " .. path) end
+  return hex_value(m.groups[1])
+end
+
 function symbol_at(symbols, at)
   local name = "code with no symbol"
   for s in symbols do
@@ -187,7 +196,7 @@ local n = arg("n", 20000)
 local who = arg("who", "kava-x86")
 local share = arg("share", 2)
 local chosen = nil
-for c in fib_contestants(n, "_build/hot_loop") do
+for c in fib_contestants(n, DIR) do
   if c.name == who then chosen = c end
 end
 if chosen == nil then hot_fail("who=" .. who .. ": one of kava-x86, kava-wasm and roc") end
@@ -195,16 +204,16 @@ local image = chosen.image
 local objdump_flags = {}
 local by_symbols = false
 local run_argv = chosen.argv
-if who == "kava-x86" then objdump_flags = {"-b", "binary", "-m", "i386:x86-64", "--adjust-vma=0x400000"} end
-if who == "kava-wasm" then
-  image = "_build/hot_loop/fibonacci_bignum.cwasm"
+if chosen.listing == "raw" then objdump_flags = {"-b", "binary", "-m", "i386:x86-64", "--adjust-vma=0x" .. hex_text(load_address(image))} end
+if chosen.listing == "cwasm" then
+  image = DIR .. "/fibonacci_bignum.cwasm"
   local wc = run({"wasmtime", "compile", "-o", image, chosen.image}, {timeout_ms = 60000, tail = 20})
   if wc.code ~= 0 then hot_fail("wasmtime compile: " .. wc.out) end
   run_argv = {"wasmtime", "run", "--allow-precompiled", image}
   by_symbols = true
 end
 
-local profile = "_build/hot_loop/" .. who .. ".callgrind"
+local profile = DIR .. "/" .. who .. ".callgrind"
 local argv = {"valgrind", "--tool=callgrind", "--dump-instr=yes", "--branch-sim=yes", "--callgrind-out-file=" .. profile}
 for a in run_argv do push(argv, a) end
 local vg = run(argv, {timeout_ms = 600000, tail = 4, want = "hot_loop: valgrind runs " .. chosen.want})
