@@ -1,0 +1,36 @@
+# kava's site in prod, https://kava.lynrummy.com. The prod droplet's Caddyfile
+# (angry-gopher's deploy/Caddyfile) imports /etc/caddy/sites/*.caddy, where
+# scripts/deploy.shale installs this file. It serves /srv/kava-site/, which
+# scripts/deploy.shale copies verbatim from the page the gate assembles:
+# the playground at /playground/, where / redirects.
+#
+# no-cache, so a browser keeps the page's files and asks whether each
+# changed: it never runs a stale module, and a repeat visit downloads
+# nothing. The security headers are lynrummy.com's.
+#
+# Every request is logged to /var/log/caddy/kava-access.log by the
+# `access_log` snippet that angry-gopher's deploy/Caddyfile defines for
+# every site on prod.
+kava.lynrummy.com {
+	import access_log kava
+	root * /srv/kava-site
+	encode {
+		zstd
+		gzip
+		match {
+			header Content-Type text/*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type application/wasm*
+		}
+	}
+	header {
+		Cache-Control "no-cache"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+	}
+	redir / /playground/ 302
+	file_server
+}

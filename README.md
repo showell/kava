@@ -34,5 +34,8 @@ targets: x86-64 executables, wasm, and kava's own VM.
 - `INFLUENCES.md`: the languages each built feature comes from.
 - `benchmark_races/`: the fib race, kava against its Roc twin:
   `shale benchmark_races/run_fib_race.shale` (its header has the rules).
+- `scripts/deploy.shale`: the playground page to
+  https://kava.lynrummy.com/playground/, with `ops/kava.lynrummy.com.caddy`,
+  its site block on the prod droplet (the script's header has its steps).
 - `ideas/`: brainstorms a queue item will revisit; nothing in them is decided
   except where Steve's replies say so.
