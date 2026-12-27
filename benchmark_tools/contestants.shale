@@ -53,11 +53,14 @@ end
 -- run), "v8" (node, every function compiled by TurboFan first:
 -- --no-liftoff, the flag that gave Roc a fair race in kava-compiler's
 -- races), or "v8-defaults" (node as a user runs it: Liftoff first, TurboFan's
--- code from a function's next call). TOOLS.md says why both.
+-- code from a function's next call). TOOLS.md says why both. Both V8 hosts run
+-- with --no-turbo-fast-api-calls: node's WASI fd_write, called fast, allocates,
+-- and with a large wasm memory that can start a garbage collection inside the
+-- fast call, which crashes node (q399, TOOLS.md).
 function wasm_argv(host, wasm)
   if host == "wasmtime" then return {"wasmtime", wasm} end
-  if host == "v8" then return {"node", "--no-liftoff", "--no-warnings", NODE_HOST, wasm} end
-  if host == "v8-defaults" then return {"node", "--no-warnings", NODE_HOST, wasm} end
+  if host == "v8" then return {"node", "--no-liftoff", "--no-turbo-fast-api-calls", "--no-warnings", NODE_HOST, wasm} end
+  if host == "v8-defaults" then return {"node", "--no-turbo-fast-api-calls", "--no-warnings", NODE_HOST, wasm} end
   contestants_fail("host=" .. host .. ": one of wasmtime, v8 and v8-defaults")
 end
 

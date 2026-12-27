@@ -5,8 +5,7 @@
 --   shale benchmark_tools/range_loop_two_arrays.shale runs=3   -- three, their medians
 --
 -- The program is its one copy, its SIZE and SWEEPS set for each of SIZES
--- below; a million elements kills node (q399 in the queue), so the largest is
--- 100000 until that is fixed. Each build runs on wasmtime, on V8 (node,
+-- below. Each build runs on wasmtime, on V8 (node,
 -- TurboFan first) and as x86, timed on CPU 1 under the timing lock, and its
 -- sum is held to the one the program means: SWEEPS is even, so a ends as it
 -- began, 0 to SIZE - 1. Each median goes in the bar, n the arrays' length.
@@ -17,7 +16,7 @@ use("./perf_record.shale")
 const WHO = "range_loop_two_arrays.shale"
 const SOURCE = "kava_programs/benchmarks/range_loop_two_arrays.kava"
 const DIR = "_build/range_loop_two_arrays"
-const SIZES = {{size = 16, sweeps = 18750000}, {size = 1000, sweeps = 300000}, {size = 100000, sweeps = 3000}}
+const SIZES = {{size = 16, sweeps = 18750000}, {size = 1000, sweeps = 300000}, {size = 1000000, sweeps = 300}}
 
 function sweeps_fail(what)
   fail(WHO .. ": " .. what)

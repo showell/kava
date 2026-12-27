@@ -107,6 +107,15 @@ all the caveats."
 - **`contestants.shale`**, the library every tool uses: the gate first, then
   the contestants built for an N, and how a .wasm runs on each host.
 - **`verify_fibonacci.js`**, the oracle: F(N) by node's BigInt.
+- **node's WASI can crash with a large wasm memory** (q399). Called as a V8
+  "fast API call", WASI's `fd_write` allocates; with a large wasm memory that
+  reports external memory pressure, which starts a garbage collection inside
+  the fast call, and the collector's walk of the TurboFan frame segfaults
+  (gdb: `InnerPointerToCodeCache::GetCacheEntry` under
+  `ReportExternalMemoryPressure` under `uvwasi_fd_write`). It struck about 3%
+  of runs of a program holding two million-element arrays: 6 of 200, and 0 of
+  200 with `--no-turbo-fast-api-calls`, which both V8 hosts now pass. A
+  browser has its own WASI, so this is node's alone.
 - **`wasm_under_node.mjs`**, the V8 host: a kava .wasm run by node's WASI.
   `contestants.shale` races kava-wasm under it twice, as `kava-wasm-v8`
   (`--no-liftoff`) and `kava-wasm-v8-defaults`, and `ab_time.shale host=v8`
