@@ -39,14 +39,32 @@ all the caveats."
 - **`hot_loop.shale`**, where the instructions go: a contestant under
   callgrind, its totals, its instructions a pass of the hot loop, and the hot
   code disassembled with each instruction's count and simulated
-  mispredicts. Run it as `shale benchmark_races/hot_loop.shale who=kava-x86|kava-wasm|roc n=5000`.
+  mispredicts. Run it as `shale benchmark_races/hot_loop.shale who=kava-x86|kava-wasm|kava-wasm-v8|kava-wasm-v8-defaults|roc n=5000`.
   kava-wasm runs from Cranelift's code compiled ahead, so the counted code
   is the code it prints, by wasm function. Its totals include wasmtime's own
   start, which varies a little run to run (about 0.05% at F(5000)), and its
   code lands at a new address each run, so read its hot loop's figures, which
   repeat exactly, not its total.
+- **V8's code, in the same tools.** kava-wasm-v8 and kava-wasm-v8-defaults run
+  under node with `--print-wasm-code`, which prints each function's machine
+  code, with its bytes, at the address it runs from, as V8 compiles it.
+  valgrind follows that code with `--smc-check=all`. hot_code.shale rebuilds
+  each function's bytes from the listing (xxd) and objdump reads them, so the
+  code is listed as Cranelift's is, named `wasm-function[i]` with its
+  compiler, TurboFan or Liftoff. Three things differ from wasmtime:
+  - **node's own start runs more often than the race at F(5000),** so the hot
+    code is taken from the code V8 listed alone. The totals are the whole
+    run's, and the hot loop is a small share of them (6% at F(5000)).
+  - **Under valgrind, V8's tier-up comes late.** valgrind runs one thread at a
+    time, so TurboFan's background compile of a function lands late in a
+    short run. kava-wasm-v8-defaults' hot loop is then Liftoff's code (90.9
+    instructions a pass at F(5000)), though a real run reaches TurboFan:
+    timed, the defaults match `--no-liftoff`. So its counts study
+    Liftoff's code, and kava-wasm-v8's are TurboFan's.
+  - **TurboFan's loop checks the stack on every pass** (`cmp rsp,[r13-0x60]`),
+    V8's interrupt check, which Cranelift's code has no counterpart for.
 - **`loop_cycles.shale`**, what the hot loop costs a pass on this CPU, by
-  uiCA's model: `shale benchmark_races/loop_cycles.shale who=kava-x86|kava-wasm|roc`.
+  uiCA's model: `shale benchmark_races/loop_cycles.shale who=kava-x86|kava-wasm|kava-wasm-v8|roc`.
   It lays the hot loop out as one straight block, as a pass runs it (each
   taken jump followed, a check's jump inverted to fall through), then prints
   uiCA's throughput and bottlenecks and its cycles a pass at the alignments
@@ -73,8 +91,7 @@ all the caveats."
 - **`wasm_under_node.mjs`**, the V8 host: a kava .wasm run by node's WASI.
   `fib_contestants.shale` races kava-wasm under it twice, as `kava-wasm-v8`
   (`--no-liftoff`) and `kava-wasm-v8-defaults`, and `ab_time.shale host=v8`
-  (or `v8-defaults`) A/Bs under it. hot_loop.shale can't list V8's code,
-  which exists only while it runs.
+  (or `v8-defaults`) A/Bs under it.
 
 ## Third party
 
@@ -85,6 +102,11 @@ all the caveats."
 - **objdump** (`-M intel`): kava's executable has no sections, so it is read
   as raw bytes at its load address, which `readelf -l` gives
   (`-b binary -m i386:x86-64 --adjust-vma=`).
+- **node's `--print-wasm-code`** (V8's own disassembler, in node's release
+  build): each wasm function's machine code as V8 compiles it, with its
+  address and bytes, and the compiler that made it. `--print-wasm-code-function-index=i`
+  prints one function. With `--smc-check=all`, valgrind follows JIT code.
+- **xxd** (`-r -p`): hex back into bytes, for objdump.
 - **wasmtime compile** (`-o x.cwasm`) writes Cranelift's machine code as an
   ELF with one symbol for each wasm function. `wasmtime run --allow-precompiled`
   runs it, under valgrind too.

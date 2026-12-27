@@ -23,6 +23,18 @@
 -- callgrind's unnamed function entries on the .cwasm's symbols. An
 -- executable's offset is its entry's. Either way the totals include
 -- wasmtime's own start, so the hot loop's share says how much is the race.
+--
+-- kava-wasm-v8 and kava-wasm-v8-defaults run under node with V8's
+-- --print-wasm-code, which prints each function's machine code as V8
+-- compiles it, at the address it runs from, with each instruction's bytes;
+-- valgrind follows that code with --smc-check=all, since a JIT writes the
+-- code it runs. Each function's bytes, from the listing, are an image of
+-- their own (xxd), which objdump reads as raw bytes at the function's
+-- address, so the code callgrind counts is the code listed, and its name is
+-- V8's, wasm-function[i], with the compiler that made it: TurboFan, or under
+-- node's defaults Liftoff for a function called only once (TOOLS.md). node's
+-- own start runs more often than the race at a small N, so for V8 the hot
+-- code is taken from the code V8 listed alone; the totals are the run's.
 
 const WHO = "hot_code.shale"
 const HOT_DIR = "_build/hot_loop"
@@ -138,6 +150,59 @@ function image_symbols(path)
   return found
 end
 
+-- V8's listing in a run's output: each function's code as {name, at, stop,
+-- image}, a run of instructions at consecutive addresses, image a file of
+-- its bytes. A function's instructions follow its `Instructions (size = N)`
+-- line, each `0x<address> <offset> <bytes> <text>`, up to the first line
+-- that is not one.
+function v8_listing(text)
+  local chunks = {}
+  local name = "wasm code"
+  local compiler = ""
+  local inside = false
+  local current = nil
+  for l in lines(text) do
+    if starts_with(l, "name: ") then
+      name = sub(l, 7, #l)
+    elseif starts_with(l, "compiler: ") then
+      compiler = sub(l, 11, #l)
+    elseif starts_with(l, "Instructions (size = ") then
+      inside = true
+      current = nil
+    elseif inside then
+      local m = re_find(l, "^0x([0-9a-f]+)\\s+[0-9a-f]+\\s+([0-9a-f]+)\\s")
+      if m == nil then
+        inside = false
+      else
+        local at = hex_value(m.groups[1])
+        if current == nil or at ~= current.stop then
+          current = {name = name .. " (" .. compiler .. ")", at = at, stop = at, hex = {}}
+          push(chunks, current)
+        end
+        push(current.hex, m.groups[2])
+        current.stop = at + #m.groups[2] // 2
+      end
+    end
+  end
+  if #chunks == 0 then hot_fail("node printed no wasm code: --print-wasm-code gave no listing") end
+  for i = 1, #chunks do
+    local c = chunks[i]
+    local hexfile = HOT_DIR .. "/v8-" .. i .. ".hex"
+    c.image = HOT_DIR .. "/v8-" .. i .. ".bin"
+    replace(hexfile, join(c.hex, ""))
+    local x = run({"xxd", "-r", "-p", hexfile, c.image}, {timeout_ms = 10000, tail = 5})
+    if x.code ~= 0 then hot_fail("xxd: " .. x.out) end
+  end
+  return chunks
+end
+
+function v8_chunk(chunks, at)
+  for c in chunks do
+    if c.at <= at and at < c.stop then return c end
+  end
+  hot_fail("hot code at 0x" .. hex_text(at) .. " is in no function V8 listed")
+end
+
 -- An executable's load address: its first LOAD segment's, the one at offset 0.
 function load_address(path)
   local r = run({"readelf", "-l", path}, {timeout_ms = 10000, whole = 20000})
@@ -193,8 +258,8 @@ end
 
 function hot_code(chosen, n, share)
   local who = chosen.name
-  if chosen.listing == "jit" then hot_fail("who=" .. who .. ": V8 compiles while it runs, so there is no image for callgrind's addresses; time it with run_fib_race.shale or ab_time.shale host=v8") end
   local image = chosen.image
+  local jit = chosen.listing == "jit"
   local objdump_flags = {}
   local by_symbols = false
   local run_argv = chosen.argv
@@ -206,28 +271,54 @@ function hot_code(chosen, n, share)
     run_argv = {"wasmtime", "run", "--allow-precompiled", image}
     by_symbols = true
   end
+  if jit then
+    run_argv = {chosen.argv[1], "--print-wasm-code"}
+    for i = 2, #chosen.argv do push(run_argv, chosen.argv[i]) end
+  end
 
   local profile = HOT_DIR .. "/" .. who .. ".callgrind"
   local argv = {"valgrind", "--tool=callgrind", "--dump-instr=yes", "--branch-sim=yes", "--callgrind-out-file=" .. profile}
+  if jit then push(argv, "--smc-check=all") end
   for a in run_argv do push(argv, a) end
-  local vg = run(argv, {timeout_ms = 600000, tail = 4, want = "hot_code: valgrind runs " .. chosen.want})
-  if vg.code ~= 0 then hot_fail("valgrind: " .. vg.out) end
+  local keep = {timeout_ms = 600000, tail = 4, want = "hot_code: valgrind runs " .. chosen.want}
+  if jit then keep = {timeout_ms = 600000, whole = 64000000, want = "hot_code: valgrind runs " .. chosen.want .. ", V8 listing its code"} end
+  local vg = run(argv, keep)
+  if vg.code ~= 0 then hot_fail("valgrind: " .. trim(sub(vg.out, #vg.out - 2000, #vg.out))) end
+  local chunks = {}
+  if jit then chunks = v8_listing(vg.out) end
 
   local costs = self_costs(profile)
-  local symbols = image_symbols(image)
+  local symbols = {}
   local bias = 0
-  if by_symbols then bias = symbol_bias(costs.entries, symbols) else bias = costs.entry - elf_entry(image) end
+  if jit then
+    for c in chunks do push(symbols, {at = c.at, name = c.name}) end
+  else
+    symbols = image_symbols(image)
+    if by_symbols then bias = symbol_bias(costs.entries, symbols) else bias = costs.entry - elf_entry(image) end
+  end
   local total = {0, 0, 0}
   local hottest = 0
+  local candidates = {}
   for a in costs.addresses do
     local c = costs.cost[a.key]
     for i = 1, 3 do total[i] = total[i] + c[i] end
-    if c[1] > hottest then hottest = c[1] end
+    local in_wasm = true
+    if jit then
+      in_wasm = false
+      for ch in chunks do
+        if ch.at <= a.at and a.at < ch.stop then in_wasm = true end
+      end
+    end
+    if in_wasm then
+      push(candidates, a)
+      if c[1] > hottest then hottest = c[1] end
+    end
   end
+  if hottest == 0 then hot_fail("callgrind counted none of the code V8 listed") end
   local hot = {}
   local sums = {0, 0, 0}
   local count = 0
-  for a in costs.addresses do
+  for a in candidates do
     local c = costs.cost[a.key]
     if c[1] * share >= hottest then
       push(hot, a)
@@ -248,11 +339,18 @@ function hot_code(chosen, n, share)
   local ranges = {}
   for r in spans do
     local da = {"objdump", "-d", "-M", "intel", "--no-show-raw-insn", "--start-address=0x" .. hex_text(r.start - bias), "--stop-address=0x" .. hex_text(r.stop - bias + 16)}
-    if #objdump_flags > 0 then
-      da = {"objdump", "-D", "-M", "intel", "--no-show-raw-insn", "--start-address=0x" .. hex_text(r.start - bias), "--stop-address=0x" .. hex_text(r.stop - bias + 16)}
-      for f in objdump_flags do push(da, f) end
+    local range_image = image
+    local range_flags = objdump_flags
+    if jit then
+      local c = v8_chunk(chunks, r.start)
+      range_image = c.image
+      range_flags = {"-b", "binary", "-m", "i386:x86-64", "--adjust-vma=0x" .. hex_text(c.at)}
     end
-    push(da, image)
+    if #range_flags > 0 then
+      da = {"objdump", "-D", "-M", "intel", "--no-show-raw-insn", "--start-address=0x" .. hex_text(r.start - bias), "--stop-address=0x" .. hex_text(r.stop - bias + 16)}
+      for f in range_flags do push(da, f) end
+    end
+    push(da, range_image)
     local d = run(da, {timeout_ms = 10000, whole = 400000})
     if d.code ~= 0 then hot_fail("objdump: " .. d.out) end
     local listed = {}

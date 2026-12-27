@@ -1,10 +1,11 @@
--- budget: steps=400000000 arena_bytes=268435456
+-- budget: steps=1000000000 arena_bytes=1073741824
 -- benchmark_races/hot_loop.shale: where a contestant of the fib race spends
 -- its instructions, exactly. From the repository's root:
 --
 --   shale benchmark_races/hot_loop.shale                 -- kava-x86 at F(20000)
 --   shale benchmark_races/hot_loop.shale who=roc         -- Roc's
 --   shale benchmark_races/hot_loop.shale who=kava-wasm   -- kava's wasm, as Cranelift compiles it
+--   shale benchmark_races/hot_loop.shale who=kava-wasm-v8   -- kava's wasm, as V8's TurboFan compiles it
 --   shale benchmark_races/hot_loop.shale n=5000 share=10 -- a smaller F(N); instructions run at least a tenth as often as the hottest
 --
 -- It prints hot_code.shale's count of the contestant under valgrind's
