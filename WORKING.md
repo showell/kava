@@ -345,7 +345,16 @@ The other way round is a finding too: a new type constructor that takes fewer of
 - In the types review: for each type, list the states it can represent that the program can't mean. Each such state is a finding, unless the note says why it stays.
 - A polymorphic variant, a catch-all arm over our own variant, a `bool` or `option` field standing in for a variant, or a string where a closed type belongs are all findings.
 
-#### 5. The tests
+#### 5. Names and places
+
+Steve 12-27: "A fib program should say fib! Also, I originally set a plan to have benchmark program in a benchmark directory. Let's please be mindful of directory names and file names. We need to add that to the review brief. I shouldn't have to babysit names and directory organization."
+
+- Every file, folder, function and type the change adds, moves or renames: does its name say what it is, in the words the project already uses? A fib program's name says fib.
+- Does each one sit where the plan or the README puts things of its kind? A benchmark program goes in the benchmark directory, not with the test programs.
+- Is a twin named like its twin? A kava program and its Roc twin share their name, and the extension says the language.
+- A name or place that's merely tolerable is a finding too. Naming is the reviewer's job here, not Steve's.
+
+#### 6. The tests
 
 - Every test passes and states what kava is. A test of a gap, a waiting test, or a count is a finding.
 - Each expected output was written by hand. The reviewer checks each one against the program's meaning, by reading the program, not by running anything.
@@ -353,26 +362,26 @@ The other way round is a finding too: a new type constructor that takes fewer of
 - Each playground target's expected refusal names the right place and the first thing kava doesn't recognize.
 - A test whose reason has ended is deleted in this commit.
 
-#### 6. The fact behind it
+#### 7. The fact behind it
 
 The brief names the column's program and the standing calls the change applies. Any part of the diff with no fact behind it is a finding.
 
-#### 7. What came from kava-compiler
+#### 8. What came from kava-compiler
 
 The brief names anything cribbed from kava-compiler and the design that justifies it here. The reviewer flags any structure that resembles kava-compiler's without that design, such as a Roc-era shape, a bridge or transition artifact, or a copied list. Resemblance alone is no defect. Copying without a design is.
 
-#### 8. Read first
+#### 9. Read first
 
 The files and functions to open, in order, and for the diff review the commit's diff.
 
-#### 9. Known unknowns
+#### 10. Known unknowns
 
 Written before the code and revised after it with the surprises. The reviewer says which ones the change answered, and how.
 
-#### 10. Out of scope
+#### 11. Out of scope
 
 What not to report, and why. For example, a later column's needs (slot 1 already makes them findings when they're built, never when they're absent).
 
-#### 11. How to report
+#### 12. How to report
 
 Most severe first. Each finding is the symptom, the wrong fact, and where the fact lives. A finding whose fix would add a copy is marked as a question for Steve. The review ends with the findings, never with a count or a score.
