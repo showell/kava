@@ -32,7 +32,7 @@ decisions themselves live in WORKING.md.
   `range`), with Rust's `for i in lo..hi` meaning: the bounds are evaluated
   once, the counter is a fresh constant each pass, and it is gone after the
   loop (Zig's `for (lo..hi) |i|` is the same). `x[i]` under
-  `range(lo, x.length)` needs no bounds check, as Rust's and Go's compilers
+  `range(lo, x.length)`, lo a literal or a length, needs no bounds check, as Rust's and Go's compilers
   drop one for `0..v.len()`; kava reads that off the loop's syntax
   instead of inferring it.
 - **`print` beside `print_line`**: Rust's `print!` and `println!`, the

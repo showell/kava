@@ -68,7 +68,8 @@ end
 -- unnamed functions' first addresses, entry the program's, callgrind's fn=(0)
 -- (the file lists functions in no fixed order). A line after calls= is a call's
 -- inclusive cost, not the instruction's own. A profile of wasmtime holds
--- about 130,000 lines, so each is read with find and sub, not a pattern.
+-- about 130,000 lines, so each is told apart by sub and split; only fn= lines
+-- take a pattern.
 function self_costs(path)
   local cost = {}
   local addresses = {}

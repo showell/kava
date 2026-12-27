@@ -1,6 +1,6 @@
-// registers_regions: two loops whose own locals (each counter, its limit and
-// one const) may share registers, total live across both loops and after
-// them, and last, assigned in the first loop and read after it.
+// two_loops_locals: two loops, each with its own counter, limit and const,
+// total live across both loops and after them, and last, assigned in the
+// first loop and read after it.
 const THREE: i64 = 3;
 
 function regions(n: i64): i64 {

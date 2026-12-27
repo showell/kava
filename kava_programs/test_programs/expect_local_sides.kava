@@ -1,5 +1,5 @@
-// registers_expect: expects whose expected side is a local, a literal or a
-// const, which go straight into rcx, in a loop, after it and in main.
+// expect_local_sides: expects whose expected side is a local, a literal or a
+// const, in a loop, after it and in main.
 function guarded(a: i64, b: i64): i64 {
   let sum: i64 = 0;
   for (const i of range(a, b)) {

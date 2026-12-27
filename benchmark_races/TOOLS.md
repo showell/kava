@@ -63,11 +63,7 @@ this box." So the numbers to trust are exact counts; wall time is a sanity check
   blocks the JCC erratum keeps out of that cache. It models one straight
   block, so a loop with taken jumps inside is first laid out as its hot path,
   with each check's jump turned to its not-taken form. Then `as`, `objcopy -O binary`, and
-  `python3 uiCA.py -raw -arch CLX -TPonly -alignmentOffset K` for K from 0 to 60.
-  The sweep over alignments matters more than any one number. On 12-27 it
-  showed kava-wasm's loop decoder-bound, not port-bound (the JCC erratum keeps
-  it out of the decoded-instruction cache), with the old checks swinging from
-  17.75 to 24.0 cycles a pass over alignments and the new ones from 18.0 to 18.8.
+  `python3 uiCA.py -raw -arch CLX -TPonly -alignmentOffset K` for K from 0 to 60
+  in steps of 4. The sweep over alignments matters more than any one number;
+  what it showed for a loop belongs in the commit that changed that loop.
   The steps are by hand for now.
-- **perf** is unusable: `perf_event_paranoid` is 4 on this box, so there are
-  no hardware counters.

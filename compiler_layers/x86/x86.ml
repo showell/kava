@@ -394,7 +394,7 @@ let statement base returning next = function
       let h = List.mapi (fun j held -> (held, Slot (base + j))) steady in
       let body, next = in_order (looped returning h) next body in
       ( [ Here (Loop_entry k) ] @ from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
-        @ List.concat_map (fun (held, s) -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ]) h
+        @ List.concat_map (fun (held, s) -> elements [] held @ [ Store (s, Rdx) ]) h
         @ [ Here (Loop_top k); Load (Rax, slot counter); Load (Rcx, slot limit); Cmp (Rax, Rcx);
             Jump (holding integer Check.Greater_equal, Loop_exit k) ]
         @ body

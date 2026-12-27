@@ -1,5 +1,5 @@
-// registers_recursion: deep has more than seven locals, and each call
-// prints its own after the call it makes returns.
+// recursion_many_locals: deep has many locals, and each call prints its
+// own after the call it makes returns.
 function deep(n: i64): i64 {
   const a: i64 = n + 1;
   const b: i64 = a + 1;
