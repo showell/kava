@@ -1,1 +1,1 @@
-kava: refused: % is an integer operator; kava has no % for f64 (line 4, column 12)
+kava: refused: % is an integer operator; kava has no % for f64 (line 4, column 18)

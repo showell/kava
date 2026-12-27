@@ -730,7 +730,7 @@ let rec operand_type scope = function
 
 and arithmetic_type scope = function
   | Parse.Operand o -> operand_type scope o
-  | Parse.Binary (_, left, right) -> (
+  | Parse.Binary { operator = _; at = _; left; right } -> (
       match arithmetic_type scope left with Some t -> Some t | None -> arithmetic_type scope right)
 
 and expr_type scope = function
@@ -747,7 +747,7 @@ let operand_literal = function
 
 let rec arithmetic_literal = function
   | Parse.Operand o -> operand_literal o
-  | Parse.Binary (_, left, right) -> (
+  | Parse.Binary { operator = _; at = _; left; right } -> (
       match arithmetic_literal left with Some at -> Some at | None -> arithmetic_literal right)
 
 let rec branch_literal = function
@@ -813,7 +813,7 @@ let operand_at = function
   | Parse.Call { callee; arguments = _ } -> callee.Parse.at
   | Parse.Index { array; index = _ } -> array.Parse.at
 
-let rec arithmetic_at = function Parse.Operand o -> operand_at o | Parse.Binary (_, left, _) -> arithmetic_at left
+let rec arithmetic_at = function Parse.Operand o -> operand_at o | Parse.Binary { operator = _; at = _; left; right = _ } -> arithmetic_at left
 
 let expr_at = function
   | Parse.Arithmetic s -> arithmetic_at s
@@ -936,8 +936,8 @@ and arithmetic : type k. (string * binding) list -> k scalar -> Parse.arithmetic
   | Parse.Operand o ->
       let* o = operand scope want o in
       Ok (Operand o)
-  | Parse.Binary (operator, left, right) ->
-      let* checked_operator = operator_of want (arithmetic_at left) operator in
+  | Parse.Binary { operator; at; left; right } ->
+      let* checked_operator = operator_of want at operator in
       let* left = arithmetic scope want left in
       let* () = match want with Integer_scalar _ -> divisor operator right | F64_scalar -> Ok () in
       let* right = arithmetic scope want right in

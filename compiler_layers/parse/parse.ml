@@ -62,7 +62,7 @@ and operand =
   | Call of call
   | Index of { array : name; index : arithmetic }
   | Length of name
-and arithmetic = Operand of operand | Binary of operator * arithmetic * arithmetic
+and arithmetic = Operand of operand | Binary of { operator : operator; at : position; left : arithmetic; right : arithmetic }
 and expr = Arithmetic of arithmetic | Choose of { condition : comparison; chosen : expr; otherwise : expr }
 and comparison = Compare of relation * arithmetic * arithmetic
 
@@ -141,7 +141,7 @@ type continuation =
   | Opens_call
   | Opens_index of Lex.token list
   | Selects of Lex.token list
-  | Operates of operator * Lex.token list
+  | Operates of operator * position * Lex.token list
   | Compares of relation * Lex.token list
   | Assigns of Lex.token list
   | Ends
@@ -151,11 +151,11 @@ let continuation = function
   | token :: rest -> (
       match token.Lex.kind with
       | Lex.Punctuation Lex.Open_paren -> Opens_call
-      | Lex.Punctuation Lex.Plus -> Operates (Add, rest)
-      | Lex.Punctuation Lex.Minus -> Operates (Subtract, rest)
-      | Lex.Punctuation Lex.Star -> Operates (Multiply, rest)
-      | Lex.Punctuation Lex.Slash -> Operates (Divide, rest)
-      | Lex.Punctuation Lex.Percent -> Operates (Remainder, rest)
+      | Lex.Punctuation Lex.Plus -> Operates (Add, token.Lex.at, rest)
+      | Lex.Punctuation Lex.Minus -> Operates (Subtract, token.Lex.at, rest)
+      | Lex.Punctuation Lex.Star -> Operates (Multiply, token.Lex.at, rest)
+      | Lex.Punctuation Lex.Slash -> Operates (Divide, token.Lex.at, rest)
+      | Lex.Punctuation Lex.Percent -> Operates (Remainder, token.Lex.at, rest)
       | Lex.Punctuation Lex.Less -> Compares (Less, rest)
       | Lex.Punctuation Lex.Less_equal -> Compares (Less_equal, rest)
       | Lex.Punctuation Lex.Greater -> Compares (Greater, rest)
@@ -264,12 +264,12 @@ and arithmetic end_at tokens = climb end_at 1 tokens
 and climb end_at least tokens =
   let rec more left tokens =
     match continuation tokens with
-    | Operates (operator, after) ->
+    | Operates (operator, at, after) ->
         let level = precedence operator in
         if level < least then Ok (left, tokens)
         else
           let* right, rest = climb end_at (level + 1) after in
-          more (Binary (operator, left, right)) rest
+          more (Binary { operator; at; left; right }) rest
     | Opens_call | Opens_index _ | Selects _ | Compares _ | Assigns _ | Ends -> Ok (left, tokens)
   in
   let* first, rest = operand end_at tokens in
