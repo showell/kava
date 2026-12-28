@@ -179,11 +179,17 @@ the same oracles but run ad hoc; the one gate builds and lints it but never
 runs it, so a lagging program is a finding, not a red gate (Steve 12-28:
 "We want to be able to let Pascal lag the other backends periodically").
 
-**Shared facts and shared code: case by case, for now.** A lean, not a
-rule (Steve 12-27: "we are still making case-by-case decisions this early in
-the game"). Steve doubts a shared IR between check and the backends is
-needed, and favors sharing code between wasm and x86 over lifting it to a
-higher layer. Code shared by two backends doesn't break the layer rule, as
+**Shared facts and shared code: a lower IR for the native backends.**
+Steve 12-27 doubted a shared IR between check and the backends was needed;
+on 12-28, after rocco showed the gap to Roc is all bookkeeping (where values
+live, and checks LLVM proves away), he agreed to one ("I agree with your
+leans"): a structured lower IR built from the Inlined record, its operands
+and results numbered temporaries, its facts (ranges, constants, fixed
+lengths) properties of those temporaries computed by one dataflow engine,
+and x86 generated from it with virtual registers and one allocator. The
+checked record stays the language's meaning, for the VM and Pascal. Until
+it lands no optimization is half underway (Steve 12-28: "I don't want to be
+refactoring against a moving target."). The IR starts with a types note. Code shared by two backends doesn't break the layer rule, as
 a backend reading past check would ("It's more about layers reaching up 2+
 layers being a problem"); how dune admits a shared library is settled when
 the first is needed. The VM doesn't veto lifting a fact, but a fact the VM
