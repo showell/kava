@@ -26,11 +26,8 @@
 // directly, and each routine its own scratch arrays; every other array a
 // routine reads or writes is a parameter.
 //
-// A frame's four loops live in four functions, turnLocals (A), composeWorlds
-// (B), addBetweens (C) and addMovedPoints (D), for now, since a loop body
-// can't hold a loop: they come back into one frame with nested loops (q435).
-// The sum is Roc's, one running sum a frame from 0: C's passed into D, and D's
-// added to the total.
+// A frame is one function holding its four loops in a row, as rocco.roc's
+// frame is, with Roc's one running sum a frame from 0, added to the total.
 
 const ROUNDS: i64 = 40;
 const NODES: i64 = 63;
@@ -274,19 +271,15 @@ function pushRotation(rotations: f64[], rotation: f64[], rotation_at: i64): void
   rotations.push(rotation[rotation_at + W]);
 }
 
-// A frame's four steps.
-
-// A: each local rotation turned by its spin and normalised; its position kept.
-function turnLocals(): void {
+// A frame, as rocco.roc's: its four loops in a row, one running sum from 0.
+function frame(): f64 {
+  // A: each local rotation turned by its spin and normalised; its position kept.
   for (const i of range(0, NODES)) {
     rotationMultiply(local_rotations, i * ROTATION, spins, i * ROTATION, frame_turn, 0);
     normalizedTurn(frame_turn, 0, local_rotations, i * ROTATION);
   }
-}
-
-// B: the root's world pose is its local one, and every other's is composed
-// from its parent's.
-function composeWorlds(): void {
+  // B: the root's world pose is its local one, and every other's is composed
+  // from its parent's.
   world_positions[0] = local_positions[0];
   world_positions[1] = local_positions[1];
   world_positions[2] = local_positions[2];
@@ -297,10 +290,7 @@ function composeWorlds(): void {
   for (const i of range(1, NODES)) {
     poseCompose(world_positions, world_rotations, (i - 1) / 2, local_positions, local_rotations, i, world_positions, world_rotations, i);
   }
-}
-
-// C: the frame's sum from 0, each between's four components added.
-function addBetweens(): f64 {
+  // C: each between's four components added to the frame's sum.
   let sum: f64 = 0.0;
   for (const i of range(0, NODES)) {
     vectorNormalize(world_positions, i * VECTOR, between_from, 0);
@@ -308,12 +298,7 @@ function addBetweens(): f64 {
     rotationBetween(between_from, 0, between_to, 0, between_turn, 0);
     sum = sum + between_turn[0] + between_turn[1] + between_turn[2] + between_turn[W];
   }
-  return sum;
-}
-
-// D: the frame's sum so far, each moved point's three numbers added.
-function addMovedPoints(sum_so_far: f64): f64 {
-  let sum: f64 = sum_so_far;
+  // D: each moved point's three numbers added to the same sum.
   for (const j of range(0, POINTS)) {
     const node: i64 = j % NODES;
     rotationRotate(points, j * VECTOR, world_rotations, node * ROTATION, moved_turned, 0);
@@ -359,8 +344,6 @@ for (const i of range(0, NODES)) {
 // The frames, and the checksum.
 let total: f64 = 0.0;
 for (const round of range(0, ROUNDS)) {
-  turnLocals();
-  composeWorlds();
-  total = total + addMovedPoints(addBetweens());
+  total = total + frame();
 }
 print_line(truncate_to_i64(total * MILLION));
