@@ -321,7 +321,14 @@ let rec operand : type k. context -> int -> k Check.operand -> instr list * int 
 
 and right_side : type k. context -> k Check.arithmetic -> right_side =
  fun h -> function
-  | Check.Binary _ -> Through_rax
+  | Check.Binary (operator, left, right) -> (
+      match (Check.arithmetic_scalar left, left) with
+      | Check.Integer_scalar integer, Check.Operand o -> (
+          match (shape o, right_side h right, immediate_binary Rcx integer (operator : Check.integer_valued Check.operator)) with
+          | Leaf found, Immediate n, Some applied -> Into_rcx (leaf Rcx h found @ applied n)
+          | (Leaf _ | Called _ | Indexed _ | Widened_from _ | Rounded_from _ | Negated_from _ | Chosen_from _), (Immediate _ | Into_rcx _ | Through_rax), (Some _ | None) -> Through_rax)
+      | Check.Integer_scalar _, Check.Binary _ -> Through_rax
+      | Check.F64_scalar, (Check.Operand _ | Check.Binary _) -> Through_rax)
   | Check.Operand o -> (
       match shape o with
       | Leaf found -> ( match immediate_leaf found with Some n -> Immediate n | None -> Into_rcx (leaf Rcx h found))
@@ -378,7 +385,7 @@ and arithmetic : type k. context -> int -> k Check.arithmetic -> instr list * in
           let k = next in
           let left, next = arithmetic h (next + 1) left in
           let side = right_side h right in
-          (match (side, immediate_binary integer (operator : Check.integer_valued Check.operator)) with
+          (match (side, immediate_binary Rax integer (operator : Check.integer_valued Check.operator)) with
           | Immediate n, Some applied -> (left @ applied n, next)
           | (Immediate _ | Into_rcx _ | Through_rax), (Some _ | None) ->
               let code, next = pair next left side (fun next -> arithmetic h next right) in
@@ -422,12 +429,12 @@ and index_into_rcx h next index =
       let code, next = arithmetic h next index in
       (code @ [ Mov (Rcx, Rax) ], next)
 
-and immediate_binary integer operator =
+and immediate_binary reg integer operator =
   let overflow = Check.Overflow integer in
   match (integer, operator) with
-  | Check.I64, Check.Add -> Some (fun n -> [ Add_imm (Rax, n); Trap_if (Overflow, overflow) ])
-  | Check.I64, Check.Subtract -> Some (fun n -> [ Sub_imm (Rax, n); Trap_if (Overflow, overflow) ])
-  | Check.I64, Check.Multiply -> Some (fun n -> [ Imul_imm (Rax, n); Trap_if (Overflow, overflow) ])
+  | Check.I64, Check.Add -> Some (fun n -> [ Add_imm (reg, n); Trap_if (Overflow, overflow) ])
+  | Check.I64, Check.Subtract -> Some (fun n -> [ Sub_imm (reg, n); Trap_if (Overflow, overflow) ])
+  | Check.I64, Check.Multiply -> Some (fun n -> [ Imul_imm (reg, n); Trap_if (Overflow, overflow) ])
   | Check.I64, (Check.Divide | Check.Remainder)
   | (Check.U8 | Check.U32 | Check.I32 | Check.U64), (Check.Add | Check.Subtract | Check.Multiply | Check.Divide | Check.Remainder) ->
       None
