@@ -1169,70 +1169,83 @@ let on_home s home = function
   | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
   | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall -> None
 
-let home_moves_read_in_place code =
-  let instrs = Array.of_list code in
-  let n = Array.length instrs in
-  let live = registers_live_after_each_instruction instrs in
-  let dropped = Array.make n false in
-  let modified_in_place s home k =
-    let trapping j = j < n && (match instrs.(j) with Trap_if _ -> true | Mov _ | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
+let is_trap = function
+  | Trap_if _ -> true
+  | Mov _ | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
   | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
   | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _
   | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _
   | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
-  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall -> false) in
-    let changed_at = k + 1 in
-    let stored_at = if trapping (k + 2) then k + 3 else k + 2 in
-    if stored_at >= n || as_move instrs.(stored_at) <> Some (home, s) || live.(stored_at) land bit s <> 0 then false
-    else
-      match on_home s home instrs.(changed_at) with
-      | Some changed ->
-          instrs.(changed_at) <- changed;
-          dropped.(k) <- true;
-          dropped.(stored_at) <- true;
-          true
-      | None -> false
-  in
-  let rec forward s home j renamed_so_far =
-    if j >= n then None
-    else if dropped.(j) then forward s home (j + 1) renamed_so_far
-    else
-      let i = instrs.(j) in
-      match here i with
+  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
+      false
+
+type annotated = { instr : instr; live_after : int }
+
+let annotated code =
+  let live = registers_live_after_each_instruction (Array.of_list code) in
+  List.mapi (fun k instr -> { instr; live_after = live.(k) }) code
+
+let dead_after s e = e.live_after land bit s = 0
+
+let rec moves_straight_back_dropped = function
+  | [] -> []
+  | first :: rest -> (
+      match (as_move first, rest) with
+      | Some (a, b), next :: after when as_move next = Some (b, a) -> moves_straight_back_dropped (first :: after)
+      | (Some _ | None), _ -> first :: moves_straight_back_dropped rest)
+
+let scratch_from_home e = match as_move e.instr with Some (s, home) when List.mem s scratch && List.mem home pool -> Some (s, home) | Some _ | None -> None
+
+let rec homes_updated_in_place = function
+  | [] -> []
+  | e :: rest -> (
+      let stored s home store = as_move store.instr = Some (home, s) && dead_after s store in
+      match (scratch_from_home e, rest) with
+      | Some (s, home), update :: trap :: store :: after when is_trap trap.instr && stored s home store -> (
+          match on_home s home update.instr with
+          | Some changed -> { update with instr = changed } :: trap :: homes_updated_in_place after
+          | None -> e :: homes_updated_in_place rest)
+      | Some (s, home), update :: store :: after when stored s home store -> (
+          match on_home s home update.instr with
+          | Some changed -> { update with instr = changed } :: homes_updated_in_place after
+          | None -> e :: homes_updated_in_place rest)
+      | (Some _ | None), _ -> e :: homes_updated_in_place rest)
+
+let rec read_until_dead s home = function
+  | [] -> None
+  | e :: rest -> (
+      match here e.instr with
       | Some _ -> None
       | None ->
-          let { reads; writes } = touched_by i in
-          let renamed = if List.mem s reads then read_through s home i else i in
-          let still_alive = live.(j) land bit s <> 0 && not (List.mem s writes) in
-          if List.mem s (touched_by renamed).reads then None
-          else if List.mem home writes && still_alive then None
+          let { reads; writes } = touched_by e.instr in
+          let renamed = if List.mem s reads then read_through s home e.instr else e.instr in
+          let alive = not (dead_after s e) && not (List.mem s writes) in
+          if List.mem s (touched_by renamed).reads || (List.mem home writes && alive) then None
+          else if not alive then Some ({ e with instr = renamed } :: rest)
           else
-            let renamed_so_far = if List.mem s reads then (j, renamed) :: renamed_so_far else renamed_so_far in
-            if not still_alive then Some renamed_so_far
-            else (
-              match flow_of i with
-              | Falls_through -> forward s home (j + 1) renamed_so_far
-              | Jumps_to _ | Branches_to _ | Ends -> None)
-  in
-  Array.iteri
-    (fun k i ->
-      if not dropped.(k) then
-        match as_move i with
-        | Some (a, b) when k + 1 < n && as_move instrs.(k + 1) = Some (b, a) -> dropped.(k + 1) <- true
-        | Some (s, home) when List.mem s scratch && List.mem home pool && modified_in_place s home k -> ()
-        | Some (s, home) when List.mem s scratch && List.mem home pool -> (
-            match forward s home (k + 1) [] with
-            | Some renamed ->
-                dropped.(k) <- true;
-                List.iter (fun (j, r) -> instrs.(j) <- r) renamed
-            | None -> ())
-        | Some _ | None -> ())
-    instrs;
-  List.filteri (fun k _ -> not dropped.(k)) (Array.to_list instrs)
+            match flow_of e.instr with
+            | Falls_through -> Option.map (fun later -> { e with instr = renamed } :: later) (read_until_dead s home rest)
+            | Jumps_to _ | Branches_to _ | Ends -> None)
+
+let rec home_reads_forwarded = function
+  | [] -> []
+  | e :: rest -> (
+      match scratch_from_home e with
+      | Some (s, home) -> (
+          match read_until_dead s home rest with
+          | Some renamed -> home_reads_forwarded renamed
+          | None -> e :: home_reads_forwarded rest)
+      | None -> e :: home_reads_forwarded rest)
+
+let homes_read_in_place code =
+  let instrs annotated_code = List.map (fun e -> e.instr) annotated_code in
+  let code = moves_straight_back_dropped code in
+  let code = instrs (homes_updated_in_place (annotated code)) in
+  instrs (home_reads_forwarded (annotated code))
 
 let registers code =
   let held = homes code in
-  (held, home_moves_read_in_place (List.map (homed held) code))
+  (held, homes_read_in_place (List.map (homed held) code))
 
 let parameter_slot = function
   | Check.Scalar_parameter local -> slot local
