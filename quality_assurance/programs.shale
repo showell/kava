@@ -1,11 +1,14 @@
 -- quality_assurance/programs.shale: what kava's two gates share, so neither
 -- copies it: the build, an exit status the compiler's source states, which
--- programs there are beside which oracles, and what a program that runs is
--- held to. The one gate (quality_assurance/gate.shale) and Pascal's
--- (pascal_backend/gate.shale) each use it; each passes its own name, who, for
--- the line a failure stops with.
+-- programs there are beside which oracles, what a program that runs is held
+-- to, and how a program becomes a Pascal executable. The one gate
+-- (quality_assurance/gate.shale) and Pascal's (pascal_backend/gate.shale) each
+-- use it, and so does the differential tester
+-- (quality_assurance/differential_programs.shale); each passes its own name,
+-- who, for the line a failure stops with.
 
 const BENCHMARKS = "kava_programs/benchmarks"
+const KAVA_PASCAL = "_build/default/pascal_backend/kava_pascal/kava_pascal.exe"
 
 function programs_fail(who, what)
   fail(who .. ": " .. what)
@@ -88,4 +91,33 @@ function expected_run(have, stem, trap_exit)
     code = trap_exit
   end
   return {text = text, code = code}
+end
+
+-- Free Pascal (/usr/bin/fpc) compiles pascal_backend/kava_runtime.pas into
+-- units, once a run, before any program is compiled against it.
+function pascal_runtime(who, units)
+  mkdir(units)
+  local runtime = run({"fpc", "-FU" .. units, "pascal_backend/kava_runtime.pas"}, {timeout_ms = 60000, tail = 40})
+  if runtime.ended ~= "exit" or runtime.code ~= 0 then
+    print(runtime.out)
+    programs_fail(who, "pascal_backend/kava_runtime.pas failed to compile")
+  end
+  return nil
+end
+
+-- A program's Pascal: kava_pascal writes dir/name.pas, and Free Pascal
+-- compiles it against units into the executable dir/name. The answer is
+-- {kava, made, why}: kava_pascal's run, whether the executable was written,
+-- and when it wasn't, why.
+function pascal_compile(source, dir, name, units)
+  local pas = dir .. "/" .. name .. ".pas"
+  local k = run({KAVA_PASCAL, source, pas}, {timeout_ms = 60000, whole = 1000000, want = "kava: the kava_pascal the build made"})
+  if k.ended ~= "exit" or k.code ~= 0 then return {kava = k, made = false, why = trim(get(lines(k.out), 1, "kava_pascal: exit " .. tostring(k.code)))} end
+  local c = run({"fpc", "-Fu" .. units, "-FU" .. units, "-FE" .. dir, "-o" .. dir .. "/" .. name, pas}, {timeout_ms = 60000, tail = 40})
+  if c.ended ~= "exit" or c.code ~= 0 then
+    local errors = re_lines(c.out, "(Error|Fatal):")
+    if #errors == 0 then return {kava = k, made = false, why = "fpc: exit " .. tostring(c.code)} end
+    return {kava = k, made = false, why = "fpc: " .. trim(errors[1].text)}
+  end
+  return {kava = k, made = true}
 end

@@ -1,24 +1,26 @@
 -- budget: steps=4000000000 programs=4000000 changes=4000000 reads=4000000 read_bytes=4000000000 arena_bytes=268435456 kept_bytes=67108864
 -- quality_assurance/differential_programs.shale: differential testing of kava's
--- three backends with generated programs (q426). Steve 12-28: "You can also
+-- backends with generated programs (q426). Steve 12-28: "You can also
 -- add the shale stuff and differential testing for tonight. You can be
 -- liberal with clock time tonight and conservative with changes."
 --
--- The VM, wasm and x86 share nothing below the checked tree, so each is the
--- others' oracle. The one gate holds the hand-written programs; this script
+-- The VM, wasm, x86 and Pascal share nothing below the checked tree, so each
+-- is the others' oracle. Pascal may lag (WORKING.md, "Pascal is a fourth
+-- backend that may lag"), so pascal=0 leaves it out; it is in by default. The one gate holds the hand-written programs; this script
 -- generates thousands more, small and well-typed, from what kava accepts
 -- today (kava_programs/test_programs/ and their .refused files are the
--- spec), compiles each to all three targets, runs each, and compares the
+-- spec), compiles each to every target, runs each, and compares the
 -- combined output and the exit status. A trap is an outcome to compare, not
 -- a failure. It is run by hand, never by the gate, from the repository's
 -- root, after a build:
 --
 --   shale quality_assurance/differential_programs.shale
 --   shale quality_assurance/differential_programs.shale seed=7 count=5000
+--   shale quality_assurance/differential_programs.shale pascal=0
 --
 -- One program at a time, one backend at a time: never run it beside a build
 -- or a gate on this box. Program k of a seed is the same program on every
--- run, so a seed and a count name a run. Everything it keeps is under
+-- run, so a seed and a count name a run (and pascal=0, when given). Everything it keeps is under
 -- _build/differential_programs/<seed>/, emptied when the run starts:
 --   disagreement_<k>/   the program, each target's outcome (<target>.out:
 --                       its exit status, then what it printed, both streams
@@ -29,13 +31,14 @@
 --                       a bug in this generator, or in kava's checker
 --   compile_failure_<k>/ a program a target failed to compile, or that the
 --                       targets compiled differently, with each one's output
---   timed_out_<k>.kava  a program all three ran past 10 s: a generator bug,
+--   timed_out_<k>.kava  a program every target ran past 10 s: a generator bug,
 --                       since every loop it writes is bounded
 -- The summary gives the counts, the lines compared, each disagreement's
 -- reduced program, each trap's message and each kind of refusal.
 
 const SEED = arg("seed", 1)
 const COUNT = arg("count", 2000)
+const PASCAL = arg("pascal", 1) ~= 0
 
 use("./programs.shale")
 
@@ -44,7 +47,12 @@ const REFUSED_EXIT = ocaml_status(WHO, "compiler_driver/driver.ml", "refused_sta
 const KAVA = "_build/default/command_line_tools/kava.exe"
 const KAVA_VM = "_build/default/command_line_tools/kava_vm.exe"
 const OUT = "_build/differential_programs/" .. SEED
-const TARGETS = {"vm", "wasm", "x86"}
+function targets(pascal)
+  if pascal then return {"vm", "wasm", "x86", "pascal"} end
+  return {"vm", "wasm", "x86"}
+end
+const TARGETS = targets(PASCAL)
+const PASCAL_UNITS = OUT .. "/pascal_units"
 const EXTENSIONS = {vm = "kvm", wasm = "wasm", x86 = "x86"}
 const RUN_TIMEOUT_MS = 10000
 const KEPT_LINES = 20000
@@ -578,8 +586,20 @@ end
 function case_compile(source, dir)
   local found = {all_ok = true, refused = 0, texts = {}, same = true}
   for t in TARGETS do
-    local r = run({KAVA, t, source, dir .. "/program." .. EXTENSIONS[t]}, {timeout_ms = 60000, whole = 1000000, want = "differential_programs: the kava compiler the build made"})
-    local text = "exit " .. tostring(r.code) .. " (" .. r.ended .. ")\n" .. r.out
+    local r = nil
+    local text = ""
+    if t == "pascal" then
+      local p = pascal_compile(source, dir, "program", PASCAL_UNITS)
+      r = p.kava
+      text = "exit " .. tostring(r.code) .. " (" .. r.ended .. ")\n" .. r.out
+      if not p.made and r.ended == "exit" and r.code == 0 then
+        text = text .. p.why .. "\n"
+        found.all_ok = false
+      end
+    else
+      r = run({KAVA, t, source, dir .. "/program." .. EXTENSIONS[t]}, {timeout_ms = 60000, whole = 1000000, want = "differential_programs: the kava compiler the build made"})
+      text = "exit " .. tostring(r.code) .. " (" .. r.ended .. ")\n" .. r.out
+    end
     found.texts[t] = text
     if r.ended ~= "exit" or r.code ~= 0 then found.all_ok = false end
     if r.ended == "exit" and r.code == REFUSED_EXIT then found.refused = found.refused + 1 end
@@ -593,13 +613,22 @@ function case_run(dir)
   local vm = run({KAVA_VM, dir .. "/program.kvm"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: the kava VM the build made"})
   local wasm = run({"wasmtime", dir .. "/program.wasm"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES})
   local x86 = run({"./" .. dir .. "/program.x86"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: the x86 executable kava just wrote"})
-  for pair in {{"vm", vm}, {"wasm", wasm}, {"x86", x86}} do
-    local r = pair[2]
-    outcomes[pair[1]] = "exit " .. tostring(r.code) .. " (" .. r.ended .. ")\n" .. r.out
+  local runs = {{"vm", vm}, {"wasm", wasm}, {"x86", x86}}
+  if PASCAL then
+    push(runs, {"pascal", run({"./" .. dir .. "/program"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: the executable Free Pascal just wrote"})})
   end
-  outcomes.agree = outcomes.vm == outcomes.wasm and outcomes.wasm == outcomes.x86
+  outcomes.agree = true
+  outcomes.all_stopped = true
+  for pair in runs do
+    local r = pair[2]
+    local code = "none"
+    if has_key(r, "code") then code = tostring(r.code) end
+    outcomes[pair[1]] = "exit " .. code .. " (" .. r.ended .. ")\n" .. r.out
+    if outcomes[pair[1]] ~= outcomes.vm then outcomes.agree = false end
+    if r.ended == "exit" or r.ended ~= vm.ended then outcomes.all_stopped = false end
+  end
   outcomes.ended = vm.ended
-  outcomes.code = vm.code
+  if has_key(vm, "code") then outcomes.code = vm.code end
   return outcomes
 end
 
@@ -608,11 +637,11 @@ end
 function case_judge(lines, dir)
   replace(dir .. "/program.kava", join(lines, "\n") .. "\n")
   local c = case_compile(dir .. "/program.kava", dir)
-  if c.refused == 3 and c.same then return {kind = "refused", texts = c.texts} end
+  if c.refused == #TARGETS and c.same then return {kind = "refused", texts = c.texts} end
   if not c.all_ok or not c.same then return {kind = "compile_failure", texts = c.texts} end
   local o = case_run(dir)
+  if o.all_stopped then return {kind = "timed_out", texts = o} end
   if not o.agree then return {kind = "disagreed", texts = o} end
-  if o.ended ~= "exit" then return {kind = "timed_out", texts = o} end
   if o.code ~= 0 then return {kind = "trapped", texts = o} end
   return {kind = "agreed", texts = o}
 end
@@ -625,8 +654,8 @@ function case_save(dir, prefix, lines, texts)
 end
 
 -- The reduction: delete a line, a block (an opening line through its closing
--- brace) or an else branch, keeping each deletion after which all three
--- targets still compile it and still disagree, until no deletion is kept.
+-- brace) or an else branch, keeping each deletion after which every target
+-- still compiles it and they still disagree, until no deletion is kept.
 function reduce_block_end(lines, i)
   local depth = 0
   for j = i, #lines do
@@ -708,12 +737,15 @@ function refusal_kind(text)
   return trim(re_replace(t, "^exit \\S+ \\(exit\\)\\n", ""))
 end
 
-for p in {KAVA, KAVA_VM} do
+local needed = {KAVA, KAVA_VM}
+if PASCAL then push(needed, KAVA_PASCAL) end
+for p in needed do
   if not exists(p) then fail(WHO .. ": " .. p .. " is missing: build first (quality_assurance/gate.shale's build)") end
 end
 if exists(OUT) then remove_tree(OUT) end
 mkdir(OUT .. "/work")
 mkdir(OUT .. "/reduce")
+if PASCAL then pascal_runtime(WHO, PASCAL_UNITS) end
 
 local started = now()
 local counts = {refused = 0, compile_failure = 0, timed_out = 0, trapped = 0, agreed = 0, disagreed = 0}
@@ -773,7 +805,7 @@ print("seed " .. SEED .. ": " .. COUNT .. " programs generated in " .. (now() - 
 for kind in {"refused", "compile_failure", "timed_out", "trapped", "agreed", "disagreed"} do
   print("  " .. pad(kind, 16) .. counts[kind])
 end
-print("  lines compared on all three targets, past each exit status: " .. compared)
+print("  lines compared on every target (" .. join(TARGETS, ", ") .. "), past each exit status: " .. compared)
 for line in reduced do print("disagreement: " .. line) end
 for dir in failures do print("compile failure: " .. dir) end
 for kind in trap_order do print("trapped, " .. traps[kind] .. ": " .. kind) end

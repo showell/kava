@@ -49,15 +49,8 @@ end
 
 -- Why a program lags on Pascal, or nil when it is held to its oracles.
 function lag(source, name, expected)
-  local pas = OUT .. "/" .. name .. ".pas"
-  local k = run({"_build/default/pascal_backend/kava_pascal/kava_pascal.exe", source, pas}, {timeout_ms = 60000, whole = 1000000, want = "pascal gate: the kava_pascal the build just made"})
-  if k.ended ~= "exit" or k.code ~= 0 then return trim(get(lines(k.out), 1, "kava_pascal: exit " .. tostring(k.code))) end
-  local c = run({"fpc", "-Fu" .. UNITS, "-FU" .. UNITS, "-FE" .. OUT, "-o" .. OUT .. "/" .. name, pas}, {timeout_ms = 60000, tail = 40})
-  if c.ended ~= "exit" or c.code ~= 0 then
-    local errors = re_lines(c.out, "(Error|Fatal):")
-    if #errors == 0 then return "fpc: exit " .. tostring(c.code) end
-    return "fpc: " .. trim(errors[1].text)
-  end
+  local c = pascal_compile(source, OUT, name, UNITS)
+  if not c.made then return c.why end
   local r = run({"./" .. OUT .. "/" .. name}, {timeout_ms = 60000, whole = 1000000, want = "pascal gate: the executable Free Pascal just wrote"})
   if r.ended ~= "exit" then return "ended by " .. r.ended end
   local d = first_difference(expected.text, r.out)
@@ -70,12 +63,7 @@ local TRAP_EXIT = ocaml_status(WHO, "compiler_layers/check/check.ml", "failure_s
 kava_build(WHO)
 local found = kava_programs(WHO)
 
-mkdir(UNITS)
-local runtime = run({"fpc", "-FU" .. UNITS, "pascal_backend/kava_runtime.pas"}, {timeout_ms = 60000, tail = 40})
-if runtime.ended ~= "exit" or runtime.code ~= 0 then
-  print(runtime.out)
-  pascal_fail("pascal_backend/kava_runtime.pas failed to compile")
-end
+pascal_runtime(WHO, UNITS)
 
 local lagging = false
 for stem in found.programs do
