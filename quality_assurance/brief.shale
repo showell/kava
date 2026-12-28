@@ -3,7 +3,7 @@
 -- written from memory (q415; Steve 12-28: "When you delegate a task, if the
 -- work you get has gaps, take the time to figure out why and modify briefs").
 --
---   shale quality_assurance/brief.shale role=implementer column=pascal note=PATH
+--   shale quality_assurance/brief.shale role=implementer column=pascal note=PATH pattern=COMMIT
 --   shale quality_assurance/brief.shale role=types_review column=pascal note=PATH slots=PATH
 --   shale quality_assurance/brief.shale role=diff_review column=pascal slots=PATH
 --
@@ -44,6 +44,8 @@ local note = arg("note", "")
 local slots = arg("slots", "")
 if role ~= "diff_review" and note == "" then brief_fail(role .. " needs note=, the column's types note") end
 if role ~= "implementer" and slots == "" then brief_fail(role .. " needs slots=, the session's filled slots") end
+local pattern = arg("pattern", "")
+if role == "implementer" and pattern == "" then brief_fail("implementer needs pattern=, the commit WORKING calls the last column's worked pattern") end
 if note ~= "" and not exists(note) then brief_fail("note= " .. note .. " does not exist") end
 if slots ~= "" and not exists(slots) then brief_fail("slots= " .. slots .. " does not exist") end
 
@@ -52,7 +54,7 @@ local parts = {}
 push(parts, "# Brief: " .. column .. ", " .. role .. "\n")
 push(parts, "You are working on kava, a small compiler in OCaml at " .. kava .. ". Read " .. kava .. "/WORKING.md first, then " .. kava .. "/README.md and " .. kava .. "/INFLUENCES.md. All shell work on this box goes through Shale (a hook refuses anything else): read " .. real("repos:shale/README.md") .. " and " .. real("repos:shale/docs/SHALE-AGENTS.md") .. " before your first command, and prefer the Read and Grep tools for reading code. The gate's header, " .. kava .. "/quality_assurance/gate.shale, says how kava is built and checked.\n")
 if role == "implementer" then
-  push(parts, "Your contract is the types note: " .. real(note) .. ". What it doesn't name isn't built.\n")
+  push(parts, "Your contract is the types note: " .. real(note) .. ". What it doesn't name isn't built. The worked pattern to read first is commit " .. pattern .. " (git show " .. pattern .. ", through Shale).\n")
 elseif role == "types_review" then
   push(parts, "This is the types review. Its input is the types note: " .. real(note) .. ". Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program.\n")
 else
