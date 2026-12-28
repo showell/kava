@@ -412,6 +412,7 @@ Steve 12-27: "A fib program should say fib! Also, I originally set a plan to hav
 - Does each one sit where the plan or the README puts things of its kind? A benchmark program goes in the benchmark directory, not with the test programs.
 - Is a twin named like its twin? A kava program and its Roc twin share their name, and the extension says the language.
 - Does a new walk of the tree follow the walk convention in Steve's standing calls, and does it answer a question no other walk already answers?
+- A change that adds or changes a walk gets a holistic review of every walk (Steve 12-28: "any review of walks needs to re-visit the other walks to make sure we're not causing drift or wasting resources"). Re-read all the `Walk_` modules and their callers. Two walks answering overlapping questions is drift. Two that cover the same tree where one would do is waste. A walk invoked where its answer isn't needed, or more than once for one answer, is waste too. Check where each walk is invoked as closely as what it does.
 - A name or place that's merely tolerable is a finding too. Naming is the reviewer's job here, not Steve's.
 
 #### 6. The tests
