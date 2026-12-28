@@ -2471,6 +2471,15 @@ type 'a rewritten = Unchanged | Rewritten of 'a
 
 let kept original = function Unchanged -> original | Rewritten found -> found
 
+let rec statements_hold_a_loop statements = List.exists statement_holds_a_loop statements
+
+and statement_holds_a_loop = function Bind _ -> false | Step s -> step_holds_a_loop s
+
+and step_holds_a_loop = function
+  | Loop _ -> true
+  | If { condition = _; chosen; otherwise } -> statements_hold_a_loop chosen || statements_hold_a_loop otherwise
+  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> false
+
 let with_callee_if_inlinable calls inlining f =
   let index = function_index f in
   let callee =
@@ -2480,7 +2489,7 @@ let with_callee_if_inlinable calls inlining f =
     | Valued { id = _; body = Valued_returns_anywhere _ } | Void { id = _; body = Void_returns_anywhere _ } -> None
   in
   match callee with
-  | Some callee when not (List.exists (calls_itself calls) (reached calls [ index ])) ->
+  | Some callee when (not (List.exists (calls_itself calls) (reached calls [ index ]))) && not (statements_hold_a_loop callee.statements) ->
       if
         Walk_block_to_count_the_operations_it_does.walk (callee_body (List.length (function_parameters f)) callee) <= most_operations_inlined
       then { callees = (index, callee) :: inlining.callees }
