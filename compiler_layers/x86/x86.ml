@@ -93,7 +93,7 @@ type load = Zero_extended_byte | Zero_extended_four | Sign_extended_four | Eight
 type slot = Slot of int
 type global_slot = Global of int
 type memory = Length_at of reg | Capacity_at of reg | Elements_at of reg
-type elements = Hoisted of slot | Hoisted_home of reg | Behind_header of reg
+type elements = Hoisted of { slot : slot; pointer : reg } | Hoisted_home of reg | Behind_header of { header : reg; pointer : reg }
 
 type instr =
   | Mov_imm of reg * Int64.t
@@ -107,10 +107,10 @@ type instr =
   | Load_memory of reg * memory
   | Store_memory of memory * reg
   | Cmp_memory of reg * memory
-  | Load_element of { into : reg; elements : elements; pointer : reg; index : reg; load : load }
-  | Store_element of { elements : elements; pointer : reg; index : reg; from : reg; width : width }
-  | Load_f64_element of { into : xmm; elements : elements; pointer : reg; index : reg }
-  | Store_f64_element of { elements : elements; pointer : reg; index : reg; from : xmm }
+  | Load_element of { into : reg; elements : elements; index : reg; load : load }
+  | Store_element of { elements : elements; index : reg; from : reg; width : width }
+  | Load_f64_element of { into : xmm; elements : elements; index : reg }
+  | Store_f64_element of { elements : elements; index : reg; from : xmm }
   | Copy_elements of { header : reg; block : reg; pointer : reg; counter : reg; value : reg; width : width }
   | Add of reg * reg
   | Sub of reg * reg
@@ -236,7 +236,7 @@ let held_width : type k. k Check.held -> width =
 
 let load_element : type k. reg -> elements -> reg -> k Check.held -> instr =
  fun into elements index held ->
-  Load_element { into; elements; pointer = Rdx; index; load = scalar_load (Check.held_scalar held) }
+  Load_element { into; elements; index; load = scalar_load (Check.held_scalar held) }
 
 let fresh hoisted = { hoisted; live = []; target = Xmm2; spare = [ Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] }
 
@@ -246,12 +246,12 @@ let within index held =
   [ reference Rdx held; Cmp_memory (index, Length_at Rdx); Trap_if (Above_or_equal, Check.Index_out_of_bounds) ]
 
 let elements_after_within h held =
-  match hoisted h held with Some s -> Hoisted s | None -> Behind_header Rdx
+  match hoisted h held with Some s -> Hoisted { slot = s; pointer = Rdx } | None -> Behind_header { header = Rdx; pointer = Rdx }
 
 let elements h held =
   match hoisted h held with
-  | Some s -> ([], Hoisted s)
-  | None -> ([ reference Rdx held ], Behind_header Rdx)
+  | Some s -> ([], Hoisted { slot = s; pointer = Rdx })
+  | None -> ([ reference Rdx held ], Behind_header { header = Rdx; pointer = Rdx })
 
 
 let immediate_leaf : type k. k leaf -> Imm32.t option = function
@@ -428,7 +428,7 @@ and f64_tree : context -> int -> Check.f64_valued Check.arithmetic -> instr list
       | Indexed { held; index } ->
           let code, next = index_into_rcx h next index in
           ( code @ within Rcx held
-            @ [ Load_f64_element { into = h.target; elements = elements_after_within h held; pointer = Rdx; index = Rcx } ],
+            @ [ Load_f64_element { into = h.target; elements = elements_after_within h held; index = Rcx } ],
             next )
       | Leaf _ | Called _ | Converted_from _ | Chosen_from _ | Negated_from _ | Rooted _ ->
           let code, next = operand h next o in
@@ -645,14 +645,14 @@ let rec step base returning h next = function
           let index, next = arithmetic h next index in
           let value, next = f64_tree h next tree in
           ( index @ [ Push Rax ] @ value @ [ Pop Rax ] @ within Rax held
-            @ [ Store_f64_element { elements = elements_after_within h held; pointer = Rdx; index = Rax; from = h.target } ],
+            @ [ Store_f64_element { elements = elements_after_within h held; index = Rax; from = h.target } ],
             next )
       | (Check.F64_scalar | Check.Integer_scalar _), (Check.Arithmetic (Check.Operand _ | Check.Binary _) | Check.Choose _) ->
           let index, next = arithmetic h next index in
           let side = match value with Check.Arithmetic a -> right_side h a | Check.Choose _ -> Through_rax in
           let code, next = pair next index side (fun next -> expr h next value) in
           ( code @ within Rax held
-            @ [ Store_element { elements = elements_after_within h held; pointer = Rdx; index = Rax; from = Rcx; width = held_width held } ],
+            @ [ Store_element { elements = elements_after_within h held; index = Rax; from = Rcx; width = held_width held } ],
             next ))
   | Check.Assign_proved { proof; value } ->
       let held = Check.Proof.held proof in
@@ -661,7 +661,7 @@ let rec step base returning h next = function
       ( value
         @ [ Mov (Rcx, Rax); Load (Rax, slot (Check.Proof.counter proof)) ]
         @ header
-        @ [ Store_element { elements = source; pointer = Rdx; index = Rax; from = Rcx; width = held_width held } ],
+        @ [ Store_element { elements = source; index = Rax; from = Rcx; width = held_width held } ],
         next )
   | Check.Push { held; value } ->
       let code, next = expr h next value in
@@ -762,7 +762,7 @@ let top base next = function
             let code, next = expr (fresh []) next item in
             ( code
               @ [ Mov_imm (Rcx, Int64.of_int j); Lea_array (Rdx, k);
-                  Store_element { elements = Behind_header Rdx; pointer = Rdx; index = Rcx; from = Rax; width = w } ],
+                  Store_element { elements = Behind_header { header = Rdx; pointer = Rdx }; index = Rcx; from = Rax; width = w } ],
               next ))
           next
           (List.mapi (fun j item -> (j, item)) items)
@@ -902,7 +902,7 @@ let push_routine w =
     Copy_elements { header = Rdx; block = Rsi; pointer = Rdi; counter = Rcx; value = Rax; width = w };
     Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax);
     Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax;
-    Store_element { elements = Behind_header Rdx; pointer = Rdi; index = Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
+    Store_element { elements = Behind_header { header = Rdx; pointer = Rdi }; index = Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
 
 let trap_routine trap = write_text Stderr (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
@@ -926,7 +926,7 @@ let homes code =
         ( Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _
         | Unhalved _ | Converted _ | Printed _ | Epilogue ) ->
         (span, heat, entered, found)
-    | Load (_, s) | Store (s, _) | Load_element { elements = Hoisted s; _ } | Store_element { elements = Hoisted s; _ } | Load_f64_element { elements = Hoisted s; _ } | Store_f64_element { elements = Hoisted s; _ } ->
+    | Load (_, s) | Store (s, _) | Load_element { elements = Hoisted { slot = s; pointer = _ }; _ } | Store_element { elements = Hoisted { slot = s; pointer = _ }; _ } | Load_f64_element { elements = Hoisted { slot = s; pointer = _ }; _ } | Store_f64_element { elements = Hoisted { slot = s; pointer = _ }; _ } ->
         (span, heat, entered, (s, span, heat) :: found)
     | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
   | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
@@ -966,13 +966,13 @@ let homed held i =
   match i with
   | Load (reg, s) -> ( match List.assoc_opt s held with Some home -> Mov (reg, home) | None -> i)
   | Store (s, reg) -> ( match List.assoc_opt s held with Some home -> Mov (home, reg) | None -> i)
-  | Load_element ({ elements = Hoisted s; _ } as l) -> (
+  | Load_element ({ elements = Hoisted { slot = s; pointer = _ }; _ } as l) -> (
       match List.assoc_opt s held with Some home -> Load_element { l with elements = Hoisted_home home } | None -> i)
-  | Store_element ({ elements = Hoisted s; _ } as l) -> (
+  | Store_element ({ elements = Hoisted { slot = s; pointer = _ }; _ } as l) -> (
       match List.assoc_opt s held with Some home -> Store_element { l with elements = Hoisted_home home } | None -> i)
-  | Load_f64_element ({ elements = Hoisted s; _ } as l) -> (
+  | Load_f64_element ({ elements = Hoisted { slot = s; pointer = _ }; _ } as l) -> (
       match List.assoc_opt s held with Some home -> Load_f64_element { l with elements = Hoisted_home home } | None -> i)
-  | Store_f64_element ({ elements = Hoisted s; _ } as l) -> (
+  | Store_f64_element ({ elements = Hoisted { slot = s; pointer = _ }; _ } as l) -> (
       match List.assoc_opt s held with Some home -> Store_f64_element { l with elements = Hoisted_home home } | None -> i)
   | Here _ | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
   | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
@@ -1016,9 +1016,9 @@ let here = function
 
 let memory_base = function Length_at base | Capacity_at base | Elements_at base -> base
 
-let elements_source = function Hoisted _ -> [] | Hoisted_home home -> [ home ] | Behind_header header -> [ header ]
+let elements_source = function Hoisted _ -> [] | Hoisted_home home -> [ home ] | Behind_header { header; pointer = _ } -> [ header ]
 
-let pointer_written pointer = function Hoisted_home _ -> [] | Hoisted _ | Behind_header _ -> [ pointer ]
+let pointer_written = function Hoisted_home _ -> [] | Hoisted { slot = _; pointer } | Behind_header { header = _; pointer } -> [ pointer ]
 
 type registers_touched = { reads : reg list; writes : reg list }
 
@@ -1033,10 +1033,10 @@ let touched_by = function
   | Store (_, r) | Store_global (_, r) | Push r | Store_stack (_, r) | Movq_to_xmm (_, r) | Cvtsi2sd (_, r) | Cmp_imm (r, _) -> { reads = [ r ]; writes = [] }
   | Load_memory (r, m) -> { reads = [ memory_base m ]; writes = [ r ] }
   | Store_memory (m, r) | Cmp_memory (r, m) -> { reads = [ memory_base m; r ]; writes = [] }
-  | Load_element { into; elements; pointer; index; load = _ } -> { reads = index :: elements_source elements; writes = into :: pointer_written pointer elements }
-  | Store_element { elements; pointer; index; from; width = _ } -> { reads = index :: from :: elements_source elements; writes = pointer_written pointer elements }
-  | Load_f64_element { into = _; elements; pointer; index } | Store_f64_element { elements; pointer; index; from = _ } ->
-      { reads = index :: elements_source elements; writes = pointer_written pointer elements }
+  | Load_element { into; elements; index; load = _ } -> { reads = index :: elements_source elements; writes = into :: pointer_written elements }
+  | Store_element { elements; index; from; width = _ } -> { reads = index :: from :: elements_source elements; writes = pointer_written elements }
+  | Load_f64_element { into = _; elements; index } | Store_f64_element { elements; index; from = _ } ->
+      { reads = index :: elements_source elements; writes = pointer_written elements }
   | Copy_elements { header; block; pointer; counter; value; width = _ } -> { reads = [ header; block ]; writes = [ pointer; counter; value ] }
   | Add (d, s) | Sub (d, s) | Imul (d, s) | Or (d, s) | Xor (d, s) | And (d, s) | Add32 (d, s) | Sub32 (d, s) | Cmov (_, d, s) ->
       { reads = [ d; s ]; writes = [ d ] }
@@ -1099,7 +1099,7 @@ let registers_live_after_each_instruction instrs =
   live_out
 
 let renamed_source scratch_reg home = function
-  | Behind_header header when header = scratch_reg -> Behind_header home
+  | Behind_header { header; pointer } when header = scratch_reg -> Behind_header { header = home; pointer }
   | (Hoisted _ | Hoisted_home _ | Behind_header _) as e -> e
 
 let read_through scratch_reg home i =
@@ -1312,10 +1312,6 @@ let condition_code = function
   | Less -> Some 0x8c
   | Parity -> Some 0x8a
 
-let loaded pointer = function
-  | Hoisted s -> Load (pointer, s)
-  | Hoisted_home home -> Mov (pointer, home)
-  | Behind_header header -> Load_memory (pointer, Elements_at header)
 
 let rec instruction i =
   let b = Buffer.create 16 in
@@ -1382,11 +1378,13 @@ let rec instruction i =
     int32 disp
   in
   let encoded i = Buffer.add_string b (fst (instruction i)) in
-  let based pointer elements =
-    match elements with
+  let based = function
     | Hoisted_home home -> home
-    | Hoisted _ | Behind_header _ ->
-        encoded (loaded pointer elements);
+    | Hoisted { slot; pointer } ->
+        encoded (Load (pointer, slot));
+        pointer
+    | Behind_header { header; pointer } ->
+        encoded (Load_memory (pointer, Elements_at header));
         pointer
   in
   let load_element into base index load =
@@ -1435,8 +1433,8 @@ let rec instruction i =
     byte op;
     byte (0xc0 lor (field lsl 3) lor rm)
   in
-  let f64_element op x elements pointer index =
-    let base = based pointer elements in
+  let f64_element op x elements index =
+    let base = based elements in
     byte 0xf2;
     narrow ~r:0 ~x:(high index) ~base:(high base);
     byte 0x0f;
@@ -1600,17 +1598,17 @@ let rec instruction i =
     | Cmp_memory (reg, memory) ->
         addressed 0x3b reg memory;
         None
-    | Load_element { into; elements; pointer; index; load } ->
-        load_element into (based pointer elements) index load;
+    | Load_element { into; elements; index; load } ->
+        load_element into (based elements) index load;
         None
-    | Store_element { elements; pointer; index; from; width = w } ->
-        store_element from (based pointer elements) index w;
+    | Store_element { elements; index; from; width = w } ->
+        store_element from (based elements) index w;
         None
-    | Load_f64_element { into; elements; pointer; index } ->
-        f64_element 0x10 into elements pointer index;
+    | Load_f64_element { into; elements; index } ->
+        f64_element 0x10 into elements index;
         None
-    | Store_f64_element { elements; pointer; index; from } ->
-        f64_element 0x11 from elements pointer index;
+    | Store_f64_element { elements; index; from } ->
+        f64_element 0x11 from elements index;
         None
     | Copy_elements { header; block; pointer; counter; value; width = w } ->
         encoded (Load_memory (pointer, Elements_at header));
