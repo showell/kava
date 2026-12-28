@@ -42,3 +42,8 @@ b476c90	changed	range_loop_two_arrays	kava-x86	1000000	median_wall_ms_3_rounds	8
 2891c27	clean	run_fib_race	kava-wasm-v8	740000	median_wall_ms_1_rounds	16363
 2891c27	clean	run_fib_race	kava-wasm-v8-defaults	740000	median_wall_ms_1_rounds	19451
 2891c27	clean	run_fib_race	roc	740000	median_wall_ms_1_rounds	40311
+00b3881	clean	run_rocco_race	kava-x86	60000	median_wall_ms_3_rounds	9518
+00b3881	clean	run_rocco_race	kava-wasm	60000	median_wall_ms_3_rounds	12191
+00b3881	clean	run_rocco_race	kava-wasm-v8	60000	median_wall_ms_3_rounds	11734
+00b3881	clean	run_rocco_race	kava-wasm-v8-defaults	60000	median_wall_ms_3_rounds	11740
+00b3881	clean	run_rocco_race	roc	60000	median_wall_ms_3_rounds	1140
