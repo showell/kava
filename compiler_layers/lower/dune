@@ -1,0 +1,3 @@
+(library
+ (name lower)
+ (libraries check vocabulary))

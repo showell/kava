@@ -4,17 +4,16 @@ module Imm32 : sig
   val of_int : int -> t
   val of_bits : Int64.t -> t option
   val to_int32 : t -> Int32.t
-  val to_int64 : t -> Int64.t
 end = struct
   type t = Int32.t
 
   let of_bits bits = if Int64.compare bits (-2147483648L) >= 0 && Int64.compare bits 2147483647L <= 0 then Some (Int64.to_int32 bits) else None
   let of_int n = match of_bits (Int64.of_int n) with Some n -> n | None -> invalid_arg "Imm32.of_int: not a 32-bit immediate"
   let to_int32 n = n
-  let to_int64 = Int64.of_int32
 end
 
 let imm = Imm32.of_int
+
 
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi | R8 | R9 | R10 | R11 | R12 | R13 | R14 | R15
 type channel = Out of Vocabulary.ending | Diagnostic
@@ -30,7 +29,6 @@ type label =
   | Push_room
   | Otherwise of int
   | Joined of int
-  | Loop_region of int
   | Loop_top of int
   | Loop_exit of int
   | Divides of int
@@ -90,110 +88,95 @@ type condition =
 type equality = Ordered_equal | Unordered_or_unequal
 type xmm = Xmm0 | Xmm1 | Xmm2 | Xmm3 | Xmm4 | Xmm5 | Xmm6 | Xmm7
 type load = Zero_extended_byte | Zero_extended_four | Sign_extended_four | Eight_bytes
+
 type slot = Slot of int
 type global_slot = Global of int
-type memory = Length_at of reg | Capacity_at of reg | Elements_at of reg
-type elements = Hoisted of { slot : slot; pointer : reg } | Hoisted_home of reg | Behind_header of { header : reg; pointer : reg }
+type 'r memory = Length_at of 'r | Capacity_at of 'r | Elements_at of 'r
 
-type instr =
-  | Mov_imm of reg * Int64.t
-  | Mov of reg * reg
-  | Load of reg * slot
-  | Load_argument of reg * int
-  | Store of slot * reg
-  | Load_global of reg * global_slot
-  | Store_global of global_slot * reg
-  | Lea_array of reg * int
-  | Load_memory of reg * memory
-  | Store_memory of memory * reg
-  | Cmp_memory of reg * memory
-  | Load_element of { into : reg; elements : elements; index : reg; load : load }
-  | Store_element of { elements : elements; index : reg; from : reg; width : width }
-  | Load_f64_element of { into : xmm; elements : elements; index : reg }
-  | Store_f64_element of { elements : elements; index : reg; from : xmm }
-  | Copy_elements of { header : reg; block : reg; pointer : reg; counter : reg; value : reg; width : width }
-  | Add of reg * reg
-  | Sub of reg * reg
-  | Imul of reg * reg
-  | Imul_imm of reg * Imm32.t
-  | Cmov of condition * reg * reg
-  | Add32 of reg * reg
-  | Sub32 of reg * reg
-  | Mul32 of reg
-  | Add_imm of reg * Imm32.t
-  | Sub_imm of reg * Imm32.t
-  | And_imm of reg * Imm32.t
-  | Cmp of reg * reg
-  | Cmp_imm of reg * Imm32.t
-  | Test of reg * reg
-  | Zero of reg
-  | Inc of reg
-  | Dec of reg
-  | Neg of reg
+type ('r, 'x) instr =
+  | Mov_imm of 'r * Int64.t
+  | Mov of 'r * 'r
+  | Load of 'r * slot
+  | Load_argument of 'r * int
+  | Store of slot * 'r
+  | Load_xmm of 'x * slot
+  | Store_xmm of slot * 'x
+  | Movsd of 'x * 'x
+  | Load_global of 'r * global_slot
+  | Store_global of global_slot * 'r
+  | Lea_array of 'r * int
+  | Load_memory of 'r * 'r memory
+  | Store_memory of 'r memory * 'r
+  | Cmp_memory of 'r * 'r memory
+  | Load_element of { into : 'r; elements : 'r; index : 'r; load : load }
+  | Store_element of { elements : 'r; index : 'r; from : 'r; width : width }
+  | Load_f64_element of { into : 'x; elements : 'r; index : 'r }
+  | Store_f64_element of { elements : 'r; index : 'r; from : 'x }
+  | Copy_elements of { header : 'r; block : 'r; pointer : 'r; counter : 'r; value : 'r; width : width }
+  | Add of 'r * 'r
+  | Sub of 'r * 'r
+  | Imul of 'r * 'r
+  | Imul_imm of 'r * Imm32.t
+  | Cmov of condition * 'r * 'r
+  | Add32 of 'r * 'r
+  | Sub32 of 'r * 'r
+  | Mul32 of 'r
+  | Add_imm of 'r * Imm32.t
+  | Sub_imm of 'r * Imm32.t
+  | And_imm of 'r * Imm32.t
+  | Cmp of 'r * 'r
+  | Cmp_imm of 'r * Imm32.t
+  | Test of 'r * 'r
+  | Zero of 'r
+  | Inc of 'r
+  | Dec of 'r
+  | Neg of 'r
   | Cqo
-  | Idiv of reg
-  | Mul of reg
-  | Div of reg
-  | Push of reg
-  | Pop of reg
+  | Idiv of 'r
+  | Mul of 'r
+  | Div of 'r
+  | Push of 'r
+  | Pop of 'r
   | Store_dl_at_rsi
-  | Lea_stack of reg * int
-  | Load_stack of reg * int
-  | Lea_message of reg * string
+  | Lea_stack of 'r * int
+  | Load_stack of 'r * int
+  | Lea_message of 'r * string
   | Jump of condition * label
   | Jump_equality of equality * label
   | Trap_if of condition * Vocabulary.trap
-  | Movq_to_xmm of xmm * reg
-  | Movq_from_xmm of reg * xmm
-  | Addsd of xmm * xmm
-  | Subsd of xmm * xmm
-  | Mulsd of xmm * xmm
-  | Divsd of xmm * xmm
-  | Sqrtsd of xmm * xmm
-  | Ucomisd of xmm * xmm
-  | Cvtsi2sd of xmm * reg
-  | Roundsd of xmm * xmm
-  | Cvttsd2si of reg * xmm
-  | Shr_imm of reg * int
-  | Or of reg * reg
-  | Xor of reg * reg
-  | And of reg * reg
-  | Store_stack of int * reg
-  | Load_limb of reg * reg
-  | Store_limb of reg * reg
-  | Load_byte of reg * reg * int
-  | Store_byte of reg * int * reg
+  | Movq_to_xmm of 'x * 'r
+  | Movq_from_xmm of 'r * 'x
+  | Addsd of 'x * 'x
+  | Subsd of 'x * 'x
+  | Mulsd of 'x * 'x
+  | Divsd of 'x * 'x
+  | Sqrtsd of 'x * 'x
+  | Ucomisd of 'x * 'x
+  | Cvtsi2sd of 'x * 'r
+  | Roundsd of 'x * 'x
+  | Cvttsd2si of 'r * 'x
+  | Shr_imm of 'r * int
+  | Or of 'r * 'r
+  | Xor of 'r * 'r
+  | And of 'r * 'r
+  | Store_stack of int * 'r
+  | Load_limb of 'r * 'r
+  | Store_limb of 'r * 'r
+  | Load_byte of 'r * 'r * int
+  | Store_byte of 'r * int * 'r
   | Here of label
   | Call of callee
   | Ret
   | Syscall
 
-type context = { hoisted : (Check.some_held * slot) list; live : xmm list; target : xmm; spare : xmm list }
-
-type right_side = Into_rcx of instr list | Immediate of Imm32.t | Through_rax
-
-type _ leaf =
-  | Constant_leaf : Vocabulary.value -> Vocabulary.integer_valued leaf
-  | F64_constant_leaf : Vocabulary.F64.t -> Vocabulary.f64_valued leaf
-  | Read_leaf : 'k Check.Local.t -> 'k leaf
-  | Global_leaf : 'k Check.Global.t -> 'k leaf
-  | Length_leaf : 'h Check.held -> Vocabulary.integer_valued leaf
-  | Proved_leaf : 'k Check.Proof.t -> 'k leaf
-
-type _ shape =
-  | Leaf : 'k leaf -> 'k shape
-  | Called : { func : 'k Vocabulary.scalar Check.Func.t; arguments : Check.argument list } -> 'k shape
-  | Indexed : { held : 'k Check.held; index : Vocabulary.integer_valued Check.arithmetic } -> 'k shape
-  | Converted_from : Vocabulary.integer_valued Check.expr -> Vocabulary.f64_valued shape
-  | Widened_from : Vocabulary.integer_valued Check.expr -> Vocabulary.integer_valued shape
-  | Rounded_from : { argument : Vocabulary.f64_valued Check.expr; rounding : Vocabulary.rounding } -> Vocabulary.integer_valued shape
-  | Negated_from : 'k Check.arithmetic -> 'k shape
-  | Rooted : Vocabulary.f64_valued Check.expr -> Vocabulary.f64_valued shape
-  | Chosen_from : { condition : Check.comparison; chosen : 'k Check.expr; otherwise : 'k Check.expr } -> 'k shape
-type region = Function_wide | Within of int * region
+type integer_virtual = Integer_temporary of int | Integer_variable of int
+type float_virtual = Float_temporary of int | Float_variable of int
+type virtual_register = Fixed of reg | Virtual of integer_virtual
+type selected = (virtual_register, float_virtual) instr
+type machine = (reg, xmm) instr
 
 type entry = Main | Entry of callee
-type program = { blocks : (entry * instr list) list; messages : string list; globals : int; arrays : room list }
+type program = { blocks : (entry * machine list) list; messages : string list; globals : int; arrays : room list }
 type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot | Array_place of int
 
 let buffer_bytes = 32
@@ -225,346 +208,206 @@ let scalar_load : type k. k Vocabulary.scalar -> load = function
   | Vocabulary.Integer_scalar integer -> integer_load integer
   | Vocabulary.F64_scalar -> Eight_bytes
 
-let slot local = Slot (Check.Frame_slot.index (Check.Local.frame_slot local))
+let memory_mapped f = function Length_at r -> Length_at (f r) | Capacity_at r -> Capacity_at (f r) | Elements_at r -> Elements_at (f r)
+let memory_base = function Length_at base | Capacity_at base | Elements_at base -> base
 
-let reference reg = function
-  | Check.Local_held local -> Load (reg, Slot (Check.Frame_slot.index (Check.Array_local.frame_slot local)))
-  | Check.Global_held global -> Lea_array (reg, Check.Array_global.index global)
+let mapped f g = function
+  | Mov_imm (r, n) -> Mov_imm (f r, n)
+  | Mov (d, s) -> Mov (f d, f s)
+  | Load (r, s) -> Load (f r, s)
+  | Load_argument (r, k) -> Load_argument (f r, k)
+  | Store (s, r) -> Store (s, f r)
+  | Load_xmm (x, s) -> Load_xmm (g x, s)
+  | Store_xmm (s, x) -> Store_xmm (s, g x)
+  | Movsd (a, c) -> Movsd (g a, g c)
+  | Load_global (r, k) -> Load_global (f r, k)
+  | Store_global (k, r) -> Store_global (k, f r)
+  | Lea_array (r, k) -> Lea_array (f r, k)
+  | Load_memory (r, m) -> Load_memory (f r, memory_mapped f m)
+  | Store_memory (m, r) -> Store_memory (memory_mapped f m, f r)
+  | Cmp_memory (r, m) -> Cmp_memory (f r, memory_mapped f m)
+  | Load_element { into; elements; index; load } -> Load_element { into = f into; elements = f elements; index = f index; load }
+  | Store_element { elements; index; from; width } -> Store_element { elements = f elements; index = f index; from = f from; width }
+  | Load_f64_element { into; elements; index } -> Load_f64_element { into = g into; elements = f elements; index = f index }
+  | Store_f64_element { elements; index; from } -> Store_f64_element { elements = f elements; index = f index; from = g from }
+  | Copy_elements { header; block; pointer; counter; value; width } ->
+      Copy_elements { header = f header; block = f block; pointer = f pointer; counter = f counter; value = f value; width }
+  | Add (d, s) -> Add (f d, f s)
+  | Sub (d, s) -> Sub (f d, f s)
+  | Imul (d, s) -> Imul (f d, f s)
+  | Imul_imm (r, n) -> Imul_imm (f r, n)
+  | Cmov (c, d, s) -> Cmov (c, f d, f s)
+  | Add32 (d, s) -> Add32 (f d, f s)
+  | Sub32 (d, s) -> Sub32 (f d, f s)
+  | Mul32 r -> Mul32 (f r)
+  | Add_imm (r, n) -> Add_imm (f r, n)
+  | Sub_imm (r, n) -> Sub_imm (f r, n)
+  | And_imm (r, n) -> And_imm (f r, n)
+  | Cmp (x, y) -> Cmp (f x, f y)
+  | Cmp_imm (r, n) -> Cmp_imm (f r, n)
+  | Test (x, y) -> Test (f x, f y)
+  | Zero r -> Zero (f r)
+  | Inc r -> Inc (f r)
+  | Dec r -> Dec (f r)
+  | Neg r -> Neg (f r)
+  | Cqo -> Cqo
+  | Idiv r -> Idiv (f r)
+  | Mul r -> Mul (f r)
+  | Div r -> Div (f r)
+  | Push r -> Push (f r)
+  | Pop r -> Pop (f r)
+  | Store_dl_at_rsi -> Store_dl_at_rsi
+  | Lea_stack (r, d) -> Lea_stack (f r, d)
+  | Load_stack (r, d) -> Load_stack (f r, d)
+  | Lea_message (r, t) -> Lea_message (f r, t)
+  | Jump (c, l) -> Jump (c, l)
+  | Jump_equality (e, l) -> Jump_equality (e, l)
+  | Trap_if (c, t) -> Trap_if (c, t)
+  | Movq_to_xmm (x, r) -> Movq_to_xmm (g x, f r)
+  | Movq_from_xmm (r, x) -> Movq_from_xmm (f r, g x)
+  | Addsd (a, c) -> Addsd (g a, g c)
+  | Subsd (a, c) -> Subsd (g a, g c)
+  | Mulsd (a, c) -> Mulsd (g a, g c)
+  | Divsd (a, c) -> Divsd (g a, g c)
+  | Sqrtsd (a, c) -> Sqrtsd (g a, g c)
+  | Ucomisd (a, c) -> Ucomisd (g a, g c)
+  | Cvtsi2sd (x, r) -> Cvtsi2sd (g x, f r)
+  | Roundsd (a, c) -> Roundsd (g a, g c)
+  | Cvttsd2si (r, x) -> Cvttsd2si (f r, g x)
+  | Shr_imm (r, n) -> Shr_imm (f r, n)
+  | Or (d, s) -> Or (f d, f s)
+  | Xor (d, s) -> Xor (f d, f s)
+  | And (d, s) -> And (f d, f s)
+  | Store_stack (d, r) -> Store_stack (d, f r)
+  | Load_limb (r, i) -> Load_limb (f r, f i)
+  | Store_limb (i, r) -> Store_limb (f i, f r)
+  | Load_byte (r, b, d) -> Load_byte (f r, f b, d)
+  | Store_byte (b, d, r) -> Store_byte (f b, d, f r)
+  | Here l -> Here l
+  | Call c -> Call c
+  | Ret -> Ret
+  | Syscall -> Syscall
 
-let held_width : type k. k Check.held -> width =
- fun held -> scalar_width (Check.held_scalar held)
+type ('r, 'x) uses = { reads : 'r list; writes : 'r list; float_reads : 'x list; float_writes : 'x list }
 
-let load_element : type k. reg -> elements -> reg -> k Check.held -> instr =
- fun into elements index held ->
-  Load_element { into; elements; index; load = scalar_load (Check.held_scalar held) }
+let reading reads = { reads; writes = []; float_reads = []; float_writes = [] }
+let writing writes = { reads = []; writes; float_reads = []; float_writes = [] }
+let updating r = { reads = [ r ]; writes = [ r ]; float_reads = []; float_writes = [] }
+let untouched = { reads = []; writes = []; float_reads = []; float_writes = [] }
 
-let fresh hoisted = { hoisted; live = []; target = Xmm2; spare = [ Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] }
+let uses = function
+  | Mov_imm (r, _) | Load (r, _) | Load_argument (r, _) | Load_global (r, _) | Lea_array (r, _) | Zero r | Pop r | Lea_stack (r, _) | Load_stack (r, _)
+  | Lea_message (r, _) ->
+      writing [ r ]
+  | Mov (d, s) -> { (reading [ s ]) with writes = [ d ] }
+  | Store (_, r) | Store_global (_, r) | Push r | Store_stack (_, r) | Cmp_imm (r, _) | Mul32 r | Mul r | Idiv r | Div r -> reading [ r ]
+  | Load_xmm (x, _) -> { untouched with float_writes = [ x ] }
+  | Store_xmm (_, x) -> { untouched with float_reads = [ x ] }
+  | Movsd (a, c) | Sqrtsd (a, c) | Roundsd (a, c) -> { untouched with float_reads = [ c ]; float_writes = [ a ] }
+  | Load_memory (r, m) -> { (reading [ memory_base m ]) with writes = [ r ] }
+  | Store_memory (m, r) | Cmp_memory (r, m) -> reading [ memory_base m; r ]
+  | Load_element { into; elements; index; load = _ } -> { (reading [ elements; index ]) with writes = [ into ] }
+  | Store_element { elements; index; from; width = _ } -> reading [ elements; index; from ]
+  | Load_f64_element { into; elements; index } -> { (reading [ elements; index ]) with float_writes = [ into ] }
+  | Store_f64_element { elements; index; from } -> { (reading [ elements; index ]) with float_reads = [ from ] }
+  | Copy_elements { header; block; pointer; counter; value; width = _ } -> { (reading [ header; block ]) with writes = [ pointer; counter; value ] }
+  | Add (d, s) | Sub (d, s) | Imul (d, s) | Or (d, s) | Xor (d, s) | And (d, s) | Add32 (d, s) | Sub32 (d, s) | Cmov (_, d, s) ->
+      { (reading [ d; s ]) with writes = [ d ] }
+  | Imul_imm (r, _) | Add_imm (r, _) | Sub_imm (r, _) | And_imm (r, _) | Inc r | Dec r | Neg r | Shr_imm (r, _) -> updating r
+  | Cmp (x, y) | Test (x, y) | Store_limb (x, y) -> reading [ x; y ]
+  | Load_limb (r, i) | Load_byte (r, i, _) -> { (reading [ i ]) with writes = [ r ] }
+  | Store_byte (b, _, r) -> reading [ b; r ]
+  | Movq_to_xmm (x, r) | Cvtsi2sd (x, r) -> { (reading [ r ]) with float_writes = [ x ] }
+  | Movq_from_xmm (r, x) | Cvttsd2si (r, x) -> { (writing [ r ]) with float_reads = [ x ] }
+  | Addsd (a, c) | Subsd (a, c) | Mulsd (a, c) | Divsd (a, c) -> { untouched with float_reads = [ a; c ]; float_writes = [ a ] }
+  | Ucomisd (a, c) -> { untouched with float_reads = [ a; c ] }
+  | Cqo | Store_dl_at_rsi | Jump _ | Jump_equality _ | Trap_if _ | Here _ | Call _ | Ret | Syscall -> untouched
 
-let hoisted h held = List.find_map (fun (found, s) -> if Check.same_array found (Check.Some_held held) then Some s else None) h.hoisted
+let exit_with fixed code = [ Mov_imm (fixed Rax, 60L); Mov_imm (fixed Rdi, Int64.of_int code); Syscall ]
+let stream_fd = function Stdout -> 1L | Stderr -> 2L
+let stream_of = function Out _ -> Stdout | Diagnostic -> Stderr
 
-let within index held =
-  [ reference Rdx held; Cmp_memory (index, Length_at Rdx); Trap_if (Above_or_equal, Vocabulary.Index_out_of_bounds) ]
+let write_text fixed stream text =
+  [ Mov_imm (fixed Rax, 1L); Mov_imm (fixed Rdi, stream_fd stream); Lea_message (fixed Rsi, text); Mov_imm (fixed Rdx, Int64.of_int (String.length text)); Syscall ]
 
-let elements_after_within h held =
-  match hoisted h held with Some s -> Hoisted { slot = s; pointer = Rdx } | None -> Behind_header { header = Rdx; pointer = Rdx }
+type selection = {
+  mutable next_virtual : int;
+  mutable next_label : int;
+  integers : (int, virtual_register) Hashtbl.t;
+  floats : (int, float_virtual) Hashtbl.t;
+  constants : (int, Int64.t) Hashtbl.t;
+  mutable code : selected list;
+}
 
-let elements h held =
-  match hoisted h held with
-  | Some s -> ([], Hoisted { slot = s; pointer = Rdx })
-  | None -> ([ reference Rdx held ], Behind_header { header = Rdx; pointer = Rdx })
+type _ held_in = In_integer : virtual_register -> Vocabulary.integer_valued held_in | In_float : float_virtual -> Vocabulary.f64_valued held_in
 
+let selection () = { next_virtual = 0; next_label = 0; integers = Hashtbl.create 64; floats = Hashtbl.create 16; constants = Hashtbl.create 16; code = [] }
+let put s i = s.code <- i :: s.code
+let puts s instrs = List.iter (put s) instrs
 
-let immediate_leaf : type k. k leaf -> Imm32.t option = function
-  | Constant_leaf value -> Imm32.of_bits (Vocabulary.value_bits value)
-  | F64_constant_leaf _ -> None
-  | Read_leaf _ -> None
-  | Global_leaf _ -> None
-  | Length_leaf _ -> None
-  | Proved_leaf _ -> None
+let label s =
+  let k = s.next_label in
+  s.next_label <- k + 1;
+  k
 
-let leaf : type k. reg -> context -> k leaf -> instr list =
- fun into h -> function
-  | Constant_leaf value -> [ Mov_imm (into, Vocabulary.value_bits value) ]
-  | F64_constant_leaf f -> [ Mov_imm (into, Vocabulary.F64.bits f) ]
-  | Read_leaf local -> [ Load (into, slot local) ]
-  | Global_leaf global -> [ Load_global (into, Global (Check.Global.index global)) ]
-  | Length_leaf held -> [ reference Rdx held; Load_memory (into, Length_at Rdx) ]
-  | Proved_leaf proof ->
-      let held = Check.Proof.held proof in
-      let header, source = elements h held in
-      [ Load (Rcx, slot (Check.Proof.counter proof)) ]
-      @ header
-      @ [ load_element into source Rcx held ]
+let fresh s =
+  let k = s.next_virtual in
+  s.next_virtual <- k + 1;
+  k
 
-let shape : type k. k Check.operand -> k shape = function
-  | Check.Constant value -> Leaf (Constant_leaf value)
-  | Check.F64_constant f -> Leaf (F64_constant_leaf f)
-  | Check.To_f64 argument -> Converted_from argument
-  | Check.Widened { argument; wider = _ } -> Widened_from argument
-  | Check.Rounded_to_i64 { argument; rounding } -> Rounded_from { argument; rounding }
-  | Check.Negate negated -> Negated_from negated
-  | Check.Sqrt argument -> Rooted argument
-  | Check.Read local -> Leaf (Read_leaf local)
-  | Check.Read_global global -> Leaf (Global_leaf global)
-  | Check.Length held -> Leaf (Length_leaf held)
-  | Check.Index_proved proof -> Leaf (Proved_leaf proof)
-  | Check.Call { func; arguments } -> Called { func; arguments }
-  | Check.Index { held; index } -> Indexed { held; index }
-  | Check.Chosen { condition; chosen; otherwise } -> Chosen_from { condition; chosen; otherwise }
+let fresh_integer s = Virtual (Integer_temporary (fresh s))
+let fresh_float s = Float_temporary (fresh s)
 
-let rec operand : type k. context -> int -> k Check.operand -> instr list * int =
- fun h next o ->
-  match shape o with
-  | Leaf found -> (leaf Rax h found, next)
-  | Called { func; arguments } -> invoke h next (Check.Func.index func) arguments
-  | Indexed { held; index } ->
-      let code, next = index_into_rcx h next index in
-      (code @ within Rcx held @ [ load_element Rax (elements_after_within h held) Rcx held ], next)
-  | Converted_from argument -> (
-      let k = next in
-      let code, next = expr h (next + 1) argument in
-      match Check.expr_scalar argument with
-      | Vocabulary.Integer_scalar Vocabulary.U64 ->
-          ( code
-            @ [ Test (Rax, Rax); Jump (Not_negative, Unhalved k); Mov (Rcx, Rax); Shr_imm (Rax, 1); And_imm (Rcx, imm 1); Or (Rax, Rcx);
-                Cvtsi2sd (Xmm0, Rax); Addsd (Xmm0, Xmm0); Jump (Always, Converted k); Here (Unhalved k); Cvtsi2sd (Xmm0, Rax);
-                Here (Converted k); Movq_from_xmm (Rax, Xmm0) ],
-            next )
-      | Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.I64) ->
-          (code @ [ Cvtsi2sd (Xmm0, Rax); Movq_from_xmm (Rax, Xmm0) ], next))
-  | Widened_from argument -> expr h next argument
-  | Chosen_from { condition; chosen; otherwise } -> expr h next (Check.Choose { condition; chosen; otherwise })
-  | Negated_from negated -> (
-      let code, next = arithmetic h next negated in
-      match Check.arithmetic_scalar negated with
-      | Vocabulary.Integer_scalar integer -> (code @ [ Mov (Rcx, Rax); Zero Rax ] @ binary next integer Vocabulary.Subtract, next)
-      | Vocabulary.F64_scalar -> (code @ [ Mov_imm (Rcx, Int64.min_int); Xor (Rax, Rcx) ], next))
-  | Rounded_from { argument; rounding } ->
-      let code, next = expr h next argument in
-      let round = match rounding with Vocabulary.Ties_to_even -> [ Roundsd (Xmm0, Xmm0) ] | Vocabulary.Toward_zero -> [] in
-      ( code
-        @ [ Movq_to_xmm (Xmm0, Rax) ]
-        @ round
-        @ [ Mov_imm (Rcx, 0x43E0000000000000L); Movq_to_xmm (Xmm1, Rcx); Ucomisd (Xmm1, Xmm0); Trap_if (Below_or_equal, Vocabulary.No_i64);
-            Mov_imm (Rcx, 0xC3E0000000000000L); Movq_to_xmm (Xmm1, Rcx); Ucomisd (Xmm0, Xmm1); Trap_if (Below, Vocabulary.No_i64); Cvttsd2si (Rax, Xmm0) ],
-        next )
-  | Rooted argument ->
-      let code, next = expr h next argument in
-      (code @ [ Movq_to_xmm (Xmm0, Rax); Sqrtsd (Xmm0, Xmm0); Movq_from_xmm (Rax, Xmm0) ], next)
+let temporary s index =
+  match Hashtbl.find_opt s.integers index with
+  | Some r -> r
+  | None ->
+      let r = fresh_integer s in
+      Hashtbl.replace s.integers index r;
+      r
 
-and right_side : type k. context -> k Check.arithmetic -> right_side =
- fun h -> function
-  | Check.Binary (operator, left, right) -> (
-      match (Check.arithmetic_scalar left, left) with
-      | Vocabulary.Integer_scalar integer, Check.Operand o -> (
-          match (shape o, right_side h right, immediate_binary Rcx integer (operator : Vocabulary.integer_valued Vocabulary.operator)) with
-          | Leaf found, Immediate n, Some applied -> Into_rcx (leaf Rcx h found @ applied n)
-          | (Leaf _ | Called _ | Indexed _ | Widened_from _ | Rounded_from _ | Negated_from _ | Chosen_from _), (Immediate _ | Into_rcx _ | Through_rax), (Some _ | None) -> Through_rax)
-      | Vocabulary.Integer_scalar _, Check.Binary _ -> Through_rax
-      | Vocabulary.F64_scalar, (Check.Operand _ | Check.Binary _) -> Through_rax)
-  | Check.Operand o -> (
-      match shape o with
-      | Leaf found -> ( match immediate_leaf found with Some n -> Immediate n | None -> Into_rcx (leaf Rcx h found))
-      | Widened_from (Check.Arithmetic argument) -> right_side h argument
-      | Called _ | Converted_from _ | Widened_from (Check.Choose _) | Chosen_from _ | Rounded_from _ | Negated_from _ | Rooted _ -> Through_rax
-      | Indexed { held; index } -> (
-          let loaded index_code =
-            Into_rcx (index_code @ within Rcx held @ [ load_element Rcx (elements_after_within h held) Rcx held ])
-          in
-          match right_side h index with
-          | Into_rcx code -> loaded code
-          | Immediate n -> loaded [ Mov_imm (Rcx, Imm32.to_int64 n) ]
-          | Through_rax -> Through_rax))
+let float_temporary s index =
+  match Hashtbl.find_opt s.floats index with
+  | Some x -> x
+  | None ->
+      let x = fresh_float s in
+      Hashtbl.replace s.floats index x;
+      x
 
-and pair next left side right =
-  match side with
-  | Into_rcx code -> (left @ code, next)
-  | Immediate n -> (left @ [ Mov_imm (Rcx, Imm32.to_int64 n) ], next)
-  | Through_rax ->
-      let code, next = right next in
-      (left @ [ Push Rax ] @ code @ [ Mov (Rcx, Rax); Pop Rax ], next)
+let alias s index r = Hashtbl.replace s.integers index r
+let rax = Fixed Rax
+let rcx = Fixed Rcx
+let rdx = Fixed Rdx
+let integer_of : Vocabulary.integer_valued Vocabulary.scalar -> Vocabulary.integer = function Vocabulary.Integer_scalar integer -> integer
 
-and argument h next = function
-  | Check.Scalar_argument { parameter = _; value } -> expr h next value
-  | Check.Array_argument { parameter = _; array } -> array_expr h next array
+let held_in : type k. selection -> k Lower.Value.t -> k held_in =
+ fun s v ->
+  match Lower.Value.scalar v with
+  | Vocabulary.Integer_scalar _ -> In_integer (temporary s (Lower.Value.index v))
+  | Vocabulary.F64_scalar -> In_float (float_temporary s (Lower.Value.index v))
 
-and array_expr : type k. context -> int -> k Check.array_expr -> instr list * int =
- fun h next -> function
-  | Check.Held held -> ([ reference Rax held ], next)
-  | Check.Choose_held { condition; chosen; otherwise } ->
-      let k = next in
-      let test, next = unless h (next + 1) condition (Otherwise k) in
-      let chosen, next = array_expr h next chosen in
-      let otherwise, next = array_expr h next otherwise in
-      (branch k test chosen otherwise, next)
+let var_in : type k. k Lower.Var.t -> k held_in =
+ fun v ->
+  match Lower.Var.scalar v with
+  | Vocabulary.Integer_scalar _ -> In_integer (Virtual (Integer_variable (Lower.Var.index v)))
+  | Vocabulary.F64_scalar -> In_float (Float_variable (Lower.Var.index v))
 
-and invoke h next index arguments =
-  let pushed (code, next) given =
-    let more, next = argument h next given in
-    (code @ more @ [ Push Rax ], next)
-  in
-  let code, next = List.fold_left pushed ([], next) arguments in
-  let popped = match arguments with [] -> [] | _ :: _ -> [ Add_imm (Rsp, imm (8 * List.length arguments)) ] in
-  let saved = List.concat_map (fun x -> [ Movq_from_xmm (Rax, x); Push Rax ]) h.live in
-  let restored = List.concat_map (fun x -> [ Pop Rcx; Movq_to_xmm (x, Rcx) ]) (List.rev h.live) in
-  (saved @ code @ [ Call (Defined index) ] @ popped @ restored, next)
+let integer s (v : Vocabulary.integer_valued Lower.Value.t) = match held_in s v with In_integer r -> r
+let float s (v : Vocabulary.f64_valued Lower.Value.t) = match held_in s v with In_float x -> x
+let header s h = temporary s (Lower.Header.index h)
+let elements s e = temporary s (Lower.Elements.index e)
+let bounded s b = temporary s (Lower.Bounded.index b)
 
-and arithmetic : type k. context -> int -> k Check.arithmetic -> instr list * int =
- fun h next -> function
-  | Check.Operand o -> operand h next o
-  | Check.Binary (operator, left, right) -> (
-      match Check.arithmetic_scalar left with
-      | Vocabulary.Integer_scalar integer ->
-          let k = next in
-          let left, next = arithmetic h (next + 1) left in
-          let side = right_side h right in
-          (match (side, immediate_binary Rax integer (operator : Vocabulary.integer_valued Vocabulary.operator)) with
-          | Immediate n, Some applied -> (left @ applied n, next)
-          | (Immediate _ | Into_rcx _ | Through_rax), (Some _ | None) ->
-              let code, next = pair next left side (fun next -> arithmetic h next right) in
-              (code @ binary k integer (operator : Vocabulary.integer_valued Vocabulary.operator), next))
-      | Vocabulary.F64_scalar ->
-          let code, next = f64_tree h next (Check.Binary (operator, left, right)) in
-          (code @ [ Movq_from_xmm (Rax, h.target) ], next))
+let moved_into : type k. selection -> k held_in -> k held_in -> unit =
+ fun s into from -> match (into, from) with In_integer d, In_integer f -> put s (Mov (d, f)) | In_float d, In_float f -> put s (Movsd (d, f))
 
-and f64_tree : context -> int -> Vocabulary.f64_valued Check.arithmetic -> instr list * int =
- fun h next a ->
-  match a with
-  | Check.Binary (operator, left, right) -> (
-      let left_code, next = f64_tree h next left in
-      match h.spare with
-      | second :: rest ->
-          let right_code, next = f64_tree { h with live = h.target :: h.live; target = second; spare = rest } next right in
-          (left_code @ right_code @ [ f64_binary operator h.target second ], next)
-      | [] ->
-          let right_code, next = f64_tree h next right in
-          ( left_code
-            @ [ Movq_from_xmm (Rax, h.target); Push Rax ]
-            @ right_code
-            @ [ Pop Rax; Movq_to_xmm (Xmm0, Rax); f64_binary operator Xmm0 h.target; Movq_from_xmm (Rax, Xmm0); Movq_to_xmm (h.target, Rax) ],
-            next ))
-  | Check.Operand o -> (
-      match shape o with
-      | Indexed { held; index } ->
-          let code, next = index_into_rcx h next index in
-          ( code @ within Rcx held
-            @ [ Load_f64_element { into = h.target; elements = elements_after_within h held; index = Rcx } ],
-            next )
-      | Leaf _ | Called _ | Converted_from _ | Chosen_from _ | Negated_from _ | Rooted _ ->
-          let code, next = operand h next o in
-          (code @ [ Movq_to_xmm (h.target, Rax) ], next))
+let into_rax : type k. selection -> k held_in -> unit =
+ fun s found -> match found with In_integer r -> put s (Mov (rax, r)) | In_float x -> put s (Movq_from_xmm (rax, x))
 
-and index_into_rcx h next index =
-  match right_side h index with
-  | Into_rcx code -> (code, next)
-  | Immediate n -> ([ Mov_imm (Rcx, Imm32.to_int64 n) ], next)
-  | Through_rax ->
-      let code, next = arithmetic h next index in
-      (code @ [ Mov (Rcx, Rax) ], next)
+let from_rax : type k. selection -> k held_in -> unit =
+ fun s found -> match found with In_integer r -> put s (Mov (r, rax)) | In_float x -> put s (Movq_to_xmm (x, rax))
 
-and immediate_binary reg integer operator =
-  let overflow = Vocabulary.Overflow integer in
-  match (integer, operator) with
-  | Vocabulary.I64, Vocabulary.Add -> Some (fun n -> [ Add_imm (reg, n); Trap_if (Overflow, overflow) ])
-  | Vocabulary.I64, Vocabulary.Subtract -> Some (fun n -> [ Sub_imm (reg, n); Trap_if (Overflow, overflow) ])
-  | Vocabulary.I64, Vocabulary.Multiply -> Some (fun n -> [ Imul_imm (reg, n); Trap_if (Overflow, overflow) ])
-  | Vocabulary.I64, (Vocabulary.Divide | Vocabulary.Remainder)
-  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64), (Vocabulary.Add | Vocabulary.Subtract | Vocabulary.Multiply | Vocabulary.Divide | Vocabulary.Remainder) ->
-      None
-
-and compared next left side right =
-  match side with
-  | Immediate n -> (left @ [ Cmp_imm (Rax, n) ], next)
-  | Into_rcx _ | Through_rax ->
-      let code, next = pair next left side right in
-      (code @ [ Cmp (Rax, Rcx) ], next)
-
-and f64_binary operator a b =
-  match operator with
-  | Vocabulary.Add -> Addsd (a, b)
-  | Vocabulary.Subtract -> Subsd (a, b)
-  | Vocabulary.Multiply -> Mulsd (a, b)
-  | Vocabulary.Divide -> Divsd (a, b)
-
-and binary k integer operator =
-  let overflow = Vocabulary.Overflow integer in
-  let narrow =
-    [ Mov_imm (Rdx, Vocabulary.value_bits (Vocabulary.largest integer)); Cmp (Rax, Rdx); Trap_if (Greater, overflow);
-      Mov_imm (Rdx, Vocabulary.value_bits (Vocabulary.least integer)); Cmp (Rax, Rdx); Trap_if (Less, overflow) ]
-  in
-  let unsigned_narrow () = [ Cmp_imm (Rax, imm (Int64.to_int (Vocabulary.value_bits (Vocabulary.largest integer)))); Trap_if (Above, overflow) ] in
-  let nonzero = [ Test (Rcx, Rcx); Trap_if (Equal, Vocabulary.Division_by_zero) ] in
-  let signed_divide by_minus_one machine =
-    nonzero
-    @ [ Cmp_imm (Rcx, imm (-1)); Jump (Not_zero, Divides k) ]
-    @ by_minus_one
-    @ [ Jump (Always, Divided k); Here (Divides k); Cqo; Idiv Rcx ]
-    @ machine
-    @ [ Here (Divided k) ]
-  in
-  match (integer, operator) with
-  | Vocabulary.I64, Vocabulary.Add -> [ Add (Rax, Rcx); Trap_if (Overflow, overflow) ]
-  | Vocabulary.I64, Vocabulary.Subtract -> [ Sub (Rax, Rcx); Trap_if (Overflow, overflow) ]
-  | Vocabulary.I64, Vocabulary.Multiply -> [ Imul (Rax, Rcx); Trap_if (Overflow, overflow) ]
-  | Vocabulary.I64, Vocabulary.Divide -> signed_divide [ Neg Rax; Trap_if (Overflow, overflow) ] []
-  | (Vocabulary.I64 | Vocabulary.I32), Vocabulary.Remainder -> signed_divide [ Zero Rax ] [ Mov (Rax, Rdx) ]
-  | Vocabulary.I32, Vocabulary.Divide -> signed_divide [ Neg Rax ] [] @ narrow
-  | Vocabulary.I32, Vocabulary.Add -> Add (Rax, Rcx) :: narrow
-  | Vocabulary.I32, Vocabulary.Subtract -> Sub (Rax, Rcx) :: narrow
-  | Vocabulary.I32, Vocabulary.Multiply -> Imul (Rax, Rcx) :: narrow
-  | Vocabulary.U8, Vocabulary.Add -> Add (Rax, Rcx) :: unsigned_narrow ()
-  | Vocabulary.U8, Vocabulary.Subtract -> Sub (Rax, Rcx) :: unsigned_narrow ()
-  | Vocabulary.U8, Vocabulary.Multiply -> Imul (Rax, Rcx) :: unsigned_narrow ()
-  | Vocabulary.U32, Vocabulary.Add -> [ Add32 (Rax, Rcx); Trap_if (Below, overflow) ]
-  | Vocabulary.U32, Vocabulary.Subtract -> [ Sub32 (Rax, Rcx); Trap_if (Below, overflow) ]
-  | Vocabulary.U32, Vocabulary.Multiply -> [ Mul32 Rcx; Trap_if (Overflow, overflow) ]
-  | Vocabulary.U64, Vocabulary.Add -> [ Add (Rax, Rcx); Trap_if (Below, overflow) ]
-  | Vocabulary.U64, Vocabulary.Subtract -> [ Sub (Rax, Rcx); Trap_if (Below, overflow) ]
-  | Vocabulary.U64, Vocabulary.Multiply -> [ Mul Rcx; Trap_if (Overflow, overflow) ]
-  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Divide -> nonzero @ [ Zero Rdx; Div Rcx ]
-  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Remainder -> nonzero @ [ Zero Rdx; Div Rcx; Mov (Rax, Rdx) ]
-
-and expr : type k. context -> int -> k Check.expr -> instr list * int =
- fun h next -> function
-  | Check.Arithmetic s -> arithmetic h next s
-  | Check.Choose { condition; chosen; otherwise } -> (
-      let branching () =
-        let k = next in
-        let test, next = unless h (next + 1) condition (Otherwise k) in
-        let chosen, next = expr h next chosen in
-        let otherwise, next = expr h next otherwise in
-        (branch k test chosen otherwise, next)
-      in
-      match (condition, Check.as_constant chosen, Check.as_constant otherwise) with
-      | Check.Compare (relation, left, right), Some chosen_bits, Some otherwise_bits -> (
-          match Check.arithmetic_scalar left with
-          | Vocabulary.Integer_scalar integer -> moved h next integer relation left right chosen_bits otherwise_bits
-          | Vocabulary.F64_scalar -> branching ())
-      | Check.Compare _, None, (Some _ | None) | Check.Compare _, Some _, None -> branching ())
-
-and moved :
-    context ->
-    int ->
-    Vocabulary.integer ->
-    Vocabulary.relation ->
-    Vocabulary.integer_valued Check.arithmetic ->
-    Vocabulary.integer_valued Check.arithmetic ->
-    Int64.t ->
-    Int64.t ->
-    instr list * int =
- fun h next integer relation left right chosen otherwise ->
-  let left, next = arithmetic h next left in
-  let code, next = compared next left (right_side h right) (fun next -> arithmetic h next right) in
-  (code @ [ Mov_imm (Rax, otherwise); Mov_imm (Rdx, chosen); Cmov (holding integer relation, Rax, Rdx) ], next)
-
-and branch k test chosen otherwise =
-  test @ chosen @ [ Jump (Always, Joined k); Here (Otherwise k) ] @ otherwise @ [ Here (Joined k) ]
-
-and unless h next condition label =
-  match condition with
-  | Check.Compare (relation, left, right) -> (
-      match Check.arithmetic_scalar left with
-      | Vocabulary.Integer_scalar integer ->
-          let left, next = arithmetic h next left in
-          let code, next = compared next left (right_side h right) (fun next -> arithmetic h next right) in
-          (code @ [ Jump (holding integer (negated relation), label) ], next)
-      | Vocabulary.F64_scalar ->
-          let j = next in
-          let left, next = arithmetic h (next + 1) left in
-          let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
-          (code @ f64_jump relation (Held_true j) @ [ Jump (Always, label); Here (Held_true j) ], next))
-
-and f64_jump relation label =
-  let compared a b = [ Movq_to_xmm (Xmm0, Rax); Movq_to_xmm (Xmm1, Rcx); Ucomisd (a, b) ] in
-  match relation with
-  | Vocabulary.Greater -> compared Xmm0 Xmm1 @ [ Jump (Above, label) ]
-  | Vocabulary.Greater_equal -> compared Xmm0 Xmm1 @ [ Jump (Above_or_equal, label) ]
-  | Vocabulary.Less -> compared Xmm1 Xmm0 @ [ Jump (Above, label) ]
-  | Vocabulary.Less_equal -> compared Xmm1 Xmm0 @ [ Jump (Above_or_equal, label) ]
-  | Vocabulary.Equal -> compared Xmm0 Xmm1 @ [ Jump_equality (Ordered_equal, label) ]
-  | Vocabulary.Not_equal -> compared Xmm0 Xmm1 @ [ Jump_equality (Unordered_or_unequal, label) ]
-
-and negated = function
+let negated = function
   | Vocabulary.Less -> Vocabulary.Greater_equal
   | Vocabulary.Less_equal -> Vocabulary.Greater
   | Vocabulary.Greater -> Vocabulary.Less_equal
@@ -572,7 +415,7 @@ and negated = function
   | Vocabulary.Equal -> Vocabulary.Not_equal
   | Vocabulary.Not_equal -> Vocabulary.Equal
 
-and holding integer relation =
+let holding integer relation =
   match (Vocabulary.signedness integer, relation) with
   | (Vocabulary.Signed | Vocabulary.Unsigned), Vocabulary.Equal -> Equal
   | (Vocabulary.Signed | Vocabulary.Unsigned), Vocabulary.Not_equal -> Not_zero
@@ -585,15 +428,101 @@ and holding integer relation =
   | Vocabulary.Signed, Vocabulary.Greater_equal -> Greater_or_equal
   | Vocabulary.Unsigned, Vocabulary.Greater_equal -> Above_or_equal
 
-let in_order lower next items =
-  let pieces, next =
-    List.fold_left
-      (fun (pieces, next) item ->
-        let more, next = lower next item in
-        (more :: pieces, next))
-      ([], next) items
+let immediate s v = Option.bind (Hashtbl.find_opt s.constants (Lower.Value.index v)) Imm32.of_bits
+
+let compared s left right =
+  let l = integer s left in
+  match immediate s right with Some n -> put s (Cmp_imm (l, n)) | None -> put s (Cmp (l, integer s right))
+
+let f64_jump s relation l r target =
+  match relation with
+  | Vocabulary.Greater -> puts s [ Ucomisd (l, r); Jump (Above, target) ]
+  | Vocabulary.Greater_equal -> puts s [ Ucomisd (l, r); Jump (Above_or_equal, target) ]
+  | Vocabulary.Less -> puts s [ Ucomisd (r, l); Jump (Above, target) ]
+  | Vocabulary.Less_equal -> puts s [ Ucomisd (r, l); Jump (Above_or_equal, target) ]
+  | Vocabulary.Equal -> puts s [ Ucomisd (l, r); Jump_equality (Ordered_equal, target) ]
+  | Vocabulary.Not_equal -> puts s [ Ucomisd (l, r); Jump_equality (Unordered_or_unequal, target) ]
+
+let unless s (Lower.Compare (relation, left, right)) target =
+  match (held_in s left, held_in s right) with
+  | In_integer _, In_integer _ ->
+      compared s left right;
+      put s (Jump (holding (integer_of (Lower.Value.scalar left)) (negated relation), target))
+  | In_float l, In_float r ->
+      let j = label s in
+      f64_jump s relation l r (Held_true j);
+      puts s [ Jump (Always, target); Here (Held_true j) ]
+
+type integer_code = In_place of selected list | Through_rax of selected list
+
+let integer_code k integer operator t r =
+  let overflow = Vocabulary.Overflow integer in
+  let narrow on =
+    [ Mov_imm (rdx, Vocabulary.value_bits (Vocabulary.largest integer)); Cmp (on, rdx); Trap_if (Greater, overflow);
+      Mov_imm (rdx, Vocabulary.value_bits (Vocabulary.least integer)); Cmp (on, rdx); Trap_if (Less, overflow) ]
   in
-  (List.concat (List.rev pieces), next)
+  let small = [ Cmp_imm (t, imm 255); Trap_if (Above, overflow) ] in
+  let nonzero = [ Test (rcx, rcx); Trap_if (Equal, Vocabulary.Division_by_zero) ] in
+  let signed_divide by_minus_one machine =
+    nonzero
+    @ [ Cmp_imm (rcx, imm (-1)); Jump (Not_zero, Divides k) ]
+    @ by_minus_one
+    @ [ Jump (Always, Divided k); Here (Divides k); Cqo; Idiv rcx ]
+    @ machine
+    @ [ Here (Divided k) ]
+  in
+  match (integer, operator) with
+  | Vocabulary.I64, Vocabulary.Add -> In_place [ Add (t, r); Trap_if (Overflow, overflow) ]
+  | Vocabulary.I64, Vocabulary.Subtract -> In_place [ Sub (t, r); Trap_if (Overflow, overflow) ]
+  | Vocabulary.I64, Vocabulary.Multiply -> In_place [ Imul (t, r); Trap_if (Overflow, overflow) ]
+  | Vocabulary.I32, Vocabulary.Add -> In_place (Add (t, r) :: narrow t)
+  | Vocabulary.I32, Vocabulary.Subtract -> In_place (Sub (t, r) :: narrow t)
+  | Vocabulary.I32, Vocabulary.Multiply -> In_place (Imul (t, r) :: narrow t)
+  | Vocabulary.U8, Vocabulary.Add -> In_place (Add (t, r) :: small)
+  | Vocabulary.U8, Vocabulary.Subtract -> In_place (Sub (t, r) :: small)
+  | Vocabulary.U8, Vocabulary.Multiply -> In_place (Imul (t, r) :: small)
+  | Vocabulary.U32, Vocabulary.Add -> In_place [ Add32 (t, r); Trap_if (Below, overflow) ]
+  | Vocabulary.U32, Vocabulary.Subtract -> In_place [ Sub32 (t, r); Trap_if (Below, overflow) ]
+  | Vocabulary.U64, Vocabulary.Add -> In_place [ Add (t, r); Trap_if (Below, overflow) ]
+  | Vocabulary.U64, Vocabulary.Subtract -> In_place [ Sub (t, r); Trap_if (Below, overflow) ]
+  | Vocabulary.U32, Vocabulary.Multiply -> Through_rax [ Mul32 rcx; Trap_if (Overflow, overflow) ]
+  | Vocabulary.U64, Vocabulary.Multiply -> Through_rax [ Mul rcx; Trap_if (Overflow, overflow) ]
+  | Vocabulary.I64, Vocabulary.Divide -> Through_rax (signed_divide [ Neg rax; Trap_if (Overflow, overflow) ] [])
+  | (Vocabulary.I64 | Vocabulary.I32), Vocabulary.Remainder -> Through_rax (signed_divide [ Zero rax ] [ Mov (rax, rdx) ])
+  | Vocabulary.I32, Vocabulary.Divide -> Through_rax (signed_divide [ Neg rax ] [] @ narrow rax)
+  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Divide -> Through_rax (nonzero @ [ Zero rdx; Div rcx ])
+  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Remainder -> Through_rax (nonzero @ [ Zero rdx; Div rcx; Mov (rax, rdx) ])
+
+let immediate_in_place integer operator t n =
+  let overflow = Vocabulary.Overflow integer in
+  match (integer, operator) with
+  | Vocabulary.I64, Vocabulary.Add -> Some [ Add_imm (t, n); Trap_if (Overflow, overflow) ]
+  | Vocabulary.I64, Vocabulary.Subtract -> Some [ Sub_imm (t, n); Trap_if (Overflow, overflow) ]
+  | Vocabulary.I64, Vocabulary.Multiply -> Some [ Imul_imm (t, n); Trap_if (Overflow, overflow) ]
+  | Vocabulary.I64, (Vocabulary.Divide | Vocabulary.Remainder)
+  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64), (Vocabulary.Add | Vocabulary.Subtract | Vocabulary.Multiply | Vocabulary.Divide | Vocabulary.Remainder) ->
+      None
+
+let integer_arithmetic s kind operator t left right =
+  let l = integer s left in
+  let r = integer s right in
+  match Option.bind (immediate s right) (fun n -> immediate_in_place kind operator t n) with
+  | Some code -> puts s (Mov (t, l) :: code)
+  | None -> (
+      match integer_code (label s) kind operator t r with
+      | In_place code -> puts s (Mov (t, l) :: code)
+      | Through_rax code ->
+          put s (Mov (rax, l));
+          put s (match Hashtbl.find_opt s.constants (Lower.Value.index right) with Some bits -> Mov_imm (rcx, bits) | None -> Mov (rcx, r));
+          puts s code;
+          put s (Mov (t, rax)))
+
+let f64_binary (operator : Vocabulary.f64_valued Vocabulary.operator) a b =
+  match operator with
+  | Vocabulary.Add -> Addsd (a, b)
+  | Vocabulary.Subtract -> Subsd (a, b)
+  | Vocabulary.Multiply -> Mulsd (a, b)
+  | Vocabulary.Divide -> Divsd (a, b)
 
 let printer : type k. k Vocabulary.scalar -> channel -> routine =
  fun scalar channel ->
@@ -601,183 +530,613 @@ let printer : type k. k Vocabulary.scalar -> channel -> routine =
   | Vocabulary.Integer_scalar integer -> Digits (Vocabulary.signedness integer, channel)
   | Vocabulary.F64_scalar -> Print_f64 channel
 
-let store h next local value =
-  let code, next = expr h next value in
-  (code @ [ Store (slot local, Rax) ], next)
+let constant_given : type k. k Lower.Value.t Lower.giving -> Int64.t option =
+ fun { Lower.computed; gives } ->
+  match computed with
+  | [ Lower.Define (defined, operation) ] -> (
+      match operation with
+      | Lower.Constant value -> if Lower.Value.index defined = Lower.Value.index gives then Some (Vocabulary.value_bits value) else None
+      | Lower.F64_constant _ | Lower.Get _ | Lower.Read_global _ | Lower.Arithmetic _ | Lower.Negate _ | Lower.Call _ | Lower.Sqrt _ | Lower.To_f64 _
+      | Lower.Widened _ | Lower.Rounded_to_i64 _ | Lower.Choose _ | Lower.Global_header _ | Lower.Choose_header _ | Lower.Length _ | Lower.Elements_pointer _
+      | Lower.Bounds_checked _ | Lower.Element_at _ ->
+          None)
+  | [] | _ :: _ :: _ -> None
 
-let initialized h next (Check.Store { local; init }) = store h next local init
+let rec definition s (Lower.Define (defined, operation)) = define s defined operation
 
-let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
-let stream_fd = function Stdout -> 1L | Stderr -> 2L
-let stream_of = function Out _ -> Stdout | Diagnostic -> Stderr
-let write_text stream text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd stream); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
+and define : type t. selection -> t -> t Lower.operation -> unit =
+ fun s defined operation ->
+  match operation with
+  | Lower.Constant value ->
+      Hashtbl.replace s.constants (Lower.Value.index defined) (Vocabulary.value_bits value);
+      put s (Mov_imm (integer s defined, Vocabulary.value_bits value))
+  | Lower.F64_constant f -> puts s [ Mov_imm (rax, Vocabulary.F64.bits f); Movq_to_xmm (float s defined, rax) ]
+  | Lower.Get var -> moved_into s (held_in s defined) (var_in var)
+  | Lower.Read_global global -> (
+      let slot = Global (Lower.Global.index global) in
+      match held_in s defined with
+      | In_integer r -> put s (Load_global (r, slot))
+      | In_float x -> puts s [ Load_global (rax, slot); Movq_to_xmm (x, rax) ])
+  | Lower.Arithmetic { operator; left; right } -> (
+      match held_in s defined with
+      | In_integer t -> integer_arithmetic s (integer_of (Lower.Value.scalar left)) operator t left right
+      | In_float t -> puts s [ Movsd (t, float s left); f64_binary operator t (float s right) ])
+  | Lower.Negate negated -> (
+      match held_in s defined with
+      | In_integer t -> (
+          let x = integer s negated in
+          match integer_code (label s) (integer_of (Lower.Value.scalar negated)) Vocabulary.Subtract t x with
+          | In_place code -> puts s (Zero t :: code)
+          | Through_rax code ->
+              puts s [ Zero rax; Mov (rcx, x) ];
+              puts s code;
+              put s (Mov (t, rax)))
+      | In_float t -> puts s [ Movq_from_xmm (rax, float s negated); Mov_imm (rcx, Int64.min_int); Xor (rax, rcx); Movq_to_xmm (t, rax) ])
+  | Lower.Call { func; arguments } ->
+      invoke s (Lower.Func.index func) arguments;
+      from_rax s (held_in s defined)
+  | Lower.Sqrt argument -> put s (Sqrtsd (float s defined, float s argument))
+  | Lower.To_f64 argument -> (
+      let t = float s defined in
+      let a = integer s argument in
+      match Lower.Value.scalar argument with
+      | Vocabulary.Integer_scalar Vocabulary.U64 ->
+          let k = label s in
+          puts s
+            [ Mov (rax, a); Test (rax, rax); Jump (Not_negative, Unhalved k); Mov (rcx, rax); Shr_imm (rax, 1); And_imm (rcx, imm 1); Or (rax, rcx);
+              Cvtsi2sd (t, rax); Addsd (t, t); Jump (Always, Converted k); Here (Unhalved k); Cvtsi2sd (t, rax); Here (Converted k) ]
+      | Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.I64) -> put s (Cvtsi2sd (t, a)))
+  | Lower.Widened { argument; wider = _ } -> alias s (Lower.Value.index defined) (integer s argument)
+  | Lower.Rounded_to_i64 { argument; rounding } ->
+      let a = float s argument in
+      let r =
+        match rounding with
+        | Vocabulary.Ties_to_even ->
+            let r = fresh_float s in
+            put s (Roundsd (r, a));
+            r
+        | Vocabulary.Toward_zero -> a
+      in
+      let c = fresh_float s in
+      puts s
+        [ Mov_imm (rcx, 0x43E0000000000000L); Movq_to_xmm (c, rcx); Ucomisd (c, r); Trap_if (Below_or_equal, Vocabulary.No_i64);
+          Mov_imm (rcx, 0xC3E0000000000000L); Movq_to_xmm (c, rcx); Ucomisd (r, c); Trap_if (Below, Vocabulary.No_i64); Cvttsd2si (integer s defined, r) ]
+  | Lower.Choose { condition; chosen; otherwise } -> (
+      let into = held_in s defined in
+      match (into, condition, constant_given chosen, constant_given otherwise) with
+      | In_integer t, Lower.Compare (relation, left, right), Some chosen_bits, Some otherwise_bits -> (
+          match held_in s left with
+          | In_integer _ ->
+              compared s left right;
+              puts s [ Mov_imm (t, otherwise_bits); Mov_imm (rdx, chosen_bits); Cmov (holding (integer_of (Lower.Value.scalar left)) relation, t, rdx) ]
+          | In_float _ -> branches s into condition chosen otherwise)
+      | (In_integer _ | In_float _), Lower.Compare _, (Some _ | None), (Some _ | None) -> branches s into condition chosen otherwise)
+  | Lower.Global_header global -> put s (Lea_array (header s defined, Lower.Array_global.index global))
+  | Lower.Choose_header { condition; chosen; otherwise } ->
+      let t = header s defined in
+      let k = label s in
+      unless s condition (Otherwise k);
+      List.iter (definition s) chosen.computed;
+      puts s [ Mov (t, header s chosen.gives); Jump (Always, Joined k); Here (Otherwise k) ];
+      List.iter (definition s) otherwise.computed;
+      puts s [ Mov (t, header s otherwise.gives); Here (Joined k) ]
+  | Lower.Length found -> put s (Load_memory (integer s defined, Length_at (header s found)))
+  | Lower.Elements_pointer found -> put s (Load_memory (elements s defined, Elements_at (header s found)))
+  | Lower.Bounds_checked { index; header = found } ->
+      let i = integer s index in
+      puts s [ Cmp_memory (i, Length_at (header s found)); Trap_if (Above_or_equal, Vocabulary.Index_out_of_bounds) ];
+      alias s (Lower.Bounded.index defined) i
+  | Lower.Element_at { elements = found; at } -> (
+      let e = elements s found in
+      let index = bounded s at in
+      match held_in s defined with
+      | In_integer into -> put s (Load_element { into; elements = e; index; load = scalar_load (Lower.Elements.scalar found) })
+      | In_float into -> put s (Load_f64_element { into; elements = e; index }))
 
-let rec step base returning h next = function
-  | Check.If { condition; chosen; otherwise } ->
-      let k = next in
-      let test, next = unless h (next + 1) condition (Otherwise k) in
-      let chosen, next = in_order (statement base returning h) next chosen in
-      let otherwise, next = in_order (statement base returning h) next otherwise in
-      (branch k test chosen otherwise, next)
-  | Check.Loop found -> loop base returning h next found
-  | Check.Run { func; arguments } -> invoke h next (Check.Func.index func) arguments
-  | Check.Return r -> returning h next r
-  | Check.Print { ending; value } ->
-      let code, next = expr h next value in
-      (code @ [ Call (Routine (printer (Check.expr_scalar value) (Out ending))) ], next)
-  | Check.Draw_line { x1; y1; x2; y2 } ->
-      let pushed = in_order (fun next value -> let code, next = expr h next value in (code @ [ Push Rax ], next)) in
-      let code, next = pushed next [ x1; y1; x2; y2 ] in
-      let shown offset ending = [ Load_stack (Rax, offset); Call (Routine (Print_f64 (Out ending))) ] in
-      let between = write_text Stdout Vocabulary.line_between in
-      ( code
-        @ write_text Stdout Vocabulary.line_start
+and branches : type k. selection -> k held_in -> Lower.comparison -> k Lower.Value.t Lower.giving -> k Lower.Value.t Lower.giving -> unit =
+ fun s into condition chosen otherwise ->
+  let k = label s in
+  unless s condition (Otherwise k);
+  List.iter (definition s) chosen.computed;
+  moved_into s into (held_in s chosen.gives);
+  puts s [ Jump (Always, Joined k); Here (Otherwise k) ];
+  List.iter (definition s) otherwise.computed;
+  moved_into s into (held_in s otherwise.gives);
+  put s (Here (Joined k))
+
+and invoke s index arguments =
+  List.iter
+    (function
+      | Lower.Scalar_argument v -> (
+          match held_in s v with In_integer r -> put s (Push r) | In_float x -> puts s [ Movq_from_xmm (rax, x); Push rax ])
+      | Lower.Array_argument h -> put s (Push (header s h)))
+    arguments;
+  put s (Call (Defined index));
+  match arguments with [] -> () | _ :: _ -> put s (Add_imm (Fixed Rsp, imm (8 * List.length arguments)))
+
+let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.statement -> unit =
+ fun s returned found ->
+  match found with
+  | Lower.Compute d -> definition s d
+  | Lower.Set (var, value) -> moved_into s (var_in var) (held_in s value)
+  | Lower.Set_element { elements = found; at; value } -> (
+      let e = elements s found in
+      let index = bounded s at in
+      match held_in s value with
+      | In_integer from -> put s (Store_element { elements = e; index; from; width = scalar_width (Lower.Elements.scalar found) })
+      | In_float from -> put s (Store_f64_element { elements = e; index; from }))
+  | Lower.Push { header = found; value } ->
+      into_rax s (held_in s value);
+      puts s [ Mov (rdx, header s found); Call (Routine (Array_push (scalar_width (Lower.Header.scalar found)))) ]
+  | Lower.Print { ending; value } ->
+      into_rax s (held_in s value);
+      put s (Call (Routine (printer (Lower.Value.scalar value) (Out ending))))
+  | Lower.Draw_line { x1; y1; x2; y2 } ->
+      List.iter (fun v -> puts s [ Movq_from_xmm (rax, float s v); Push rax ]) [ x1; y1; x2; y2 ];
+      let shown offset ending = [ Load_stack (rax, offset); Call (Routine (Print_f64 (Out ending))) ] in
+      let between = write_text (fun r -> Fixed r) Stdout Vocabulary.line_between in
+      puts s
+        (write_text (fun r -> Fixed r) Stdout Vocabulary.line_start
         @ shown 24 Vocabulary.Same_line
         @ between @ shown 16 Vocabulary.Same_line
         @ between @ shown 8 Vocabulary.Same_line
         @ between @ shown 0 Vocabulary.Newline
-        @ [ Add_imm (Rsp, imm 32) ],
-        next )
-  | Check.Assign { local; value } -> store h next local value
-  | Check.Assign_index { held; index; value } -> (
-      match (Check.held_scalar held, value) with
-      | Vocabulary.F64_scalar, Check.Arithmetic (Check.Binary _ as tree) ->
-          let index, next = arithmetic h next index in
-          let value, next = f64_tree h next tree in
-          ( index @ [ Push Rax ] @ value @ [ Pop Rax ] @ within Rax held
-            @ [ Store_f64_element { elements = elements_after_within h held; index = Rax; from = h.target } ],
-            next )
-      | (Vocabulary.F64_scalar | Vocabulary.Integer_scalar _), (Check.Arithmetic (Check.Operand _ | Check.Binary _) | Check.Choose _) ->
-          let index, next = arithmetic h next index in
-          let side = match value with Check.Arithmetic a -> right_side h a | Check.Choose _ -> Through_rax in
-          let code, next = pair next index side (fun next -> expr h next value) in
-          ( code @ within Rax held
-            @ [ Store_element { elements = elements_after_within h held; index = Rax; from = Rcx; width = held_width held } ],
-            next ))
-  | Check.Assign_proved { proof; value } ->
-      let held = Check.Proof.held proof in
-      let value, next = expr h next value in
-      let header, source = elements h held in
-      ( value
-        @ [ Mov (Rcx, Rax); Load (Rax, slot (Check.Proof.counter proof)) ]
-        @ header
-        @ [ Store_element { elements = source; index = Rax; from = Rcx; width = held_width held } ],
-        next )
-  | Check.Push { held; value } ->
-      let code, next = expr h next value in
-      (code @ [ reference Rdx held; Call (Routine (Array_push (held_width held))) ], next)
-  | Check.Expect { at; relation; actual; expected } ->
-      let scalar = Check.arithmetic_scalar actual in
-      let k = next in
-      let actual, next = arithmetic h (next + 1) actual in
-      let code, next = pair next actual (right_side h expected) (fun next -> arithmetic h next expected) in
-      let shown offset = [ Load_stack (Rax, offset); Call (Routine (printer scalar Diagnostic)) ] in
-      let piece = function Vocabulary.Text text -> write_text Stderr text | Vocabulary.Got -> shown 0 | Vocabulary.Expected -> shown 8 in
-      let passed =
-        match scalar with
-        | Vocabulary.Integer_scalar integer -> [ Cmp (Rax, Rcx); Jump (holding integer relation, Passed k) ]
-        | Vocabulary.F64_scalar -> f64_jump relation (Passed k)
+        @ [ Add_imm (Fixed Rsp, imm 32) ])
+  | Lower.Expect { at; relation; actual; expected } ->
+      let k = label s in
+      let scalar = Lower.Value.scalar actual in
+      (match (held_in s actual, held_in s expected) with
+      | In_integer a, In_integer e -> puts s [ Cmp (a, e); Jump (holding (integer_of scalar) relation, Passed k); Push e; Push a ]
+      | In_float a, In_float e ->
+          f64_jump s relation a e (Passed k);
+          puts s [ Movq_from_xmm (rax, e); Push rax; Movq_from_xmm (rax, a); Push rax ]);
+      let shown offset = [ Load_stack (rax, offset); Call (Routine (printer scalar Diagnostic)) ] in
+      let piece = function
+        | Vocabulary.Text text -> write_text (fun r -> Fixed r) Stderr text
+        | Vocabulary.Got -> shown 0
+        | Vocabulary.Expected -> shown 8
       in
-      ( code
-        @ passed
-        @ [ Push Rcx; Push Rax ]
-        @ List.concat_map piece (Vocabulary.expect_message at relation)
-        @ exit_with Vocabulary.failure_status
-        @ [ Here (Passed k) ],
-        next )
+      puts s (List.concat_map piece (Vocabulary.expect_message at relation));
+      puts s (exit_with (fun r -> Fixed r) Vocabulary.failure_status);
+      put s (Here (Passed k))
+  | Lower.Run { func; arguments } -> invoke s (Lower.Func.index func) arguments
+  | Lower.If { condition; chosen; otherwise } ->
+      let k = label s in
+      unless s condition (Otherwise k);
+      List.iter (statement s returned) chosen;
+      puts s [ Jump (Always, Joined k); Here (Otherwise k) ];
+      List.iter (statement s returned) otherwise;
+      put s (Here (Joined k))
+  | Lower.While { computed; condition; body } ->
+      let k = label s in
+      put s (Here (Loop_top k));
+      List.iter (definition s) computed;
+      unless s condition (Loop_exit k);
+      List.iter (statement s returned) body;
+      puts s [ Jump (Always, Loop_top k); Here (Loop_exit k) ]
+  | Lower.Range { counter; lo; hi; proved; body } ->
+      let k = label s in
+      let c = integer s counter in
+      put s (Mov (c, integer s lo));
+      List.iter (fun at -> alias s (Lower.Bounded.index at) c) proved;
+      put s (Here (Loop_top k));
+      compared s counter hi;
+      put s (Jump (holding (integer_of (Lower.Value.scalar counter)) Vocabulary.Greater_equal, Loop_exit k));
+      List.iter (statement s returned) body;
+      puts s [ Inc c; Jump (Always, Loop_top k); Here (Loop_exit k) ]
+  | Lower.Return r -> returned s r
 
-and looped base returning h next = function
-  | Check.Bind_each found -> initialized h next found
-  | Check.Each s -> step base returning h next s
+let never_returned _ n = Vocabulary.never n
 
-and loop base returning enclosing next = function
-  | Check.While { condition; body } ->
-      let k = next in
-      let test, next = unless enclosing (next + 1) condition (Loop_exit k) in
-      let body, next = in_order (looped base returning enclosing) next body in
-      ( [ Here (Loop_region k); Here (Loop_top k) ]
-        @ test
-        @ body
-        @ [ Jump (Always, Loop_top k); Here (Loop_exit k) ],
-        next )
-  | Check.Range { counter; limit; lo; hi; body; lengths; guard } ->
-      let k = next in
-      let { Check.set_counter; set_limit; condition; body = _ } = Check.range_loop ~counter ~limit ~lo ~hi body in
-      let from, next = initialized enclosing (next + 1) set_counter in
-      let upto, next = initialized enclosing next set_limit in
-      let hoisting, h =
-        match lengths with
-        | Check.Lengths_of_its_body Check.Some_length_may_change -> ([], fresh [])
-        | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) ->
-            let hoisting = List.mapi (fun j held -> (held, Slot (base + j))) indexed in
-            (hoisting, fresh hoisting)
-        | Check.Lengths_fixed_outside -> ([], enclosing)
-      in
-      let loop_code k body next =
-        let test, next = unless h next condition (Loop_exit k) in
-        let body, next = in_order (looped base returning h) next body in
-        ( [ Here (Loop_top k) ] @ test
-          @ body
-          @ [ Load (Rax, slot counter); Inc Rax; Store (slot counter, Rax); Jump (Always, Loop_top k); Here (Loop_exit k) ],
-          next )
-      in
-      let setup =
-        [ Here (Loop_region k) ] @ from @ upto
-        @ List.concat_map
-            (fun (found, s) ->
-              match found with Check.Some_held held -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ])
-            hoisting
-      in
-      (match guard with
-      | Check.Unguarded ->
-          let code, next = loop_code k body next in
-          (setup @ code, next)
-      | Check.Guarded_by guard ->
-          let j = next in
-          let holds, fast_body = Check.guarded_loop ~limit guard body in
-          let test, next = unless h (next + 1) holds (Otherwise j) in
-          let fast, next = loop_code k fast_body next in
-          let slow_k = next in
-          let slow, next = loop_code slow_k body (next + 1) in
-          ( setup @ test @ fast @ [ Jump (Always, Joined j); Here (Otherwise j); Here (Loop_region k) ] @ slow @ [ Here (Joined j) ],
-            next ))
+let stored_item : type k. selection -> width -> virtual_register -> int -> k Lower.Value.t -> unit =
+ fun s w e j item ->
+  let index = fresh_integer s in
+  put s (Mov_imm (index, Int64.of_int j));
+  match held_in s item with
+  | In_integer from -> put s (Store_element { elements = e; index; from; width = w })
+  | In_float from -> put s (Store_f64_element { elements = e; index; from })
 
-and statement base returning h next = function
-  | Check.Bind found -> initialized h next found
-  | Check.Step s -> step base returning h next s
-
-let never _ _ n = Vocabulary.never n
-
-let top base next = function
-  | Check.Set_global { global; init } ->
-      let code, next = expr (fresh []) next init in
-      (code @ [ Store_global (Global (Check.Global.index global), Rax) ], next)
-  | Check.Set_array_global { global; elements = items } ->
-      let k = Check.Array_global.index global in
-      let w = held_width (Check.Global_held global) in
+let top s = function
+  | Lower.Set_global { global; value } -> (
+      let slot = Global (Lower.Global.index global) in
+      match held_in s value with
+      | In_integer r -> put s (Store_global (slot, r))
+      | In_float x -> puts s [ Movq_from_xmm (rax, x); Store_global (slot, rax) ])
+  | Lower.Set_array_global { global; elements = items } ->
+      let k = Lower.Array_global.index global in
+      let w = scalar_width (Lower.Array_global.scalar global) in
       let length = List.length items in
-      let stored, next =
-        in_order
-          (fun next (j, item) ->
-            let code, next = expr (fresh []) next item in
-            ( code
-              @ [ Mov_imm (Rcx, Int64.of_int j); Lea_array (Rdx, k);
-                  Store_element { elements = Behind_header { header = Rdx; pointer = Rdx }; index = Rcx; from = Rax; width = w } ],
-              next ))
-          next
-          (List.mapi (fun j item -> (j, item)) items)
+      let h = fresh_integer s in
+      let e = fresh_integer s in
+      puts s
+        [ Lea_array (h, k); Mov_imm (rax, Int64.of_int length); Store_memory (Length_at h, rax); Mov_imm (rax, Int64.of_int (reserved length));
+          Store_memory (Capacity_at h, rax); Mov (e, h); Add_imm (e, imm header_bytes); Store_memory (Elements_at h, e) ];
+      List.iteri (stored_item s w e) items
+  | Lower.Main_statement found -> statement s never_returned found
+
+let returned_value : type k. selection -> k Lower.Value.t -> unit =
+ fun s value ->
+  into_rax s (held_in s value);
+  put s (Jump (Always, Epilogue))
+
+let returned_nothing s () = put s (Jump (Always, Epilogue))
+
+let select f =
+  let s = selection () in
+  let parameters = match f with Lower.Valued { id = _; parameters; body = _ } | Lower.Void { id = _; parameters; body = _ } -> parameters in
+  let count = List.length parameters in
+  List.iteri
+    (fun k parameter ->
+      let at = count - 1 - k in
+      match parameter with
+      | Lower.Scalar_parameter v -> (
+          match held_in s v with In_integer r -> put s (Load_argument (r, at)) | In_float x -> puts s [ Load_argument (rax, at); Movq_to_xmm (x, rax) ])
+      | Lower.Array_parameter h -> put s (Load_argument (header s h, at)))
+    parameters;
+  (match f with
+  | Lower.Valued { id = _; parameters = _; body } -> List.iter (statement s returned_value) body
+  | Lower.Void { id = _; parameters = _; body } -> List.iter (statement s returned_nothing) body);
+  List.rev s.code
+
+let select_main main =
+  let s = selection () in
+  List.iter (top s) main;
+  List.rev s.code
+
+type ('r, 'x) move_shape = Integer_move of 'r * 'r | Float_move of 'x * 'x | Other
+
+let move_shape = function
+  | Mov (d, s) -> Integer_move (d, s)
+  | Movsd (d, s) -> Float_move (d, s)
+  | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _
+  | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
+  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _
+  | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _
+  | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _
+  | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
+      Other
+
+type integer_location = In_register of reg | Integer_spilled of slot
+type float_location = In_xmm of xmm | Float_spilled of slot
+
+module Allocation : sig
+  type t
+
+  val make : (integer_virtual * integer_location) list -> (float_virtual * float_location) list -> int -> t
+  val integer : t -> integer_virtual -> integer_location
+  val float : t -> float_virtual -> float_location
+  val frame : t -> int
+end = struct
+  type t = { integers : (integer_virtual, integer_location) Hashtbl.t; floats : (float_virtual, float_location) Hashtbl.t; frame : int }
+
+  let make integers floats frame =
+    let table pairs =
+      let t = Hashtbl.create 64 in
+      List.iter (fun (v, location) -> Hashtbl.replace t v location) pairs;
+      t
+    in
+    { integers = table integers; floats = table floats; frame }
+
+  let integer { integers; floats = _; frame = _ } v =
+    match Hashtbl.find_opt integers v with Some location -> location | None -> invalid_arg "Allocation.integer: a virtual the allocation was not made from"
+
+  let float { integers = _; floats; frame = _ } v =
+    match Hashtbl.find_opt floats v with Some location -> location | None -> invalid_arg "Allocation.float: a virtual the allocation was not made from"
+
+  let frame { integers = _; floats = _; frame } = frame
+end
+
+let virtuals_of registers = List.filter_map (function Virtual v -> Some v | Fixed _ -> None) registers
+
+let distinct items = List.rev (List.fold_left (fun seen item -> if List.mem item seen then seen else item :: seen) [] items)
+
+let read_anywhere code =
+  let integers = Hashtbl.create 64 and floats = Hashtbl.create 16 in
+  List.iter
+    (fun i ->
+      let { reads; writes = _; float_reads; float_writes = _ } = uses i in
+      List.iter (fun v -> Hashtbl.replace integers v ()) (virtuals_of reads);
+      List.iter (fun x -> Hashtbl.replace floats x ()) float_reads)
+    code;
+  (integers, floats)
+
+let unread_dropped code =
+  let integers, floats = read_anywhere code in
+  let unread = function Virtual v -> not (Hashtbl.mem integers v) | Fixed _ -> false in
+  List.filter
+    (function
+      | Mov_imm (r, _) | Mov (r, _) | Lea_array (r, _) | Load_global (r, _) | Load_memory (r, _) -> not (unread r)
+      | Movsd (x, _) -> Hashtbl.mem floats x
+      | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Store_global _ | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _
+      | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _
+      | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi
+      | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _
+      | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _
+      | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
+          true)
+    code
+
+let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
+
+type mark = Marks_top of int | Marks_exit of int | Calls_defined | Plain
+
+let mark = function
+  | Here (Loop_top k) -> Marks_top k
+  | Here (Loop_exit k) -> Marks_exit k
+  | Call (Defined _) -> Calls_defined
+  | Here
+      ( Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _ | Unhalved _ | Converted _
+      | Printed _ | Epilogue )
+  | Call (Routine _)
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
+  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _
+  | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo
+  | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _
+  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _
+  | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall ->
+      Plain
+
+type any_virtual = Integer_virtual of integer_virtual | Float_virtual of float_virtual
+type forward = Integer_forward of int * integer_virtual | Float_forward of int * float_virtual
+
+let forwardable = function
+  | Integer_move (Virtual (Integer_temporary t), Virtual (Integer_variable v)) -> Some (Integer_forward (t, Integer_variable v))
+  | Float_move (Float_temporary t, Float_variable v) -> Some (Float_forward (t, Float_variable v))
+  | Integer_move (Virtual (Integer_temporary _), (Virtual (Integer_temporary _) | Fixed _))
+  | Integer_move (Virtual (Integer_variable _), (Virtual (Integer_temporary _ | Integer_variable _) | Fixed _))
+  | Integer_move (Fixed _, (Virtual (Integer_temporary _ | Integer_variable _) | Fixed _))
+  | Float_move (Float_temporary _, Float_temporary _)
+  | Float_move (Float_variable _, (Float_temporary _ | Float_variable _))
+  | Other ->
+      None
+
+let reads_forwarded code =
+  let code = Array.of_list code in
+  let n = Array.length code in
+  let last = Hashtbl.create 64 and written = Hashtbl.create 64 in
+  Array.iteri
+    (fun p i ->
+      let { reads; writes; float_reads; float_writes } = uses i in
+      List.iter (fun v -> Hashtbl.replace last (Integer_virtual v) p) (virtuals_of (reads @ writes));
+      List.iter (fun x -> Hashtbl.replace last (Float_virtual x) p) (float_reads @ float_writes);
+      List.iter (fun v -> Hashtbl.replace written (Integer_virtual v) ((match Hashtbl.find_opt written (Integer_virtual v) with Some k -> k | None -> 0) + 1)) (virtuals_of writes);
+      List.iter (fun x -> Hashtbl.replace written (Float_virtual x) ((match Hashtbl.find_opt written (Float_virtual x) with Some k -> k | None -> 0) + 1)) float_writes)
+    code;
+  let dropped = Array.make n false in
+  let clear p q key =
+    let ok = ref true in
+    for k = p + 1 to q do
+      (match mark code.(k) with Marks_top _ | Marks_exit _ -> ok := false | Calls_defined | Plain -> ());
+      let { reads = _; writes; float_reads = _; float_writes } = uses code.(k) in
+      match key with
+      | Integer_virtual v -> if List.mem (Virtual v) writes then ok := false
+      | Float_virtual x -> if List.mem x float_writes then ok := false
+    done;
+    !ok
+  in
+  for p = 0 to n - 1 do
+    match forwardable (move_shape code.(p)) with
+    | Some (Integer_forward (t, variable)) ->
+        let temporary = Integer_temporary t in
+        let q = Hashtbl.find last (Integer_virtual temporary) in
+        if Hashtbl.find_opt written (Integer_virtual temporary) = Some 1 && clear p q (Integer_virtual variable) then (
+          dropped.(p) <- true;
+          let renamed = function
+            | Virtual (Integer_temporary u) -> if u = t then Virtual variable else Virtual (Integer_temporary u)
+            | Virtual (Integer_variable u) -> Virtual (Integer_variable u)
+            | Fixed r -> Fixed r
+          in
+          for k = p + 1 to q do
+            code.(k) <- mapped renamed Fun.id code.(k)
+          done)
+    | Some (Float_forward (t, variable)) ->
+        let temporary = Float_temporary t in
+        let q = Hashtbl.find last (Float_virtual temporary) in
+        if Hashtbl.find_opt written (Float_virtual temporary) = Some 1 && clear p q (Float_virtual variable) then (
+          dropped.(p) <- true;
+          let renamed = function Float_temporary u -> if u = t then variable else Float_temporary u | Float_variable u -> Float_variable u in
+          for k = p + 1 to q do
+            code.(k) <- mapped Fun.id renamed code.(k)
+          done)
+    | None -> ()
+  done;
+  List.filteri (fun p _ -> not dropped.(p)) (Array.to_list code)
+
+let argument_slot k = Slot (-3 - k)
+
+let argument_loaded = function
+  | Load_argument (Virtual v, k) -> Some (v, k)
+  | Load_argument (Fixed _, _)
+  | Mov_imm _ | Mov _ | Load _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _
+  | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
+  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _
+  | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _
+  | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _
+  | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
+      None
+
+type interval = { start : int; finish : int }
+
+let touched table v p =
+  match Hashtbl.find_opt table v with
+  | Some { start; finish } -> Hashtbl.replace table v { start = min start p; finish = max finish p }
+  | None -> Hashtbl.replace table v { start = p; finish = p }
+
+let rec stretched loops table =
+  let changed = ref false in
+  Hashtbl.filter_map_inplace
+    (fun _ ({ start; finish } as found) ->
+      match List.find_opt (fun (top, exit) -> start < top && finish >= top && finish < exit) loops with
+      | Some (_, exit) ->
+          changed := true;
+          Some { start; finish = exit }
+      | None -> Some found)
+    table;
+  if !changed then stretched loops table
+
+let by_start table = List.sort (fun (a, i) (b, j) -> if i.start <> j.start then compare i.start j.start else compare a b) (Hashtbl.fold (fun v i all -> (v, i) :: all) table [])
+
+let scanned pool spilled_anyway weight hint intervals =
+  let homes = Hashtbl.create 64 in
+  let spilled = ref [] in
+  let active = ref [] in
+  let finishes = Hashtbl.create 64 in
+  List.iter (fun (v, { start = _; finish }) -> Hashtbl.replace finishes v finish) intervals;
+  let now = ref 0 in
+  let weight v = weight v * 1024 / (Hashtbl.find finishes v - !now + 1) in
+  List.iter
+    (fun (v, it) ->
+      now := it.start;
+      active := List.filter (fun (_, a, _) -> a.finish >= it.start) !active;
+      let dying = match hint v with Some u -> List.find_opt (fun (w, a, _) -> w = u && a.finish = it.start) !active | None -> None in
+      if spilled_anyway it then spilled := v :: !spilled
+      else
+        match dying with
+        | Some (u, _, r) ->
+            Hashtbl.replace homes v r;
+            active := (v, it, r) :: List.filter (fun (w, _, _) -> w <> u) !active
+        | None -> (
+        let taken = List.map (fun (_, _, r) -> r) !active in
+        match List.find_opt (fun r -> not (List.mem r taken)) pool with
+        | Some r ->
+            Hashtbl.replace homes v r;
+            active := (v, it, r) :: !active
+        | None -> (
+            let lighter (w, a, r) best =
+              match best with
+              | Some (u, b, _) when weight u < weight w || (weight u = weight w && b.finish >= a.finish) -> best
+              | Some _ | None -> Some (w, a, r)
+            in
+            let lightest = List.fold_left (fun best found -> lighter found best) None !active in
+            match lightest with
+            | Some (w, a, r) when weight w < weight v || (weight w = weight v && a.finish > it.finish) ->
+                Hashtbl.remove homes w;
+                spilled := w :: !spilled;
+                Hashtbl.replace homes v r;
+                active := (v, it, r) :: List.filter (fun (u, _, _) -> u <> w) !active
+            | Some _ | None -> spilled := v :: !spilled)))
+    intervals;
+  (homes, List.rev !spilled)
+
+let allocate code =
+  let integers = Hashtbl.create 64 and floats = Hashtbl.create 16 in
+  let tops = Hashtbl.create 8 and loops = ref [] and calls = ref [] in
+  List.iteri
+    (fun p i ->
+      (match mark i with
+      | Marks_top k -> Hashtbl.replace tops k p
+      | Marks_exit k -> loops := (Hashtbl.find tops k, p) :: !loops
+      | Calls_defined -> calls := p :: !calls
+      | Plain -> ());
+      let { reads; writes; float_reads; float_writes } = uses i in
+      List.iter (fun v -> touched integers v p) (virtuals_of (reads @ writes));
+      List.iter (fun x -> touched floats x p) (float_reads @ float_writes))
+    code;
+  let depth p = List.length (List.filter (fun (top, exit) -> top <= p && p <= exit) !loops) in
+  let weights = Hashtbl.create 64 in
+  let weighed key p = Hashtbl.replace weights key ((match Hashtbl.find_opt weights key with Some w -> w | None -> 0) + (1 lsl (3 * min 6 (depth p)))) in
+  List.iteri
+    (fun p i ->
+      let { reads; writes; float_reads; float_writes } = uses i in
+      List.iter (fun v -> weighed (Integer_virtual v) p) (virtuals_of (reads @ writes));
+      List.iter (fun x -> weighed (Float_virtual x) p) (float_reads @ float_writes))
+    code;
+  let weight key = match Hashtbl.find_opt weights key with Some w -> w | None -> 0 in
+  let integer_hints = Hashtbl.create 64 and float_hints = Hashtbl.create 16 in
+  List.iter
+    (fun i ->
+      match move_shape i with
+      | Integer_move (Virtual d, Virtual s) -> if not (Hashtbl.mem integer_hints d) then Hashtbl.replace integer_hints d s
+      | Float_move (d, s) -> if not (Hashtbl.mem float_hints d) then Hashtbl.replace float_hints d s
+      | Integer_move ((Virtual _ | Fixed _), _) | Other -> ())
+    code;
+  stretched !loops integers;
+  stretched !loops floats;
+  let crosses_call { start; finish } = List.exists (fun p -> start < p && p < finish) !calls in
+  let integer_homes, integer_spilled = scanned pool (fun _ -> false) (fun v -> weight (Integer_virtual v)) (Hashtbl.find_opt integer_hints) (by_start integers) in
+  let float_homes, float_spilled = scanned [ Xmm2; Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] crosses_call (fun x -> weight (Float_virtual x)) (Hashtbl.find_opt float_hints) (by_start floats) in
+  let written = Hashtbl.create 64 and arguments = Hashtbl.create 8 in
+  List.iter
+    (fun i ->
+      let { reads = _; writes; float_reads = _; float_writes = _ } = uses i in
+      List.iter (fun v -> Hashtbl.replace written v ((match Hashtbl.find_opt written v with Some k -> k | None -> 0) + 1)) (virtuals_of writes);
+      match argument_loaded i with Some (v, k) -> Hashtbl.replace arguments v k | None -> ())
+    code;
+  let in_argument v = if Hashtbl.find_opt written v = Some 1 then Hashtbl.find_opt arguments v else None in
+  let own = List.filter (fun v -> Option.is_none (in_argument v)) integer_spilled in
+  let slots = List.length own in
+  Allocation.make
+    (List.mapi (fun k v -> (v, Integer_spilled (Slot k))) own
+    @ List.filter_map (fun v -> Option.map (fun k -> (v, Integer_spilled (argument_slot k))) (in_argument v)) integer_spilled
+    @ Hashtbl.fold (fun v r all -> (v, In_register r) :: all) integer_homes [])
+    (List.mapi (fun k x -> (x, Float_spilled (Slot (slots + k)))) float_spilled @ Hashtbl.fold (fun x r all -> (x, In_xmm r) :: all) float_homes [])
+    (slots + List.length float_spilled)
+
+let integer_scratch = [ R11; Rsi; Rdi ]
+let float_scratch = [ Xmm0; Xmm1 ]
+
+let placed allocation i =
+  let location = function Fixed r -> In_register r | Virtual v -> Allocation.integer allocation v in
+  let float_location = Allocation.float allocation in
+  match (argument_loaded i, move_shape i) with
+  | Some (v, k), _ when Allocation.integer allocation v = Integer_spilled (argument_slot k) -> []
+  | (Some _ | None), shape -> (
+  match shape with
+  | Integer_move (d, s) -> (
+      match (location d, location s) with
+      | In_register d, In_register s -> if d = s then [] else [ Mov (d, s) ]
+      | Integer_spilled slot, In_register s -> [ Store (slot, s) ]
+      | In_register d, Integer_spilled slot -> [ Load (d, slot) ]
+      | Integer_spilled d, Integer_spilled s -> [ Load (R11, s); Store (d, R11) ])
+  | Float_move (d, s) -> (
+      match (float_location d, float_location s) with
+      | In_xmm d, In_xmm s -> if d = s then [] else [ Movsd (d, s) ]
+      | Float_spilled slot, In_xmm s -> [ Store_xmm (slot, s) ]
+      | In_xmm d, Float_spilled slot -> [ Load_xmm (d, slot) ]
+      | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
+  | Other ->
+      let { reads; writes; float_reads; float_writes } = uses i in
+      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
+      let float_spilled = List.filter (fun x -> match float_location x with Float_spilled _ -> true | In_xmm _ -> false) (distinct (float_reads @ float_writes)) in
+      let fixed = List.filter_map (function Fixed r -> Some r | Virtual _ -> None) (reads @ writes) in
+      if spilled <> [] && List.exists (fun r -> List.mem r integer_scratch) fixed then invalid_arg "placed: a spilled operand beside a fixed scratch register";
+      if List.length spilled > List.length integer_scratch || List.length float_spilled > List.length float_scratch then invalid_arg "placed: more spilled operands than scratch";
+      let scratch = List.mapi (fun k v -> (v, List.nth integer_scratch k)) spilled in
+      let float_scratch_of = List.mapi (fun k x -> (x, List.nth float_scratch k)) float_spilled in
+      let slot_of v = match Allocation.integer allocation v with Integer_spilled s -> s | In_register _ -> invalid_arg "placed: not spilled" in
+      let float_slot_of x = match float_location x with Float_spilled s -> s | In_xmm _ -> invalid_arg "placed: not spilled" in
+      let register = function
+        | Fixed r -> r
+        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ -> List.assoc v scratch)
       in
-      ( [ Lea_array (Rdx, k); Mov_imm (Rax, Int64.of_int length); Store_memory (Length_at Rdx, Rax);
-          Mov_imm (Rax, Int64.of_int (reserved length)); Store_memory (Capacity_at Rdx, Rax); Mov (Rax, Rdx); Add_imm (Rax, imm header_bytes); Store_memory (Elements_at Rdx, Rax) ]
-        @ stored,
-        next )
-  | Check.Statement s -> statement base never (fresh []) next s
+      let xmm_of x = match float_location x with In_xmm x -> x | Float_spilled _ -> List.assoc x float_scratch_of in
+      let read_virtuals = virtuals_of reads and written_virtuals = virtuals_of writes in
+      List.filter_map (fun (v, r) -> if List.mem v read_virtuals then Some (Load (r, slot_of v)) else None) scratch
+      @ List.filter_map (fun (x, r) -> if List.mem x float_reads then Some (Load_xmm (r, float_slot_of x)) else None) float_scratch_of
+      @ [ mapped register xmm_of i ]
+      @ List.filter_map (fun (v, r) -> if List.mem v written_virtuals then Some (Store (slot_of v, r)) else None) scratch
+      @ List.filter_map (fun (x, r) -> if List.mem x float_writes then Some (Store_xmm (float_slot_of x, r)) else None) float_scratch_of)
 
-let left _ next () = ([ Jump (Always, Epilogue) ], next)
+let assigned allocation code = List.concat_map (placed allocation) code
 
-let returned h next value =
-  let code, next = expr h next value in
-  (code @ [ Jump (Always, Epilogue) ], next)
+let saved_registers allocation code =
+  let used = List.concat_map (fun i -> let { reads; writes; float_reads = _; float_writes = _ } = uses i in virtuals_of (reads @ writes)) code in
+  List.filter (fun home -> List.exists (fun v -> Allocation.integer allocation v = In_register home) used) pool
+
+let kava_function f =
+  let code = unread_dropped (reads_forwarded (select f)) in
+  let allocation = allocate code in
+  let frame = Allocation.frame allocation in
+  let saved = List.mapi (fun j home -> (Slot (frame + j), home)) (saved_registers allocation code) in
+  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, imm (8 * (frame + List.length saved))) ]
+  @ List.map (fun (s, home) -> Store (s, home)) saved
+  @ [ Inc Rbx; Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater, Vocabulary.Call_too_deep) ]
+  @ assigned allocation code
+  @ [ Here Epilogue; Dec Rbx ]
+  @ List.map (fun (s, home) -> Load (home, s)) saved
+  @ [ Mov (Rsp, Rbp); Pop Rbp; Ret ]
+
+let function_index = function Lower.Valued { id; parameters = _; body = _ } -> Lower.Func.index id | Lower.Void { id; parameters = _; body = _ } -> Lower.Func.index id
 
 let digits (signedness, channel) =
   let start =
@@ -806,10 +1165,6 @@ let digits (signedness, channel) =
       Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall; Add_imm (Rsp, imm buffer_bytes); Ret ]
 
 
-let outputs =
-  Vocabulary.listed (function Out Vocabulary.Newline -> Some (Out Vocabulary.Same_line) | Out Vocabulary.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Vocabulary.Newline)
-
-let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Vocabulary.signednesses) outputs
 
 let limb_bytes_of_any_f64 = 720
 let digit_bytes_of_any_f64 = 832
@@ -902,86 +1257,36 @@ let push_routine w =
     Copy_elements { header = Rdx; block = Rsi; pointer = Rdi; counter = Rcx; value = Rax; width = w };
     Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax);
     Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax;
-    Store_element { elements = Behind_header { header = Rdx; pointer = Rdi }; index = Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
+    Load_memory (Rdi, Elements_at Rdx); Store_element { elements = Rdi; index = Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
 
-let trap_routine trap = write_text Stderr (Vocabulary.trap_text trap) @ exit_with (Vocabulary.trap_status trap)
+let trap_routine trap = write_text Fun.id Stderr (Vocabulary.trap_text trap) @ exit_with Fun.id (Vocabulary.trap_status trap)
 
-let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
+let outputs =
+  Vocabulary.listed (function Out Vocabulary.Newline -> Some (Out Vocabulary.Same_line) | Out Vocabulary.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Vocabulary.Newline)
 
-let rec encloses outer inner =
-  outer = inner || match inner with Within (_, around) -> encloses outer around | Function_wide -> false
+let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Vocabulary.signednesses) outputs
 
-let conflicts a b = encloses a b || encloses b a
-
-let rec common a b = if encloses a b then a else match a with Within (_, around) -> common around b | Function_wide -> Function_wide
-
-let homes code =
-  let touched (span, heat, entered, found) i =
-    match i with
-    | Here (Loop_region k) -> (Within (k, span), heat, (span, heat) :: entered, found)
-    | Here (Loop_top _) -> (span, 16 * (match entered with (_, outside) :: _ -> outside | [] -> 1), entered, found)
-    | Here (Loop_exit _) -> (
-        match entered with (around, outside) :: rest -> (around, outside, rest, found) | [] -> (Function_wide, 1, [], found))
-    | Here
-        ( Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _
-        | Unhalved _ | Converted _ | Printed _ | Epilogue ) ->
-        (span, heat, entered, found)
-    | Load (_, s) | Store (s, _) | Load_element { elements = Hoisted { slot = s; pointer = _ }; _ } | Store_element { elements = Hoisted { slot = s; pointer = _ }; _ } | Load_f64_element { elements = Hoisted { slot = s; pointer = _ }; _ } | Store_f64_element { elements = Hoisted { slot = s; pointer = _ }; _ } ->
-        (span, heat, entered, (s, span, heat) :: found)
-    | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
-  | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
-  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Load_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Store_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
-  | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
-  | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
-        (span, heat, entered, found)
-  in
-  let _, _, _, found = List.fold_left touched (Function_wide, 1, [], []) code in
-  let weighed s =
-    let mine = List.filter (fun (t, _, _) -> t = s) found in
-    let weight = List.fold_left (fun total (_, _, heat) -> total + heat) 0 mine in
-    let region =
-      match List.map (fun (_, span, _) -> span) mine with
-      | [] -> Function_wide
-      | first :: rest -> List.fold_left common first rest
-    in
-    (s, weight, region)
-  in
-  let ranked =
-    List.sort
-      (fun (Slot a, wa, _) (Slot b, wb, _) -> if wa <> wb then compare wb wa else compare a b)
-      (List.map weighed (List.sort_uniq compare (List.map (fun (s, _, _) -> s) found)))
-  in
-  List.fold_left
-    (fun held (s, _, region) ->
-      let taken = List.filter_map (fun (_, r, home) -> if conflicts region r then Some home else None) held in
-      match List.find_opt (fun home -> not (List.mem home taken)) pool with
-      | Some home -> (s, region, home) :: held
-      | None -> held)
-    [] ranked
-  |> List.map (fun (s, _, home) -> (s, home))
-
-let homed held i =
-  match i with
-  | Load (reg, s) -> ( match List.assoc_opt s held with Some home -> Mov (reg, home) | None -> i)
-  | Store (s, reg) -> ( match List.assoc_opt s held with Some home -> Mov (home, reg) | None -> i)
-  | Load_element ({ elements = Hoisted { slot = s; pointer = _ }; _ } as l) -> (
-      match List.assoc_opt s held with Some home -> Load_element { l with elements = Hoisted_home home } | None -> i)
-  | Store_element ({ elements = Hoisted { slot = s; pointer = _ }; _ } as l) -> (
-      match List.assoc_opt s held with Some home -> Store_element { l with elements = Hoisted_home home } | None -> i)
-  | Load_f64_element ({ elements = Hoisted { slot = s; pointer = _ }; _ } as l) -> (
-      match List.assoc_opt s held with Some home -> Load_f64_element { l with elements = Hoisted_home home } | None -> i)
-  | Store_f64_element ({ elements = Hoisted { slot = s; pointer = _ }; _ } as l) -> (
-      match List.assoc_opt s held with Some home -> Store_f64_element { l with elements = Hoisted_home home } | None -> i)
-  | Here _ | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
-  | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
-  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Load_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Store_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
-  | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
-  | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
-      i
+let assembled { Lower.functions; main; messages } =
+  let code = unread_dropped (reads_forwarded (select_main main)) in
+  let allocation = allocate code in
+  {
+    blocks =
+      [ (Main, [ Mov (Rbp, Rsp); Sub_imm (Rsp, imm (8 * Allocation.frame allocation)); Zero Rbx ] @ assigned allocation code @ exit_with Fun.id 0) ]
+      @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
+      @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Vocabulary.traps
+      @ List.map (fun w -> (Entry (Routine (Array_push w)), push_routine w)) widths
+      @ List.map (fun f -> (Entry (Defined (function_index f)), kava_function f)) functions
+      @ [ (Entry (Routine F64_text), f64_text) ]
+      @ List.map (fun c -> (Entry (Routine (Print_f64 c)), print_f64 c)) outputs;
+    messages;
+    globals = List.length (List.filter (function Lower.Set_global _ -> true | Lower.Set_array_global _ | Lower.Main_statement _ -> false) main);
+    arrays =
+      List.filter_map
+        (function
+          | Lower.Set_array_global { global; elements } -> Some { width = scalar_width (Lower.Array_global.scalar global); slots = reserved (List.length elements) }
+          | Lower.Set_global _ | Lower.Main_statement _ -> None)
+        main;
+  }
 
 let number = function
   | Rax -> 0
@@ -1006,336 +1311,13 @@ let high reg = number reg lsr 3
 
 let here = function
   | Here label -> Some label
-  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
   | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       None
-
-let memory_base = function Length_at base | Capacity_at base | Elements_at base -> base
-
-let elements_source = function Hoisted _ -> [] | Hoisted_home home -> [ home ] | Behind_header { header; pointer = _ } -> [ header ]
-
-let pointer_written = function Hoisted_home _ -> [] | Hoisted { slot = _; pointer } | Behind_header { header = _; pointer } -> [ pointer ]
-
-type registers_touched = { reads : reg list; writes : reg list }
-
-let scratch = [ Rax; Rcx; Rdx ]
-let routine_registers = [ Rax; Rcx; Rdx; Rsi; Rdi; R11 ]
-
-let touched_by = function
-  | Mov_imm (r, _) | Load (r, _) | Load_argument (r, _) | Load_global (r, _) | Lea_array (r, _) | Zero r | Pop r | Lea_stack (r, _)
-  | Load_stack (r, _) | Lea_message (r, _) | Movq_from_xmm (r, _) | Cvttsd2si (r, _) ->
-      { reads = []; writes = [ r ] }
-  | Mov (d, s) -> { reads = [ s ]; writes = [ d ] }
-  | Store (_, r) | Store_global (_, r) | Push r | Store_stack (_, r) | Movq_to_xmm (_, r) | Cvtsi2sd (_, r) | Cmp_imm (r, _) -> { reads = [ r ]; writes = [] }
-  | Load_memory (r, m) -> { reads = [ memory_base m ]; writes = [ r ] }
-  | Store_memory (m, r) | Cmp_memory (r, m) -> { reads = [ memory_base m; r ]; writes = [] }
-  | Load_element { into; elements; index; load = _ } -> { reads = index :: elements_source elements; writes = into :: pointer_written elements }
-  | Store_element { elements; index; from; width = _ } -> { reads = index :: from :: elements_source elements; writes = pointer_written elements }
-  | Load_f64_element { into = _; elements; index } | Store_f64_element { elements; index; from = _ } ->
-      { reads = index :: elements_source elements; writes = pointer_written elements }
-  | Copy_elements { header; block; pointer; counter; value; width = _ } -> { reads = [ header; block ]; writes = [ pointer; counter; value ] }
-  | Add (d, s) | Sub (d, s) | Imul (d, s) | Or (d, s) | Xor (d, s) | And (d, s) | Add32 (d, s) | Sub32 (d, s) | Cmov (_, d, s) ->
-      { reads = [ d; s ]; writes = [ d ] }
-  | Mul32 r | Mul r -> { reads = [ Rax; r ]; writes = [ Rax; Rdx ] }
-  | Idiv r | Div r -> { reads = [ Rax; Rdx; r ]; writes = [ Rax; Rdx ] }
-  | Imul_imm (r, _) | Add_imm (r, _) | Sub_imm (r, _) | And_imm (r, _) | Inc r | Dec r | Neg r | Shr_imm (r, _) -> { reads = [ r ]; writes = [ r ] }
-  | Cmp (x, y) | Test (x, y) -> { reads = [ x; y ]; writes = [] }
-  | Cqo -> { reads = [ Rax ]; writes = [ Rdx ] }
-  | Store_dl_at_rsi -> { reads = [ Rdx; Rsi ]; writes = [] }
-  | Load_limb (r, i) -> { reads = [ i ]; writes = [ r ] }
-  | Store_limb (i, r) -> { reads = [ i; r ]; writes = [] }
-  | Load_byte (r, base, _) -> { reads = [ base ]; writes = [ r ] }
-  | Store_byte (base, _, r) -> { reads = [ base; r ]; writes = [] }
-  | Trap_if _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Roundsd _ | Here _ | Jump _ | Jump_equality _ -> { reads = []; writes = [] }
-  | Call (Defined _) -> { reads = []; writes = routine_registers }
-  | Call (Routine _) -> { reads = routine_registers; writes = routine_registers }
-  | Syscall -> { reads = [ Rax; Rdi; Rsi; Rdx ]; writes = [ Rax; Rcx; R11 ] }
-  | Ret -> { reads = [ Rax ]; writes = [] }
-
-type flow = Falls_through | Jumps_to of label | Branches_to of label | Ends
-
-let flow_of = function
-  | Jump (Always, l) -> Jumps_to l
-  | Jump ((Overflow | Not_zero | Not_negative | Greater_or_equal | Equal | Greater | Less_or_equal | Above | Below_or_equal | Below | Above_or_equal | Less | Parity), l) -> Branches_to l
-  | Jump_equality ((Ordered_equal | Unordered_or_unequal), l) -> Branches_to l
-  | Ret -> Ends
-  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _
-  | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _
-  | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _
-  | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Trap_if _
-  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
-  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Syscall ->
-      Falls_through
-
-let bit reg = 1 lsl number reg
-let mask regs = List.fold_left (fun m r -> m lor bit r) 0 regs
-let every_register = (1 lsl 16) - 1
-
-let registers_live_after_each_instruction instrs =
-  let n = Array.length instrs in
-  let labels = Hashtbl.create 16 in
-  Array.iteri (fun k i -> Option.iter (fun l -> Hashtbl.replace labels l k) (here i)) instrs;
-  let live_in = Array.make n 0 and live_out = Array.make n 0 in
-  let at l = match Hashtbl.find_opt labels l with Some k -> live_in.(k) | None -> every_register in
-  let rec settle () =
-    let changed = ref false in
-    for k = n - 1 downto 0 do
-      let next = if k + 1 < n then live_in.(k + 1) else every_register in
-      let out = match flow_of instrs.(k) with Falls_through -> next | Jumps_to l -> at l | Branches_to l -> next lor at l | Ends -> 0 in
-      let { reads; writes } = touched_by instrs.(k) in
-      let into = mask reads lor (out land lnot (mask writes)) in
-      if out <> live_out.(k) || into <> live_in.(k) then (
-        live_out.(k) <- out;
-        live_in.(k) <- into;
-        changed := true)
-    done;
-    if !changed then settle ()
-  in
-  settle ();
-  live_out
-
-let renamed_source scratch_reg home = function
-  | Behind_header { header; pointer } when header = scratch_reg -> Behind_header { header = home; pointer }
-  | (Hoisted _ | Hoisted_home _ | Behind_header _) as e -> e
-
-let read_through scratch_reg home i =
-  let swap r = if r = scratch_reg then home else r in
-  match i with
-  | Mov (d, s) -> Mov (d, swap s)
-  | Store (s, r) -> Store (s, swap r)
-  | Store_global (g, r) -> Store_global (g, swap r)
-  | Push r -> Push (swap r)
-  | Store_stack (disp, r) -> Store_stack (disp, swap r)
-  | Movq_to_xmm (x, r) -> Movq_to_xmm (x, swap r)
-  | Cvtsi2sd (x, r) -> Cvtsi2sd (x, swap r)
-  | Cmp_imm (r, n) -> Cmp_imm (swap r, n)
-  | Load_memory (r, Length_at b) -> Load_memory (r, Length_at (swap b))
-  | Load_memory (r, Capacity_at b) -> Load_memory (r, Capacity_at (swap b))
-  | Load_memory (r, Elements_at b) -> Load_memory (r, Elements_at (swap b))
-  | Store_memory (Length_at b, r) -> Store_memory (Length_at (swap b), swap r)
-  | Store_memory (Capacity_at b, r) -> Store_memory (Capacity_at (swap b), swap r)
-  | Store_memory (Elements_at b, r) -> Store_memory (Elements_at (swap b), swap r)
-  | Cmp_memory (r, Length_at b) -> Cmp_memory (swap r, Length_at (swap b))
-  | Cmp_memory (r, Capacity_at b) -> Cmp_memory (swap r, Capacity_at (swap b))
-  | Cmp_memory (r, Elements_at b) -> Cmp_memory (swap r, Elements_at (swap b))
-  | Load_element l -> Load_element { l with index = swap l.index; elements = renamed_source scratch_reg home l.elements }
-  | Store_element l -> Store_element { l with index = swap l.index; from = swap l.from; elements = renamed_source scratch_reg home l.elements }
-  | Load_f64_element l -> Load_f64_element { l with index = swap l.index; elements = renamed_source scratch_reg home l.elements }
-  | Store_f64_element l -> Store_f64_element { l with index = swap l.index; elements = renamed_source scratch_reg home l.elements }
-  | Cmp (x, y) -> Cmp (swap x, swap y)
-  | Test (x, y) -> Test (swap x, swap y)
-  | Store_limb (ix, r) -> Store_limb (swap ix, swap r)
-  | Load_limb (r, ix) -> Load_limb (r, swap ix)
-  | Load_byte (r, base, disp) -> Load_byte (r, swap base, disp)
-  | Store_byte (base, disp, r) -> Store_byte (swap base, disp, swap r)
-  | Add (d, s) -> Add (d, swap s)
-  | Sub (d, s) -> Sub (d, swap s)
-  | Imul (d, s) -> Imul (d, swap s)
-  | Or (d, s) -> Or (d, swap s)
-  | Xor (d, s) -> Xor (d, swap s)
-  | And (d, s) -> And (d, swap s)
-  | Add32 (d, s) -> Add32 (d, swap s)
-  | Sub32 (d, s) -> Sub32 (d, swap s)
-  | Cmov (c, d, s) -> Cmov (c, d, swap s)
-  | Mov_imm _ | Load _ | Load_argument _ | Load_global _ | Lea_array _ | Copy_elements _ | Mul32 _ | Mul _ | Idiv _ | Div _ | Imul_imm _ | Add_imm _ | Sub_imm _ | And_imm _ | Inc _ | Dec _ | Neg _ | Shr_imm _ | Cqo
-  | Store_dl_at_rsi | Zero _ | Pop _ | Lea_stack _ | Load_stack _ | Lea_message _ | Movq_from_xmm _ | Cvttsd2si _ | Trap_if _ | Addsd _ | Subsd _
-  | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Roundsd _ | Call _ | Syscall | Here _ | Jump _ | Jump_equality _ | Ret ->
-      i
-
-let as_move = function
-  | Mov (a, b) -> Some (a, b)
-  | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
-  | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
-  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _
-  | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _
-  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
-  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
-      None
-
-let on_home s home = function
-  | Inc r when r = s -> Some (Inc home)
-  | Dec r when r = s -> Some (Dec home)
-  | Add_imm (r, n) when r = s -> Some (Add_imm (home, n))
-  | Sub_imm (r, n) when r = s -> Some (Sub_imm (home, n))
-  | Imul_imm (r, n) when r = s -> Some (Imul_imm (home, n))
-  | Mov _ | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
-  | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
-  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _
-  | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _
-  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
-  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall -> None
-
-let is_trap = function
-  | Trap_if _ -> true
-  | Mov _ | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
-  | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
-  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _
-  | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _
-  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
-  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
-      false
-
-type annotated = { instr : instr; live_after : int }
-
-let annotated code =
-  let live = registers_live_after_each_instruction (Array.of_list code) in
-  List.mapi (fun k instr -> { instr; live_after = live.(k) }) code
-
-let dead_after s e = e.live_after land bit s = 0
-
-let rec moves_straight_back_dropped = function
-  | [] -> []
-  | first :: rest -> (
-      match (as_move first, rest) with
-      | Some (a, b), next :: after when as_move next = Some (b, a) -> moves_straight_back_dropped (first :: after)
-      | (Some _ | None), _ -> first :: moves_straight_back_dropped rest)
-
-let scratch_from_home e = match as_move e.instr with Some (s, home) when List.mem s scratch && List.mem home pool -> Some (s, home) | Some _ | None -> None
-
-let rec homes_updated_in_place = function
-  | [] -> []
-  | e :: rest -> (
-      let stored s home store = as_move store.instr = Some (home, s) && dead_after s store in
-      match (scratch_from_home e, rest) with
-      | Some (s, home), update :: trap :: store :: after when is_trap trap.instr && stored s home store -> (
-          match on_home s home update.instr with
-          | Some changed -> { update with instr = changed } :: trap :: homes_updated_in_place after
-          | None -> e :: homes_updated_in_place rest)
-      | Some (s, home), update :: store :: after when stored s home store -> (
-          match on_home s home update.instr with
-          | Some changed -> { update with instr = changed } :: homes_updated_in_place after
-          | None -> e :: homes_updated_in_place rest)
-      | (Some _ | None), _ -> e :: homes_updated_in_place rest)
-
-let rec read_until_dead s home = function
-  | [] -> None
-  | e :: rest -> (
-      match here e.instr with
-      | Some _ -> None
-      | None ->
-          let { reads; writes } = touched_by e.instr in
-          let renamed = if List.mem s reads then read_through s home e.instr else e.instr in
-          let alive = not (dead_after s e) && not (List.mem s writes) in
-          if List.mem s (touched_by renamed).reads || (List.mem home writes && alive) then None
-          else if not alive then Some ({ e with instr = renamed } :: rest)
-          else
-            match flow_of e.instr with
-            | Falls_through -> Option.map (fun later -> { e with instr = renamed } :: later) (read_until_dead s home rest)
-            | Jumps_to _ | Branches_to _ | Ends -> None)
-
-let rec home_reads_forwarded = function
-  | [] -> []
-  | e :: rest -> (
-      match scratch_from_home e with
-      | Some (s, home) -> (
-          match read_until_dead s home rest with
-          | Some renamed -> home_reads_forwarded renamed
-          | None -> e :: home_reads_forwarded rest)
-      | None -> e :: home_reads_forwarded rest)
-
-let loaded_into home = function
-  | Load_argument (_, k) -> Some (Load_argument (home, k))
-  | Load (_, slot) -> Some (Load (home, slot))
-  | Load_global (_, g) -> Some (Load_global (home, g))
-  | Mov_imm (_, n) -> Some (Mov_imm (home, n))
-  | Mov _ | Store _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
-  | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
-  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _
-  | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _
-  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
-  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
-      None
-
-let rec loads_straight_into_homes = function
-  | [] -> []
-  | e :: rest -> (
-      match rest with
-      | store :: after -> (
-          match as_move store.instr with
-          | Some (home, s) when List.mem home pool && List.mem s scratch && dead_after s store && (touched_by e.instr).writes = [ s ] -> (
-              match loaded_into home e.instr with
-              | Some loaded -> { e with instr = loaded } :: loads_straight_into_homes after
-              | None -> e :: loads_straight_into_homes rest)
-          | Some _ | None -> e :: loads_straight_into_homes rest)
-      | [] -> [ e ])
-
-let homes_read_in_place code =
-  let instrs annotated_code = List.map (fun e -> e.instr) annotated_code in
-  let code = moves_straight_back_dropped code in
-  let code = instrs (loads_straight_into_homes (annotated code)) in
-  let code = instrs (homes_updated_in_place (annotated code)) in
-  instrs (home_reads_forwarded (annotated code))
-
-let registers code =
-  let held = homes code in
-  (held, homes_read_in_place (List.map (homed held) code))
-
-let parameter_slot = function
-  | Check.Scalar_parameter local -> slot local
-  | Check.Array_parameter local -> Slot (Check.Frame_slot.index (Check.Array_local.frame_slot local))
-
-let kava_function f =
-  let parameters = Check.function_parameters f in
-  let base = Check.function_locals f in
-  let hoisted = Check.function_most_indexed f in
-  let h = fresh [] in
-  let body =
-    match f with
-    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> fst (in_order (statement base returned h) 0 body)
-    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> fst (in_order (statement base left h) 0 body)
-    | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
-        let code, next = in_order (statement base never h) 0 body in
-        code @ fst (returned h next gives)
-    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> fst (in_order (statement base never h) 0 body)
-  in
-  let copies =
-    List.concat
-      (List.mapi
-         (fun k parameter -> [ Load_argument (Rax, List.length parameters - 1 - k); Store (parameter_slot parameter, Rax) ])
-         parameters)
-  in
-  let frame = base + hoisted in
-  let held, code = registers (copies @ body) in
-  let saved =
-    List.mapi (fun j home -> (Slot (frame + j), home)) (List.filter (fun home -> List.exists (fun (_, h) -> h = home) held) pool)
-  in
-  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, imm (8 * (frame + List.length saved))) ]
-  @ List.map (fun (s, home) -> Store (s, home)) saved
-  @ [ Inc Rbx; Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater, Vocabulary.Call_too_deep) ]
-  @ code
-  @ [ Here Epilogue; Dec Rbx ]
-  @ List.map (fun (s, home) -> Load (home, s)) saved
-  @ [ Mov (Rsp, Rbp); Pop Rbp; Ret ]
-
-let lower inlined =
-  let ({ Check.functions; main } as checked) = Check.Inlined.program inlined in
-  let messages = Check.texts checked in
-  {
-    blocks =
-      [ ( Main,
-          [ Mov (Rbp, Rsp);
-            Sub_imm (Rsp, imm (8 * (Check.main_locals checked + Check.main_most_indexed checked)));
-            Zero Rbx ]
-          @ snd (registers (fst (in_order (top (Check.main_locals checked)) 0 main)))
-          @ exit_with 0 );
-      ]
-      @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
-      @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Vocabulary.traps
-      @ List.map (fun w -> (Entry (Routine (Array_push w)), push_routine w)) widths
-      @ List.map (fun f -> (Entry (Defined (Check.function_index f)), kava_function f)) functions
-      @ [ (Entry (Routine F64_text), f64_text) ]
-      @ List.map (fun c -> (Entry (Routine (Print_f64 c)), print_f64 c)) outputs;
-    messages;
-    globals = Check.main_globals checked;
-    arrays =
-      List.map
-        (function Vocabulary.Some_scalar scalar, length -> { width = scalar_width scalar; slots = reserved length })
-        (Check.main_arrays checked);
-  }
 
 
 let condition_code = function
@@ -1355,7 +1337,7 @@ let condition_code = function
   | Parity -> Some 0x8a
 
 
-let rec instruction i =
+let rec instruction (i : machine) =
   let b = Buffer.create 16 in
   let byte n = Buffer.add_char b (Char.chr n) in
   let int32 n = Buffer.add_int32_le b (Int32.of_int n) in
@@ -1420,15 +1402,6 @@ let rec instruction i =
     int32 disp
   in
   let encoded i = Buffer.add_string b (fst (instruction i)) in
-  let based = function
-    | Hoisted_home home -> home
-    | Hoisted { slot; pointer } ->
-        encoded (Load (pointer, slot));
-        pointer
-    | Behind_header { header; pointer } ->
-        encoded (Load_memory (pointer, Elements_at header));
-        pointer
-  in
   let load_element into base index load =
     let r = high into and x = high index and bb = high base in
     (match load with
@@ -1475,8 +1448,7 @@ let rec instruction i =
     byte op;
     byte (0xc0 lor (field lsl 3) lor rm)
   in
-  let f64_element op x elements index =
-    let base = based elements in
+  let f64_element op x base index =
     byte 0xf2;
     narrow ~r:0 ~x:(high index) ~base:(high base);
     byte 0x0f;
@@ -1513,6 +1485,23 @@ let rec instruction i =
         None
     | Store (s, reg) ->
         frame_operand 0x89 reg s;
+        None
+    | Load_xmm (x, Slot s) ->
+        byte 0xf2;
+        byte 0x0f;
+        byte 0x10;
+        byte (0x85 lor (xmm x lsl 3));
+        int32 (-8 * (s + 1));
+        None
+    | Store_xmm (Slot s, x) ->
+        byte 0xf2;
+        byte 0x0f;
+        byte 0x11;
+        byte (0x85 lor (xmm x lsl 3));
+        int32 (-8 * (s + 1));
+        None
+    | Movsd (a, c) ->
+        sse_pair 0xf2 0x10 a c;
         None
     | Load_argument (reg, k) ->
         wide ~r:(high reg) ~x:0 ~base:0;
@@ -1641,10 +1630,10 @@ let rec instruction i =
         addressed 0x3b reg memory;
         None
     | Load_element { into; elements; index; load } ->
-        load_element into (based elements) index load;
+        load_element into elements index load;
         None
     | Store_element { elements; index; from; width = w } ->
-        store_element from (based elements) index w;
+        store_element from elements index w;
         None
     | Load_f64_element { into; elements; index } ->
         f64_element 0x10 into elements index;
@@ -1865,4 +1854,5 @@ let encode { blocks; messages; globals; arrays } =
   Buffer.add_buffer elf code;
   Buffer.contents elf
 
-let run inlined = encode (lower inlined)
+let run program = encode (assembled program)
+

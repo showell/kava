@@ -1,0 +1,116 @@
+open Vocabulary
+
+module Value : sig
+  type !'k t
+
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end
+
+module Header : sig
+  type !'k t
+
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end
+
+module Elements : sig
+  type !'k t
+
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end
+
+module Bounded : sig
+  type t
+
+  val index : t -> int
+end
+
+module Var : sig
+  type !'k t
+
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end
+
+module Global : sig
+  type !'k t
+
+  val index : 'k t -> int
+end
+
+module Array_global : sig
+  type !'k t
+
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end
+
+module Func : sig
+  type !'gives t
+
+  val index : 'gives t -> int
+end
+
+type comparison = Compare : relation * 'k Value.t * 'k Value.t -> comparison
+
+type _ operation =
+  | Constant : value -> integer_valued Value.t operation
+  | F64_constant : F64.t -> f64_valued Value.t operation
+  | Get : 'k Var.t -> 'k Value.t operation
+  | Read_global : 'k Global.t -> 'k Value.t operation
+  | Arithmetic : { operator : 'k operator; left : 'k Value.t; right : 'k Value.t } -> 'k Value.t operation
+  | Negate : 'k Value.t -> 'k Value.t operation
+  | Call : { func : 'k scalar Func.t; arguments : argument list } -> 'k Value.t operation
+  | Sqrt : f64_valued Value.t -> f64_valued Value.t operation
+  | To_f64 : integer_valued Value.t -> f64_valued Value.t operation
+  | Widened : { argument : integer_valued Value.t; wider : integer } -> integer_valued Value.t operation
+  | Rounded_to_i64 : { argument : f64_valued Value.t; rounding : rounding } -> integer_valued Value.t operation
+  | Choose : { condition : comparison; chosen : 'k Value.t giving; otherwise : 'k Value.t giving } -> 'k Value.t operation
+  | Global_header : 'k Array_global.t -> 'k Header.t operation
+  | Choose_header : { condition : comparison; chosen : 'k Header.t giving; otherwise : 'k Header.t giving } -> 'k Header.t operation
+  | Length : 'k Header.t -> integer_valued Value.t operation
+  | Elements_pointer : 'k Header.t -> 'k Elements.t operation
+  | Bounds_checked : { index : integer_valued Value.t; header : 'k Header.t } -> Bounded.t operation
+  | Element_at : { elements : 'k Elements.t; at : Bounded.t } -> 'k Value.t operation
+
+and 't giving = { computed : definition list; gives : 't }
+and definition = Define : 't * 't operation -> definition
+and argument = Scalar_argument : 'k Value.t -> argument | Array_argument : 'k Header.t -> argument
+
+type 'returns statement =
+  | Compute : definition -> 'returns statement
+  | Set : 'k Var.t * 'k Value.t -> 'returns statement
+  | Set_element : { elements : 'k Elements.t; at : Bounded.t; value : 'k Value.t } -> 'returns statement
+  | Push : { header : 'k Header.t; value : 'k Value.t } -> 'returns statement
+  | Print : { ending : ending; value : 'k Value.t } -> 'returns statement
+  | Draw_line : { x1 : f64_valued Value.t; y1 : f64_valued Value.t; x2 : f64_valued Value.t; y2 : f64_valued Value.t } -> 'returns statement
+  | Expect : { at : position; relation : relation; actual : 'k Value.t; expected : 'k Value.t } -> 'returns statement
+  | Run : { func : unit Func.t; arguments : argument list } -> 'returns statement
+  | If : { condition : comparison; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns statement
+  | While : { computed : definition list; condition : comparison; body : 'returns statement list } -> 'returns statement
+  | Range : {
+      counter : integer_valued Value.t;
+      lo : integer_valued Value.t;
+      hi : integer_valued Value.t;
+      proved : Bounded.t list;
+      body : 'returns statement list;
+    }
+      -> 'returns statement
+  | Return : 'returns -> 'returns statement
+
+type parameter = Scalar_parameter : 'k Value.t -> parameter | Array_parameter : 'k Header.t -> parameter
+
+type func =
+  | Valued : { id : 'k scalar Func.t; parameters : parameter list; body : 'k Value.t statement list } -> func
+  | Void : { id : unit Func.t; parameters : parameter list; body : unit statement list } -> func
+
+type top =
+  | Set_global : { global : 'k Global.t; value : 'k Value.t } -> top
+  | Set_array_global : { global : 'k Array_global.t; elements : 'k Value.t list } -> top
+  | Main_statement : nothing statement -> top
+
+type program = { functions : func list; main : top list; messages : string list }
+
+val program : Check.Inlined.t -> program

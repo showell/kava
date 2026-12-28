@@ -1,0 +1,536 @@
+open Vocabulary
+
+module Value : sig
+  type !'k t
+
+  val make : int -> 'k scalar -> 'k t
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end = struct
+  type 'k t = { index : int; scalar : 'k scalar }
+
+  let make index scalar = { index; scalar }
+  let index { index; scalar = _ } = index
+  let scalar { index = _; scalar } = scalar
+end
+
+module Header : sig
+  type !'k t
+
+  val make : int -> 'k scalar -> 'k t
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end = struct
+  type 'k t = { index : int; scalar : 'k scalar }
+
+  let make index scalar = { index; scalar }
+  let index { index; scalar = _ } = index
+  let scalar { index = _; scalar } = scalar
+end
+
+module Elements : sig
+  type !'k t
+
+  val make : int -> 'k scalar -> 'k t
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end = struct
+  type 'k t = { index : int; scalar : 'k scalar }
+
+  let make index scalar = { index; scalar }
+  let index { index; scalar = _ } = index
+  let scalar { index = _; scalar } = scalar
+end
+
+module Var : sig
+  type !'k t
+
+  val make : int -> 'k scalar -> 'k t
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end = struct
+  type 'k t = { index : int; scalar : 'k scalar }
+
+  let make index scalar = { index; scalar }
+  let index { index; scalar = _ } = index
+  let scalar { index = _; scalar } = scalar
+end
+
+module Global : sig
+  type !'k t
+
+  val make : int -> 'k scalar -> 'k t
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end = struct
+  type 'k t = { index : int; scalar : 'k scalar }
+
+  let make index scalar = { index; scalar }
+  let index { index; scalar = _ } = index
+  let scalar { index = _; scalar } = scalar
+end
+
+module Array_global : sig
+  type !'k t
+
+  val make : int -> 'k scalar -> 'k t
+  val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
+end = struct
+  type 'k t = { index : int; scalar : 'k scalar }
+
+  let make index scalar = { index; scalar }
+  let index { index; scalar = _ } = index
+  let scalar { index = _; scalar } = scalar
+end
+
+
+module Bounded : sig
+  type t
+
+  val make : int -> t
+  val index : t -> int
+end = struct
+  type t = int
+
+  let make index = index
+  let index bounded = bounded
+end
+
+module Func : sig
+  type !'gives t
+
+  val make : int -> 'gives -> 'gives t
+  val index : 'gives t -> int
+  val gives : 'gives t -> 'gives
+end = struct
+  type 'gives t = { index : int; gives : 'gives }
+
+  let make index gives = { index; gives }
+  let index { index; gives = _ } = index
+  let gives { index = _; gives } = gives
+end
+
+type comparison = Compare : relation * 'k Value.t * 'k Value.t -> comparison
+
+type _ operation =
+  | Constant : value -> integer_valued Value.t operation
+  | F64_constant : F64.t -> f64_valued Value.t operation
+  | Get : 'k Var.t -> 'k Value.t operation
+  | Read_global : 'k Global.t -> 'k Value.t operation
+  | Arithmetic : { operator : 'k operator; left : 'k Value.t; right : 'k Value.t } -> 'k Value.t operation
+  | Negate : 'k Value.t -> 'k Value.t operation
+  | Call : { func : 'k scalar Func.t; arguments : argument list } -> 'k Value.t operation
+  | Sqrt : f64_valued Value.t -> f64_valued Value.t operation
+  | To_f64 : integer_valued Value.t -> f64_valued Value.t operation
+  | Widened : { argument : integer_valued Value.t; wider : integer } -> integer_valued Value.t operation
+  | Rounded_to_i64 : { argument : f64_valued Value.t; rounding : rounding } -> integer_valued Value.t operation
+  | Choose : { condition : comparison; chosen : 'k Value.t giving; otherwise : 'k Value.t giving } -> 'k Value.t operation
+  | Global_header : 'k Array_global.t -> 'k Header.t operation
+  | Choose_header : { condition : comparison; chosen : 'k Header.t giving; otherwise : 'k Header.t giving } -> 'k Header.t operation
+  | Length : 'k Header.t -> integer_valued Value.t operation
+  | Elements_pointer : 'k Header.t -> 'k Elements.t operation
+  | Bounds_checked : { index : integer_valued Value.t; header : 'k Header.t } -> Bounded.t operation
+  | Element_at : { elements : 'k Elements.t; at : Bounded.t } -> 'k Value.t operation
+
+and 't giving = { computed : definition list; gives : 't }
+and definition = Define : 't * 't operation -> definition
+and argument = Scalar_argument : 'k Value.t -> argument | Array_argument : 'k Header.t -> argument
+
+type 'returns statement =
+  | Compute : definition -> 'returns statement
+  | Set : 'k Var.t * 'k Value.t -> 'returns statement
+  | Set_element : { elements : 'k Elements.t; at : Bounded.t; value : 'k Value.t } -> 'returns statement
+  | Push : { header : 'k Header.t; value : 'k Value.t } -> 'returns statement
+  | Print : { ending : ending; value : 'k Value.t } -> 'returns statement
+  | Draw_line : { x1 : f64_valued Value.t; y1 : f64_valued Value.t; x2 : f64_valued Value.t; y2 : f64_valued Value.t } -> 'returns statement
+  | Expect : { at : position; relation : relation; actual : 'k Value.t; expected : 'k Value.t } -> 'returns statement
+  | Run : { func : unit Func.t; arguments : argument list } -> 'returns statement
+  | If : { condition : comparison; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns statement
+  | While : { computed : definition list; condition : comparison; body : 'returns statement list } -> 'returns statement
+  | Range : {
+      counter : integer_valued Value.t;
+      lo : integer_valued Value.t;
+      hi : integer_valued Value.t;
+      proved : Bounded.t list;
+      body : 'returns statement list;
+    }
+      -> 'returns statement
+  | Return : 'returns -> 'returns statement
+
+type parameter = Scalar_parameter : 'k Value.t -> parameter | Array_parameter : 'k Header.t -> parameter
+
+type func =
+  | Valued : { id : 'k scalar Func.t; parameters : parameter list; body : 'k Value.t statement list } -> func
+  | Void : { id : unit Func.t; parameters : parameter list; body : unit statement list } -> func
+
+type top =
+  | Set_global : { global : 'k Global.t; value : 'k Value.t } -> top
+  | Set_array_global : { global : 'k Array_global.t; elements : 'k Value.t list } -> top
+  | Main_statement : nothing statement -> top
+
+type program = { functions : func list; main : top list; messages : string list }
+
+type numbering = { mutable temporaries : int; mutable variables : int }
+
+let fresh numbering =
+  let index = numbering.temporaries in
+  numbering.temporaries <- index + 1;
+  index
+
+let fresh_variable numbering =
+  let index = numbering.variables in
+  numbering.variables <- index + 1;
+  index
+
+let define : type t. numbering -> t operation -> t =
+ fun numbering operation ->
+  let index = fresh numbering in
+  match operation with
+  | Constant value -> Value.make index (Integer_scalar (value_integer value))
+  | F64_constant _ -> Value.make index F64_scalar
+  | Get var -> Value.make index (Var.scalar var)
+  | Read_global global -> Value.make index (Global.scalar global)
+  | Arithmetic { operator = _; left; right = _ } -> Value.make index (Value.scalar left)
+  | Negate negated -> Value.make index (Value.scalar negated)
+  | Call { func; arguments = _ } -> Value.make index (Func.gives func)
+  | Sqrt _ -> Value.make index F64_scalar
+  | To_f64 _ -> Value.make index F64_scalar
+  | Widened { argument = _; wider } -> Value.make index (Integer_scalar wider)
+  | Rounded_to_i64 _ -> Value.make index i64_scalar
+  | Choose { condition = _; chosen; otherwise = _ } -> Value.make index (Value.scalar chosen.gives)
+  | Global_header global -> Header.make index (Array_global.scalar global)
+  | Choose_header { condition = _; chosen; otherwise = _ } -> Header.make index (Header.scalar chosen.gives)
+  | Length _ -> Value.make index i64_scalar
+  | Elements_pointer header -> Elements.make index (Header.scalar header)
+  | Bounds_checked _ -> Bounded.make index
+  | Element_at { elements; at = _ } -> Value.make index (Elements.scalar elements)
+
+module Slots = Map.Make (Int)
+
+type local = Bound_value : 'k Value.t -> local | Bound_var : 'k Var.t -> local
+type array_local = Bound_header : 'k Header.t -> array_local
+type hoisted = Hoisted : 'k Check.held * 'k Elements.t -> hoisted
+type proved_pair = Proved_pair : 'k Check.held * Bounded.t -> proved_pair
+type proving = { counter_slot : int; mutable pairs : proved_pair list }
+
+type env = {
+  numbering : numbering;
+  locals : local Slots.t;
+  arrays : array_local Slots.t;
+  hoisted : hoisted list;
+  ranges : proving list;
+}
+
+type defs = definition list ref
+
+let emit : type t. env -> defs -> t operation -> t =
+ fun env defs operation ->
+  let defined = define env.numbering operation in
+  defs := Define (defined, operation) :: !defs;
+  defined
+
+let computes defs = List.rev_map (fun d -> Compute d) !defs
+let local_slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
+let array_slot local = Check.Frame_slot.index (Check.Array_local.frame_slot local)
+let global_of global = Global.make (Check.Global.index global) (Check.Global.scalar global)
+let array_global_of global = Array_global.make (Check.Array_global.index global) (Check.held_scalar (Check.Global_held global))
+let func_of func = Func.make (Check.Func.index func) (Check.Func.gives func)
+let mismatched what = invalid_arg ("Lower: " ^ what ^ " is not the scalar its check type says")
+
+let read : type k. env -> defs -> k Check.Local.t -> k Value.t =
+ fun env defs local ->
+  match Slots.find_opt (local_slot local) env.locals with
+  | Some (Bound_value value) -> ( match same_scalar (Value.scalar value) (Check.Local.scalar local) with Some Same -> value | None -> mismatched "a const")
+  | Some (Bound_var var) -> (
+      match same_scalar (Var.scalar var) (Check.Local.scalar local) with Some Same -> emit env defs (Get var) | None -> mismatched "a let")
+  | None -> invalid_arg "Lower: a local read before it is bound"
+
+let header : type k. env -> defs -> k Check.held -> k Header.t =
+ fun env defs held ->
+  match held with
+  | Check.Local_held local -> (
+      match Slots.find_opt (array_slot local) env.arrays with
+      | Some (Bound_header found) -> (
+          match same_scalar (Header.scalar found) (Check.held_scalar held) with Some Same -> found | None -> mismatched "an array parameter")
+      | None -> invalid_arg "Lower: an array read before it is bound")
+  | Check.Global_held global -> emit env defs (Global_header (array_global_of global))
+
+let hoisted_elements : type k. env -> k Check.held -> k Elements.t option =
+ fun env held ->
+  List.find_map
+    (fun (Hoisted (found, elements)) : k Elements.t option ->
+      if Check.same_array (Check.Some_held found) (Check.Some_held held) then
+        match same_scalar (Elements.scalar elements) (Check.held_scalar held) with Some Same -> Some elements | None -> mismatched "a hoisted array"
+      else None)
+    env.hoisted
+
+let elements_behind : type k. env -> defs -> k Check.held -> k Header.t -> k Elements.t =
+ fun env defs held found -> match hoisted_elements env held with Some elements -> elements | None -> emit env defs (Elements_pointer found)
+
+let elements_of : type k. env -> defs -> k Check.held -> k Elements.t =
+ fun env defs held -> match hoisted_elements env held with Some elements -> elements | None -> emit env defs (Elements_pointer (header env defs held))
+
+let proved_at env proof =
+  let held = Check.Proof.held proof in
+  let slot = local_slot (Check.Proof.counter proof) in
+  match List.find_opt (fun proving -> proving.counter_slot = slot) env.ranges with
+  | None -> invalid_arg "Lower: a proof outside its range"
+  | Some proving -> (
+      match List.find_map (fun (Proved_pair (found, at)) -> if Check.same_array (Check.Some_held found) (Check.Some_held held) then Some at else None) proving.pairs with
+      | Some at -> at
+      | None ->
+          let at = Bounded.make (fresh env.numbering) in
+          proving.pairs <- Proved_pair (held, at) :: proving.pairs;
+          at)
+
+let giving lowered =
+  let defs = ref [] in
+  let gives = lowered defs in
+  { computed = List.rev !defs; gives }
+
+let rec operand : type k. env -> defs -> k Check.operand -> k Value.t =
+ fun env defs found ->
+  match found with
+  | Check.Constant value -> emit env defs (Constant value)
+  | Check.F64_constant f -> emit env defs (F64_constant f)
+  | Check.Read local -> read env defs local
+  | Check.Read_global global -> emit env defs (Read_global (global_of global))
+  | Check.Call { func; arguments } ->
+      let arguments = List.map (argument env defs) arguments in
+      emit env defs (Call { func = func_of func; arguments })
+  | Check.Index { held; index } ->
+      let index = arithmetic env defs index in
+      let found = header env defs held in
+      let at = emit env defs (Bounds_checked { index; header = found }) in
+      let elements = elements_behind env defs held found in
+      emit env defs (Element_at { elements; at })
+  | Check.Index_proved proof ->
+      let at = proved_at env proof in
+      let elements = elements_of env defs (Check.Proof.held proof) in
+      emit env defs (Element_at { elements; at })
+  | Check.Length held -> emit env defs (Length (header env defs held))
+  | Check.Sqrt argument -> emit env defs (Sqrt (expr env defs argument))
+  | Check.To_f64 argument -> emit env defs (To_f64 (expr env defs argument))
+  | Check.Widened { argument; wider } -> emit env defs (Widened { argument = expr env defs argument; wider })
+  | Check.Rounded_to_i64 { argument; rounding } -> emit env defs (Rounded_to_i64 { argument = expr env defs argument; rounding })
+  | Check.Negate negated -> emit env defs (Negate (arithmetic env defs negated))
+  | Check.Chosen { condition; chosen; otherwise } -> choose env defs condition chosen otherwise
+
+and choose : type k. env -> defs -> Check.comparison -> k Check.expr -> k Check.expr -> k Value.t =
+ fun env defs condition chosen otherwise ->
+  let condition = comparison env defs condition in
+  let chosen = giving (fun defs -> expr env defs chosen) in
+  let otherwise = giving (fun defs -> expr env defs otherwise) in
+  emit env defs (Choose { condition; chosen; otherwise })
+
+and arithmetic : type k. env -> defs -> k Check.arithmetic -> k Value.t =
+ fun env defs found ->
+  match found with
+  | Check.Operand o -> operand env defs o
+  | Check.Binary (operator, left, right) ->
+      let left = arithmetic env defs left in
+      let right = arithmetic env defs right in
+      emit env defs (Arithmetic { operator; left; right })
+
+and expr : type k. env -> defs -> k Check.expr -> k Value.t =
+ fun env defs found ->
+  match found with
+  | Check.Arithmetic a -> arithmetic env defs a
+  | Check.Choose { condition; chosen; otherwise } -> choose env defs condition chosen otherwise
+
+and comparison env defs (Check.Compare (relation, left, right)) =
+  let left = arithmetic env defs left in
+  let right = arithmetic env defs right in
+  Compare (relation, left, right)
+
+and argument env defs = function
+  | Check.Scalar_argument { parameter = _; value } -> Scalar_argument (expr env defs value)
+  | Check.Array_argument { parameter = _; array } -> Array_argument (array_expr env defs array)
+
+and array_expr : type k. env -> defs -> k Check.array_expr -> k Header.t =
+ fun env defs found ->
+  match found with
+  | Check.Held held -> header env defs held
+  | Check.Choose_held { condition; chosen; otherwise } ->
+      let condition = comparison env defs condition in
+      let chosen = giving (fun defs -> array_expr env defs chosen) in
+      let otherwise = giving (fun defs -> array_expr env defs otherwise) in
+      emit env defs (Choose_header { condition; chosen; otherwise })
+
+let lowered lower =
+  let defs = ref [] in
+  let statements = lower defs in
+  computes defs @ statements
+
+let bind env (Check.Store { local; init }) =
+  let defs = ref [] in
+  let value = expr env defs init in
+  match Check.Local.binding local with
+  | Check.Const -> (computes defs, { env with locals = Slots.add (local_slot local) (Bound_value value) env.locals })
+  | Check.Let ->
+      let var = Var.make (fresh_variable env.numbering) (Check.Local.scalar local) in
+      (computes defs @ [ Set (var, value) ], { env with locals = Slots.add (local_slot local) (Bound_var var) env.locals })
+
+let assignment : type k r. env -> k Check.Local.t -> k Value.t -> r statement =
+ fun env local value ->
+  match Slots.find_opt (local_slot local) env.locals with
+  | Some (Bound_var var) -> ( match same_scalar (Var.scalar var) (Check.Local.scalar local) with Some Same -> Set (var, value) | None -> mismatched "a let")
+  | Some (Bound_value _) -> invalid_arg "Lower: an assignment to a const"
+  | None -> invalid_arg "Lower: an assignment before its let"
+
+let rec block : type a r. env -> (env -> defs -> a -> r) -> a Check.statement list -> r statement list * env =
+ fun env returned statements ->
+  match statements with
+  | [] -> ([], env)
+  | Check.Bind store :: rest ->
+      let code, env = bind env store in
+      let more, env = block env returned rest in
+      (code @ more, env)
+  | Check.Step s :: rest ->
+      let code = step env returned s in
+      let more, env = block env returned rest in
+      (code @ more, env)
+
+and looped_block : type a r. env -> (env -> defs -> a -> r) -> a Check.looped list -> r statement list =
+ fun env returned body ->
+  match body with
+  | [] -> []
+  | Check.Bind_each store :: rest ->
+      let code, env = bind env store in
+      code @ looped_block env returned rest
+  | Check.Each s :: rest ->
+      let code = step env returned s in
+      code @ looped_block env returned rest
+
+and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r statement list =
+ fun env returned found ->
+  match found with
+  | Check.Print { ending; value } -> lowered (fun defs -> [ Print { ending; value = expr env defs value } ])
+  | Check.Draw_line { x1; y1; x2; y2 } ->
+      lowered (fun defs ->
+          let x1 = expr env defs x1 in
+          let y1 = expr env defs y1 in
+          let x2 = expr env defs x2 in
+          let y2 = expr env defs y2 in
+          [ Draw_line { x1; y1; x2; y2 } ])
+  | Check.Assign { local; value } -> lowered (fun defs -> [ assignment env local (expr env defs value) ])
+  | Check.Assign_index { held; index; value } ->
+      lowered (fun defs ->
+          let index = arithmetic env defs index in
+          let value = expr env defs value in
+          let found = header env defs held in
+          let at = emit env defs (Bounds_checked { index; header = found }) in
+          let elements = elements_behind env defs held found in
+          [ Set_element { elements; at; value } ])
+  | Check.Assign_proved { proof; value } ->
+      lowered (fun defs ->
+          let value = expr env defs value in
+          let at = proved_at env proof in
+          let elements = elements_of env defs (Check.Proof.held proof) in
+          [ Set_element { elements; at; value } ])
+  | Check.Push { held; value } ->
+      lowered (fun defs ->
+          let value = expr env defs value in
+          let header = header env defs held in
+          [ Push { header; value } ])
+  | Check.Expect { at; relation; actual; expected } ->
+      lowered (fun defs ->
+          let actual = arithmetic env defs actual in
+          let expected = arithmetic env defs expected in
+          [ Expect { at; relation; actual; expected } ])
+  | Check.If { condition; chosen; otherwise } ->
+      lowered (fun defs ->
+          let condition = comparison env defs condition in
+          let chosen, _ = block env returned chosen in
+          let otherwise, _ = block env returned otherwise in
+          [ If { condition; chosen; otherwise } ])
+  | Check.Run { func; arguments } ->
+      lowered (fun defs ->
+          let arguments = List.map (argument env defs) arguments in
+          [ Run { func = func_of func; arguments } ])
+  | Check.Return r -> lowered (fun defs -> [ Return (returned env defs r) ])
+  | Check.Loop (Check.While { condition; body }) ->
+      let defs = ref [] in
+      let condition = comparison env defs condition in
+      let computed = List.rev !defs in
+      [ While { computed; condition; body = looped_block env returned body } ]
+  | Check.Loop (Check.Range { counter; limit; lo; hi; body; lengths; guard }) ->
+      let defs = ref [] in
+      let lo = arithmetic env defs lo in
+      let hi = arithmetic env defs hi in
+      let env = { env with locals = Slots.add (local_slot limit) (Bound_value hi) env.locals } in
+      let hoisted =
+        match lengths with
+        | Check.Lengths_of_its_body Check.Some_length_may_change -> []
+        | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) ->
+            List.map (fun (Check.Some_held held) -> Hoisted (held, emit env defs (Elements_pointer (header env defs held)))) indexed
+        | Check.Lengths_fixed_outside -> env.hoisted
+      in
+      let env = { env with hoisted } in
+      let range body =
+        let value = Value.make (fresh env.numbering) (Value.scalar lo) in
+        let proving = { counter_slot = local_slot counter; pairs = [] } in
+        let inner = { env with locals = Slots.add (local_slot counter) (Bound_value value) env.locals; ranges = proving :: env.ranges } in
+        let body = looped_block inner returned body in
+        let proved = List.rev_map (fun (Proved_pair (_, at)) -> at) proving.pairs in
+        [ Range { counter = value; lo; hi; proved; body } ]
+      in
+      match guard with
+      | Check.Unguarded ->
+          let code = range body in
+          computes defs @ code
+      | Check.Guarded_by found ->
+          let holds, fast = Check.guarded_loop ~limit found body in
+          let condition = comparison env defs holds in
+          let chosen = range fast in
+          let otherwise = range body in
+          computes defs @ [ If { condition; chosen; otherwise } ]
+
+let never_returned _ _ n = never n
+let empty () = { numbering = { temporaries = 0; variables = 0 }; locals = Slots.empty; arrays = Slots.empty; hoisted = []; ranges = [] }
+
+let func f =
+  let env = empty () in
+  let bound (env, parameters) = function
+    | Check.Scalar_parameter local ->
+        let value = Value.make (fresh env.numbering) (Check.Local.scalar local) in
+        ({ env with locals = Slots.add (local_slot local) (Bound_value value) env.locals }, Scalar_parameter value :: parameters)
+    | Check.Array_parameter local ->
+        let found = Header.make (fresh env.numbering) (Check.held_scalar (Check.Local_held local)) in
+        ({ env with arrays = Slots.add (array_slot local) (Bound_header found) env.arrays }, Array_parameter found :: parameters)
+  in
+  let env, parameters = List.fold_left bound (env, []) (Check.function_parameters f) in
+  let parameters = List.rev parameters in
+  match f with
+  | Check.Valued { id; body = Check.Valued_returns_anywhere statements } ->
+      Valued { id = func_of id; parameters; body = fst (block env expr statements) }
+  | Check.Valued { id; body = Check.Valued_returns_at_end { statements; gives } } ->
+      let code, env = block env never_returned statements in
+      let defs = ref [] in
+      let given = expr env defs gives in
+      Valued { id = func_of id; parameters; body = code @ computes defs @ [ Return given ] }
+  | Check.Void { id; body = Check.Void_returns_anywhere statements } ->
+      Void { id = func_of id; parameters; body = fst (block env (fun _ _ () -> ()) statements) }
+  | Check.Void { id; body = Check.Void_returns_at_end statements } ->
+      Void { id = func_of id; parameters; body = fst (block env never_returned statements) }
+
+let main tops =
+  let lowered_top (env, items) = function
+    | Check.Set_global { global; init } ->
+        let defs = ref [] in
+        let value = expr env defs init in
+        (env, items @ List.rev_map (fun d -> Main_statement (Compute d)) !defs @ [ Set_global { global = global_of global; value } ])
+    | Check.Set_array_global { global; elements } ->
+        let defs = ref [] in
+        let values = List.map (expr env defs) elements in
+        (env, items @ List.rev_map (fun d -> Main_statement (Compute d)) !defs @ [ Set_array_global { global = array_global_of global; elements = values } ])
+    | Check.Statement s ->
+        let code, env = block env never_returned [ s ] in
+        (env, items @ List.map (fun s -> Main_statement s) code)
+  in
+  snd (List.fold_left lowered_top (empty (), []) tops)
+
+let program inlined =
+  let ({ Check.functions; main = tops } as checked) = Check.Inlined.program inlined in
+  { functions = List.map func functions; main = main tops; messages = Check.texts checked }

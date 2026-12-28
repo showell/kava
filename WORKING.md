@@ -197,7 +197,9 @@ lengths) properties of those temporaries computed by one dataflow engine,
 and x86 generated from it with virtual registers and one allocator. The
 checked record stays the language's meaning, for the VM and Pascal. Until
 it lands no optimization is half underway (Steve 12-28: "I don't want to be
-refactoring against a moving target."). The IR starts with a types note. Code shared by two backends doesn't break the layer rule, as
+refactoring against a moving target."). It is compiler_layers/lower, and x86
+is generated from it, with linear scan as its one allocator; wasm moves to it
+second, and the facts come after. Code shared by two backends doesn't break the layer rule, as
 a backend reading past check would ("It's more about layers reaching up 2+
 layers being a problem"); the first shared library is vocabulary (Steve
 12-28: "yes, go ahead with the vocabulary library"). The VM doesn't veto lifting a fact, but a fact the VM

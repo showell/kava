@@ -6,16 +6,21 @@ module Frame_slot : sig
   val index : t -> int
 end
 
+type binding = Const | Let
+
 module Local : sig
   type 'k t
 
   val frame_slot : 'k t -> Frame_slot.t
+  val scalar : 'k t -> 'k scalar
+  val binding : 'k t -> binding
 end
 
 module Global : sig
   type 'k t
 
   val index : 'k t -> int
+  val scalar : 'k t -> 'k scalar
 end
 
 module Array_local : sig
@@ -36,6 +41,7 @@ module Func : sig
   type 'gives t
 
   val index : 'gives t -> int
+  val gives : 'gives t -> 'gives
 end
 
 type 'k held = Local_held of 'k Array_local.t | Global_held of 'k Array_global.t
