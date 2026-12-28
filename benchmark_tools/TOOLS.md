@@ -94,6 +94,17 @@ all the caveats."
   to list those routines with each instruction's count and kind. Its header
   gives each kind's rule. kava's x86 has no symbols, so its routines are
   named by their address in the image.
+- **`roc_inlined.shale`**, which of a race's functions each compiler keeps
+  as calls: `shale benchmark_tools/roc_inlined.shale` for rocco (the
+  default), `program=fib` for fib. Steve 12-28: "For the races, we should be
+  alert to any time we inline a function that Roc does not. Even if it's fair
+  for us to do it, we need to acknowledge it." Roc's evidence is the raced
+  binary's own symbols and calls; a `--debug` build, whose code differs, only
+  names its hashes. It prints each of the Roc twin's functions as kept (its
+  call sites and callers) or inlined everywhere, Roc's runtime helpers the
+  live code calls, each kava function's calls in its x86 beside its twin's
+  verdict, and the lines a race report acknowledges. Its header says how
+  each is read.
 - **`hot_code.shale`**, the library hot_loop.shale, loop_cycles.shale and
   routine_costs.shale use: the counting under callgrind.
 - **The bar**, `perf_bar.tsv`: each figure the tools above measure, one

@@ -1,0 +1,363 @@
+-- budget: steps=400000000 arena_bytes=268435456 output_bytes=262144
+-- benchmark_tools/roc_inlined.shale: which of a race's functions Roc's build
+-- keeps as calls and which it inlines, beside kava's, so a race report can
+-- say where one compiler inlines what the other calls. From the
+-- repository's root:
+--
+--   shale benchmark_tools/roc_inlined.shale                -- the rocco race
+--   shale benchmark_tools/roc_inlined.shale program=fib    -- the fib race
+--
+-- Steve 12-28: "For the races, we should be alert to any time we inline a
+-- function that Roc does not. Even if it's fair for us to do it, we need to
+-- acknowledge it."
+--
+-- Roc's evidence is the raced binary's own: the Roc twin built as
+-- contestants.shale's roc_built builds it (the pinned Roc, --opt=speed), its
+-- symbols and its disassembly (objdump -d). Roc names each function it keeps
+-- by a hash, roc__p<32 hex>, with a .fast copy for some; the two are one
+-- function here. A second build adds --debug, whose DWARF pairs each hash
+-- (DW_AT_linkage_name) with its source name (DW_AT_name). --debug changes
+-- what Roc inlines, so that build is a dictionary and nothing more: every
+-- hash the raced binary holds must be among the debug build's symbols and
+-- name one source name, else the run stops. One source name can have several
+-- hashes, one a specialization (item_at, over each list's element type).
+--
+-- Each source function of the twin (a top-level name bound to a lambda, in
+-- the .roc's order) is "inlined everywhere" when the raced binary has no
+-- symbol of its name or nothing calls one, else "kept", with its call sites:
+-- each call, and each jump that leaves its function (a tail call), counted
+-- where it is written in the code, not how often it runs. A symbol nothing
+-- calls is code left behind: every call was inlined. The one hash DWARF
+-- names by itself is Roc's entry, holding main! and what main! inlines; the
+-- live code is the entry and what it calls, and only live code's calls
+-- count, so a left-behind copy's calls (item_at's crash path) don't. Then the hashed functions that are Roc's
+-- builtins rather than the twin's, and Roc's runtime helpers the hashed code
+-- calls (list_set, reference counting, allocation), work kava's arrays don't
+-- do.
+--
+-- kava's side reads kava's x86 executable of the benchmark at the gate's
+-- size (a function's shape doesn't depend on it), which has no symbols. A
+-- kava function's entry is push rbp then mov rbp,rsp, which only kava
+-- functions start with; they lie in the checked record's order, the
+-- library's functions the program reaches first, then the program's in the
+-- order it defines them, so the last of them are the program's, named by the
+-- source. A kava function's Roc twin is its name in snake_case (vectorAdd is
+-- vector_add). Each line gives the program's call sites and the executable's
+-- calls to the function; the last lines name each function one compiler
+-- inlines and the other keeps.
+
+use("./contestants.shale")
+use("./hot_code.shale")
+
+const WHO_INLINED = "roc_inlined.shale"
+const INLINED_DIR = "_build/roc_inlined"
+const RACES = {rocco = {kava = ROCCO_SOURCE, roc = ROCCO_ROC_SOURCE, stem = "rocco"}, fib = {kava = FIB_SOURCE, roc = FIB_ROC_SOURCE, stem = "fibonacci_bignum"}}
+
+function inlined_fail(what)
+  fail(WHO_INLINED .. ": " .. what)
+end
+
+function is_hash(symbol)
+  return re_find(symbol, "^roc__p[0-9a-f]{32}$") ~= nil
+end
+
+-- A symbol as one function: a .fast copy is its hash's.
+function function_of(symbol)
+  if ends_with(symbol, ".fast") then return sub(symbol, 1, #symbol - 5) end
+  return symbol
+end
+
+function symbols_of(path)
+  local found = {}
+  local r = run({"nm", path}, {timeout_ms = 10000, whole = 400000})
+  if r.code ~= 0 then inlined_fail("nm " .. path .. ": " .. r.out) end
+  for l in lines(r.out) do
+    local m = re_find(l, "^[0-9a-f]+ [tT] (.+)$")
+    if m ~= nil then found[function_of(m.groups[1])] = true end
+  end
+  return found
+end
+
+-- The debug build's dictionary: each hash's source name. A hash with two
+-- names stops the run.
+function dictionary(path)
+  local r = run({"readelf", "--debug-dump=info", path}, {timeout_ms = 60000, whole = 40000000})
+  if r.code ~= 0 then inlined_fail("readelf " .. path .. ": " .. r.out) end
+  local names = {}
+  local hash = nil
+  for l in lines(r.out) do
+    if find(l, "Abbrev Number") ~= nil then
+      hash = nil
+    else
+      local linkage = re_find(l, "DW_AT_linkage_name\\s*: (?:\\(indirect string, offset: 0x[0-9a-f]+\\): )?(\\S+)$")
+      local named = re_find(l, "DW_AT_name\\s*: (?:\\(indirect string, offset: 0x[0-9a-f]+\\): )?(\\S+)$")
+      if linkage ~= nil then
+        hash = linkage.groups[1]
+      elseif named ~= nil and hash ~= nil then
+        local name = named.groups[1]
+        if has_key(names, hash) and names[hash] ~= name then inlined_fail(hash .. " is named both " .. names[hash] .. " and " .. name .. " in " .. path) end
+        names[hash] = name
+      end
+    end
+  end
+  return names
+end
+
+-- Every call and every jump out of its function in path's disassembly:
+-- {from, to} by function, and the indirect calls by caller.
+function call_sites(path)
+  local r = run({"objdump", "-d", "-M", "intel", "--no-show-raw-insn", path}, {timeout_ms = 60000, whole = 40000000})
+  if r.code ~= 0 then inlined_fail("objdump " .. path .. ": " .. r.out) end
+  local sites = {}
+  local indirect = {}
+  local current = nil
+  for l in lines(r.out) do
+    local head = re_find(l, "^[0-9a-f]+ <(.+)>:$")
+    if head ~= nil then
+      current = function_of(head.groups[1])
+    elseif current ~= nil then
+      local m = re_find(l, "^\\s*[0-9a-f]+:\\s+(call|j[a-z]+)\\s+(.*)$")
+      if m ~= nil then
+        local op = m.groups[1]
+        local target = re_find(m.groups[2], "^[0-9a-f]+ <([^>+]+)(?:\\+0x[0-9a-f]+)?>")
+        if target ~= nil then
+          local to = function_of(target.groups[1])
+          if to ~= current then push(sites, {from = current, to = to}) end
+        elseif op == "call" then
+          incr(indirect, current)
+        end
+      end
+    end
+  end
+  return {sites = sites, indirect = indirect}
+end
+
+-- The twin's source functions, in its order: top-level names bound to a lambda.
+function roc_functions(text)
+  local found = {}
+  for l in lines(text) do
+    local m = re_find(l, "^([a-z][a-z0-9_]*!?) = \\|")
+    if m ~= nil then push(found, m.groups[1]) end
+  end
+  return found
+end
+
+-- "a (3), b (1)": a count map, the most first.
+function counted(m)
+  local rows = {}
+  for k in keys(m) do push(rows, {name = k, n = m[k]}) end
+  sort(rows, {{key = "n", desc = true}, "name"})
+  local parts = {}
+  for row in rows do push(parts, row.name .. " (" .. row.n .. ")") end
+  return join(parts, ", ")
+end
+
+function sum_of(m)
+  local total = 0
+  for k in keys(m) do total = total + m[k] end
+  return total
+end
+
+function sites(n)
+  if n == 1 then return "1 call site" end
+  return n .. " call sites"
+end
+
+function snake_case(name)
+  local out = ""
+  for i = 1, #name do
+    local c = sub(name, i, i)
+    if c ~= lower(c) then out = out .. "_" .. lower(c) else out = out .. c end
+  end
+  return out
+end
+
+-- Roc's side: each source function's verdict by name, printed as it goes.
+function roc_side(race)
+  local raced = roc_built(race.roc, INLINED_DIR .. "/" .. race.stem .. "_roc")
+  local debug = INLINED_DIR .. "/" .. race.stem .. "_roc_debug"
+  local rb = run({real(ROC), "build", "--opt=speed", "--debug", "--output=" .. debug, race.roc}, {timeout_ms = 600000, tail = 40, want = "roc_inlined: the pinned Roc's debug build, a dictionary of hashes"})
+  if rb.code ~= 0 then inlined_fail("roc build --debug: " .. rb.out) end
+  local kept = symbols_of(raced)
+  local debug_symbols = symbols_of(debug)
+  local names = dictionary(debug)
+  local label = {}
+  for s in keys(kept) do
+    if is_hash(s) then
+      if not has_key(debug_symbols, s) then inlined_fail(s .. " is in the raced build but not the debug build: the hashes don't match") end
+      if not has_key(names, s) then inlined_fail(s .. " has no name in the debug build's DWARF") end
+      if names[s] == s then label[s] = "Roc's entry" else label[s] = names[s] end
+    end
+  end
+  local calls = call_sites(raced)
+  local live = {}
+  for s in keys(label) do
+    if label[s] == "Roc's entry" then live[s] = true end
+  end
+  local grew = true
+  while grew do
+    grew = false
+    for c in calls.sites do
+      if has_key(live, c.from) and has_key(label, c.to) and not has_key(live, c.to) then
+        live[c.to] = true
+        grew = true
+      end
+    end
+  end
+  local into = {}
+  local helpers = {}
+  for c in calls.sites do
+    if has_key(live, c.from) then
+      local caller = label[c.from]
+      if has_key(label, c.to) then
+        if not has_key(into, c.to) then into[c.to] = {} end
+        incr(into[c.to], caller)
+      elseif not is_hash(c.to) then
+        if not has_key(helpers, c.to) then helpers[c.to] = {} end
+        incr(helpers[c.to], caller)
+      end
+    end
+  end
+  local by_name = {}
+  for s in keys(label) do push_at(by_name, label[s], s) end
+  print("Roc (" .. race.roc .. ", --opt=speed; call sites as written, not as run):")
+  local verdicts = {}
+  local twin = set_of(roc_functions(read(race.roc)))
+  for f in roc_functions(read(race.roc)) do
+    local callers = {}
+    local specializations = 0
+    local hashes = {}
+    if has_key(by_name, f) then hashes = by_name[f] end
+    for s in hashes do
+      if has_key(into, s) then
+        specializations = specializations + 1
+        for k in keys(into[s]) do incr(callers, k, into[s][k]) end
+      end
+    end
+    if specializations == 0 then
+      verdicts[f] = "inlined everywhere"
+      print("  " .. f .. ": inlined everywhere")
+    else
+      local n = sum_of(callers)
+      verdicts[f] = "kept, " .. sites(n)
+      local shape = ""
+      if specializations > 1 then shape = " in " .. specializations .. " specializations" end
+      print("  " .. f .. ": kept" .. shape .. ": " .. sites(n) .. " from " .. counted(callers))
+    end
+  end
+  print("Roc's builtins kept as hashed functions:")
+  local none = true
+  for name in sort(keys(by_name)) do
+    if not has_key(twin, name) and name ~= "Roc's entry" then
+      local callers = {}
+      for s in by_name[name] do
+        if has_key(into, s) then
+          for k in keys(into[s]) do incr(callers, k, into[s][k]) end
+        end
+      end
+      if #keys(callers) == 0 then
+        print("  " .. name .. ": inlined everywhere")
+      else
+        print("  " .. name .. ": kept: " .. sites(sum_of(callers)) .. " from " .. counted(callers))
+      end
+      none = false
+    end
+  end
+  if none then print("  none") end
+  print("Roc's runtime helpers the program's live code calls:")
+  if #keys(helpers) == 0 then print("  none") end
+  for h in sort(keys(helpers)) do
+    print("  " .. h .. ": " .. sites(sum_of(helpers[h])) .. " from " .. counted(helpers[h]))
+  end
+  for f in keys(calls.indirect) do
+    if has_key(live, f) then print("  (and " .. calls.indirect[f] .. " indirect calls from " .. label[f] .. ")") end
+  end
+  return verdicts
+end
+
+-- kava's x86 listing from its entry, as the gate reads it.
+function kava_listing(x86)
+  local r = run({"objdump", "-D", "-M", "intel", "--no-show-raw-insn", "-b", "binary", "-m", "i386:x86-64", "--adjust-vma=0x" .. hex_text(load_address(x86)), "--start-address=0x" .. hex_text(elf_entry(x86)), x86}, {timeout_ms = 60000, whole = 8000000})
+  if r.code ~= 0 then inlined_fail("objdump " .. x86 .. ": " .. r.out) end
+  local listing = {}
+  for l in lines(r.out) do
+    local m = re_find(l, "^\\s*([0-9a-f]+):\\s+(\\S+)\\s*(.*)$")
+    if m ~= nil then push(listing, {at = m.groups[1], op = m.groups[2], operands = trim(m.groups[3])}) end
+  end
+  return listing
+end
+
+-- The program's own functions, in its order: those a line starts by
+-- defining, as kava defines functions only at the top level.
+function kava_functions(text)
+  local found = {}
+  for l in lines(text) do
+    local m = re_find(l, "^function ([A-Za-z_][A-Za-z0-9_]*)\\(")
+    if m ~= nil then push(found, m.groups[1]) end
+  end
+  return found
+end
+
+-- How often the program's text calls name, its comments left out.
+function kava_call_sites(text, name)
+  local n = 0
+  for l in lines(text) do
+    local code = l
+    local comment = find(code, "//")
+    if comment ~= nil then code = sub(code, 1, comment - 1) end
+    n = n + #re_find_all(code, "\\b" .. name .. "\\(")
+  end
+  return n - 1
+end
+
+function calls_to(calls, at)
+  if has_key(calls, at) then return calls[at] end
+  return 0
+end
+
+function kava_side(race, verdicts)
+  local x86 = kava_compiled("x86", race.kava, INLINED_DIR .. "/" .. race.stem .. ".x86")
+  local listing = kava_listing(x86)
+  local entries = {}
+  local calls = {}
+  for k = 1, #listing - 1 do
+    local i = listing[k]
+    if i.op == "push" and i.operands == "rbp" and listing[k + 1].op == "mov" and listing[k + 1].operands == "rbp,rsp" then push(entries, i.at) end
+    if i.op == "call" then incr(calls, sub(i.operands, 3, #i.operands)) end
+  end
+  local text = read(race.kava)
+  local names = kava_functions(text)
+  if #entries < #names then inlined_fail(race.kava .. " defines " .. #names .. " functions but its x86 has " .. #entries .. " function entries: an inliner dropped some, and this tool must learn to name them") end
+  print("kava (" .. race.kava .. ", x86):")
+  for k = 1, #entries - #names do
+    print("  a kava library function at 0x" .. entries[k] .. ": " .. sites(calls_to(calls, entries[k])) .. " in the x86")
+  end
+  local kava_inlines = {}
+  local roc_inlines = {}
+  for k = 1, #names do
+    local name = names[k]
+    local n = calls_to(calls, entries[#entries - #names + k])
+    local twin = snake_case(name)
+    local roc = "Roc's twin has no " .. twin
+    if has_key(verdicts, twin) then roc = "Roc's " .. twin .. ": " .. verdicts[twin] end
+    local kept = "kept"
+    if n == 0 then kept = "inlined everywhere" end
+    print("  " .. name .. ": " .. kept .. ", " .. sites(kava_call_sites(text, name)) .. " in the program, " .. n .. " in the x86; " .. roc)
+    if has_key(verdicts, twin) then
+      if n == 0 and verdicts[twin] ~= "inlined everywhere" then push(kava_inlines, name) end
+      if n > 0 and verdicts[twin] == "inlined everywhere" then push(roc_inlines, name) end
+    end
+  end
+  print("To acknowledge in a race report:")
+  for name in kava_inlines do print("  kava inlines " .. name .. "; Roc keeps " .. snake_case(name) .. " as a call") end
+  if #kava_inlines == 0 then print("  kava inlines nothing Roc keeps as a call") end
+  for name in roc_inlines do print("  Roc inlines " .. snake_case(name) .. "; kava keeps " .. name .. " as a call") end
+  return nil
+end
+
+local program = arg("program", "rocco")
+if not has_key(RACES, program) then inlined_fail("program=" .. program .. ": one of rocco and fib") end
+local race = RACES[program]
+gate_first()
+mkdir(INLINED_DIR)
+kava_side(race, roc_side(race))
