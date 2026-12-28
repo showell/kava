@@ -36,7 +36,9 @@
 --   doesn't count, nor does one a local binding of the same name hides (a
 --   parameter, a case's pattern, a local `let`), each read with the nodes it
 --   is in scope over. A name a functor's application is given
---   (`module U8 = Unsigned (...)`) reaches the functor's values.
+--   (`module U8 = Unsigned (...)`) reaches the functor's values. A file's
+--   `open M` (check.ml's `open Vocabulary`) makes its bare names reach M's
+--   values too, counting as uses from another file.
 -- - The roots need no rule of their own: a binding of no name (an
 --   executable's `let () = ...`, which holds the playground's Js.export) is
 --   no value, so it is only uses. A value whose only user is itself unused
@@ -108,7 +110,7 @@ function gate_fail(what)
 end
 
 local REFUSED_EXIT = ocaml_status(WHO, "compiler_driver/driver.ml", "refused_status")
-local TRAP_EXIT = ocaml_status(WHO, "compiler_layers/check/check.ml", "failure_status")
+local TRAP_EXIT = ocaml_status(WHO, "compiler_layers/vocabulary/vocabulary.ml", "failure_status")
 
 function ok(what)
   print("ok   " .. what)
@@ -154,11 +156,13 @@ if not exists("pascal_backend/pascal/dune") then gate_fail("pascal_backend/pasca
 push(layers, "pascal_backend/pascal/dune")
 for p in layers do
   local m = re_find(read(p), "\\(libraries([^)]*)\\)")
-  if m ~= nil and re_find(m.groups[1], "\\S+\\s+\\S+") ~= nil then
-    gate_fail(p .. " names more than one library; a layer depends on one library")
+  local others = ""
+  if m ~= nil then others = re_replace(m.groups[1], "\\bvocabulary\\b", "") end
+  if re_find(others, "\\S+\\s+\\S+") ~= nil then
+    gate_fail(p .. " names more than one library besides vocabulary; a layer depends on the layer before it, and may name vocabulary")
   end
 end
-ok("each layer depends on one library")
+ok("each layer depends on one library, besides vocabulary")
 
 local found = kava_programs(WHO)
 local have = found.have

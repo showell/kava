@@ -1,16 +1,5 @@
-type integer = U8 | U32 | I32 | U64 | I64
+open Vocabulary
 
-type signedness = Signed | Unsigned
-
-val signedness : integer -> signedness
-val signednesses : signedness list
-val integers : integer list
-val listed : ('a -> 'a option) -> 'a -> 'a list
-
-type integer_valued = Integer_valued
-type f64_valued = F64_valued
-type _ scalar = Integer_scalar : integer -> integer_valued scalar | F64_scalar : f64_valued scalar
-type some_scalar = Some_scalar : 'k scalar -> some_scalar
 module Frame_slot : sig
   type t
 
@@ -49,38 +38,6 @@ module Func : sig
   val index : 'gives t -> int
 end
 
-module U8 : sig
-  type t
-end
-
-module U32 : sig
-  type t
-end
-
-module U64 : sig
-  type t
-end
-
-type value =
-  | U8_value of U8.t
-  | U32_value of U32.t
-  | I32_value of Int32.t
-  | U64_value of U64.t
-  | I64_value of Int64.t
-
-val largest : integer -> value
-val least : integer -> value
-val value_bits : value -> Int64.t
-
-module F64 : sig
-  type t
-
-  val bits : t -> Int64.t
-end
-
-val limbs_of_any_f64 : int
-val f64_text : Int64.t -> string
-
 type 'k held = Local_held of 'k Array_local.t | Global_held of 'k Array_global.t
 type some_held = Some_held : 'k held -> some_held
 
@@ -97,23 +54,6 @@ end
 module Guard : sig
   type t
 end
-
-type _ operator =
-  | Add : 'k operator
-  | Subtract : 'k operator
-  | Multiply : 'k operator
-  | Divide : 'k operator
-  | Remainder : integer_valued operator
-
-type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
-
-val relations : relation list
-
-type rounding = Ties_to_even | Toward_zero
-
-val roundings : rounding list
-
-type position = { line : int; column : int }
 
 type _ operand =
   | Constant : value -> integer_valued operand
@@ -144,18 +84,10 @@ and _ expr =
   | Choose : { condition : comparison; chosen : 'k expr; otherwise : 'k expr } -> 'k expr
 and comparison = Compare : relation * 'k arithmetic * 'k arithmetic -> comparison
 
-type nothing = |
-
-val never : nothing -> 'a
-
 type store = Store : { local : 'k Local.t; init : 'k expr } -> store
 type body_lengths = Some_length_may_change | Every_length_fixed of some_held list
 type lengths = Lengths_of_its_body of body_lengths | Lengths_fixed_outside
 type guard = Unguarded | Guarded_by of Guard.t
-
-type ending = Newline | Same_line
-
-val endings : ending list
 
 type 'returns step =
   | Print : { ending : ending; value : 'k expr } -> 'returns step
@@ -183,8 +115,6 @@ and 'returns loop =
     }
 and 'returns statement = Bind of store | Step of 'returns step
 
-type piece = Text of string | Got | Expected
-
 type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list }
 
 type 'k valued_body =
@@ -201,18 +131,10 @@ type top =
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
   | Statement : nothing statement -> top
 type checked = { functions : func list; main : top list }
-type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_i64
 
-val traps : trap list
-val trap_text : trap -> string
-val trap_status : trap -> int
-val failure_status : int
-val expect_message : position -> relation -> piece list
-val depth_limit : int
 val arithmetic_scalar : 'k arithmetic -> 'k scalar
 val expr_scalar : 'k expr -> 'k scalar
 val as_constant : 'k expr -> Int64.t option
-
 
 type refusal =
   | Unknown_name of Parse.name
@@ -254,8 +176,6 @@ type refusal =
 
 val refusal_text : refusal -> string
 
-val line_start : string
-val line_between : string
 val texts : checked -> string list
 val main_locals : checked -> int
 val main_most_indexed : checked -> int

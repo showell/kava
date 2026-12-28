@@ -186,7 +186,7 @@ const UNTESTED_TRAPS = {
   Out_of_memory = "a program reaches it only by filling the machine's memory (wasm's 4 GiB, x86's brk, the VM's OCaml heap), which no fast gate can do and which differs by machine",
 }
 
--- check.ml's file, once its refusals and traps are found in the oracles.
+-- check.ml's file, once its refusals (and vocabulary.ml's traps) are found in the oracles.
 function refusals_and_traps_unexercised(refused_texts)
   local missing = {}
   local check = nil
@@ -196,7 +196,7 @@ function refusals_and_traps_unexercised(refused_texts)
     if path == "compiler_layers/check/check.ml" then
       none_missing(missing, "refusals no .refused holds")
       ok("every refusal in some .refused")
-      none_missing(unexercised(file, "trap", "trap_text", oracle_texts(".trap"), UNTESTED_TRAPS), "traps no .trap holds")
+      none_missing(unexercised(ocaml_file("compiler_layers/vocabulary/vocabulary.ml"), "trap", "trap_text", oracle_texts(".trap"), UNTESTED_TRAPS), "traps no .trap holds")
       ok("every trap in some .trap")
       check = file
     end

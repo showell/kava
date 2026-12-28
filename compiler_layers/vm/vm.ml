@@ -11,85 +11,85 @@ type op =
   | Array_length
   | Push_array
   | Fail_unless_same_length
-  | Add of Check.some_scalar
-  | Subtract of Check.some_scalar
-  | Multiply of Check.some_scalar
-  | Divide of Check.some_scalar
-  | Remainder of Check.integer
+  | Add of Vocabulary.some_scalar
+  | Subtract of Vocabulary.some_scalar
+  | Multiply of Vocabulary.some_scalar
+  | Divide of Vocabulary.some_scalar
+  | Remainder of Vocabulary.integer
   | Sqrt
-  | To_f64 of Check.integer
-  | Round_to_i64 of Check.rounding
-  | Negate of Check.some_scalar
-  | Print of { number : Check.some_scalar; ending : Check.ending }
+  | To_f64 of Vocabulary.integer
+  | Round_to_i64 of Vocabulary.rounding
+  | Negate of Vocabulary.some_scalar
+  | Print of { number : Vocabulary.some_scalar; ending : Vocabulary.ending }
   | Line
   | Call of int
   | Return
   | Leave
-  | Choose of { number : Check.some_scalar; relation : Check.relation; chosen : op list; otherwise : op list }
-  | While of { number : Check.some_scalar; relation : Check.relation; test : op list; body : op list }
-  | Expect of { number : Check.some_scalar; relation : Check.relation; at : Check.position }
+  | Choose of { number : Vocabulary.some_scalar; relation : Vocabulary.relation; chosen : op list; otherwise : op list }
+  | While of { number : Vocabulary.some_scalar; relation : Vocabulary.relation; test : op list; body : op list }
+  | Expect of { number : Vocabulary.some_scalar; relation : Vocabulary.relation; at : Vocabulary.position }
 
 type leaves = Leaves_value | Leaves_nothing
 type body = { arguments : int; leaves : leaves; slots : int; ops : op list }
 type code = { functions : body list; main : body; globals : int; arrays : int }
 type undecodable = { at_byte : int }
 type piece = Printed of string | Drew of { x1 : Int64.t; y1 : Int64.t; x2 : Int64.t; y2 : Int64.t }
-type outcome = Finished of piece list | Trapped of piece list * Check.trap | Failed of piece list * string
+type outcome = Finished of piece list | Trapped of piece list * Vocabulary.trap | Failed of piece list * string
 
 let piece_text = function
   | Printed text -> text
-  | Drew { x1; y1; x2; y2 } -> Check.line_start ^ String.concat Check.line_between (List.map Check.f64_text [ x1; y1; x2; y2 ]) ^ "\n"
+  | Drew { x1; y1; x2; y2 } -> Vocabulary.line_start ^ String.concat Vocabulary.line_between (List.map Vocabulary.f64_text [ x1; y1; x2; y2 ]) ^ "\n"
 
 let slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
 
 let type_byte = function
-  | Check.U8 -> '\000'
-  | Check.U32 -> '\001'
-  | Check.I32 -> '\002'
-  | Check.U64 -> '\003'
-  | Check.I64 -> '\004'
+  | Vocabulary.U8 -> '\000'
+  | Vocabulary.U32 -> '\001'
+  | Vocabulary.I32 -> '\002'
+  | Vocabulary.U64 -> '\003'
+  | Vocabulary.I64 -> '\004'
 
-let byte_type byte = List.find_opt (fun integer -> type_byte integer = byte) Check.integers
-let number_byte = function Check.Some_scalar (Check.Integer_scalar integer) -> type_byte integer | Check.Some_scalar Check.F64_scalar -> '\005'
-let numbers = List.map (fun integer -> Check.Some_scalar (Check.Integer_scalar integer)) Check.integers @ [ Check.Some_scalar Check.F64_scalar ]
+let byte_type byte = List.find_opt (fun integer -> type_byte integer = byte) Vocabulary.integers
+let number_byte = function Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer) -> type_byte integer | Vocabulary.Some_scalar Vocabulary.F64_scalar -> '\005'
+let numbers = List.map (fun integer -> Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) Vocabulary.integers @ [ Vocabulary.Some_scalar Vocabulary.F64_scalar ]
 let byte_number byte = List.find_opt (fun number -> number_byte number = byte) numbers
 
 let relation_byte = function
-  | Check.Less -> '\000'
-  | Check.Less_equal -> '\001'
-  | Check.Greater -> '\002'
-  | Check.Greater_equal -> '\003'
-  | Check.Equal -> '\004'
-  | Check.Not_equal -> '\005'
+  | Vocabulary.Less -> '\000'
+  | Vocabulary.Less_equal -> '\001'
+  | Vocabulary.Greater -> '\002'
+  | Vocabulary.Greater_equal -> '\003'
+  | Vocabulary.Equal -> '\004'
+  | Vocabulary.Not_equal -> '\005'
 
-let byte_relation byte = List.find_opt (fun relation -> relation_byte relation = byte) Check.relations
+let byte_relation byte = List.find_opt (fun relation -> relation_byte relation = byte) Vocabulary.relations
 
-let ending_byte = function Check.Newline -> '\000' | Check.Same_line -> '\001'
-let byte_ending byte = List.find_opt (fun ending -> ending_byte ending = byte) Check.endings
-let rounding_byte = function Check.Ties_to_even -> '\000' | Check.Toward_zero -> '\001'
-let byte_rounding byte = List.find_opt (fun rounding -> rounding_byte rounding = byte) Check.roundings
+let ending_byte = function Vocabulary.Newline -> '\000' | Vocabulary.Same_line -> '\001'
+let byte_ending byte = List.find_opt (fun ending -> ending_byte ending = byte) Vocabulary.endings
+let rounding_byte = function Vocabulary.Ties_to_even -> '\000' | Vocabulary.Toward_zero -> '\001'
+let byte_rounding byte = List.find_opt (fun rounding -> rounding_byte rounding = byte) Vocabulary.roundings
 
-let op_of : type k. k Check.operator -> k Check.scalar -> op =
+let op_of : type k. k Vocabulary.operator -> k Vocabulary.scalar -> op =
  fun operator scalar ->
   match operator with
-  | Check.Add -> Add (Check.Some_scalar scalar)
-  | Check.Subtract -> Subtract (Check.Some_scalar scalar)
-  | Check.Multiply -> Multiply (Check.Some_scalar scalar)
-  | Check.Divide -> Divide (Check.Some_scalar scalar)
-  | Check.Remainder -> ( match scalar with Check.Integer_scalar integer -> Remainder integer)
+  | Vocabulary.Add -> Add (Vocabulary.Some_scalar scalar)
+  | Vocabulary.Subtract -> Subtract (Vocabulary.Some_scalar scalar)
+  | Vocabulary.Multiply -> Multiply (Vocabulary.Some_scalar scalar)
+  | Vocabulary.Divide -> Divide (Vocabulary.Some_scalar scalar)
+  | Vocabulary.Remainder -> ( match scalar with Vocabulary.Integer_scalar integer -> Remainder integer)
 
 let reference = function
   | Check.Local_held local -> [ Load (Check.Frame_slot.index (Check.Array_local.frame_slot local)) ]
   | Check.Global_held global -> [ Constant (Int64.of_int (Check.Array_global.index global)) ]
 
 let rec operand : type k. k Check.operand -> op list = function
-  | Check.Constant value -> [ Constant (Check.value_bits value) ]
-  | Check.F64_constant f -> [ Constant (Check.F64.bits f) ]
+  | Check.Constant value -> [ Constant (Vocabulary.value_bits value) ]
+  | Check.F64_constant f -> [ Constant (Vocabulary.F64.bits f) ]
   | Check.To_f64 argument -> (
-      expr argument @ match Check.expr_scalar argument with Check.Integer_scalar integer -> [ To_f64 integer ])
+      expr argument @ match Check.expr_scalar argument with Vocabulary.Integer_scalar integer -> [ To_f64 integer ])
   | Check.Widened { argument; wider = _ } -> expr argument
   | Check.Rounded_to_i64 { argument; rounding } -> expr argument @ [ Round_to_i64 rounding ]
-  | Check.Negate negated -> arithmetic negated @ [ Negate (Check.Some_scalar (Check.arithmetic_scalar negated)) ]
+  | Check.Negate negated -> arithmetic negated @ [ Negate (Vocabulary.Some_scalar (Check.arithmetic_scalar negated)) ]
   | Check.Sqrt argument -> expr argument @ [ Sqrt ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
@@ -120,7 +120,7 @@ and expr : type k. k Check.expr -> op list = function
       test @ [ Choose { number; relation; chosen = expr chosen; otherwise = expr otherwise } ]
 
 and comparison = function
-  | Check.Compare (relation, left, right) -> (Check.Some_scalar (Check.arithmetic_scalar left), relation, arithmetic left @ arithmetic right)
+  | Check.Compare (relation, left, right) -> (Vocabulary.Some_scalar (Check.arithmetic_scalar left), relation, arithmetic left @ arithmetic right)
 
 let store local value = expr value @ [ Store (slot local) ]
 let initialized (Check.Store { local; init }) = store local init
@@ -137,7 +137,7 @@ let rec step base enclosing returning = function
               otherwise = List.concat_map (statement base enclosing returning) otherwise;
             } ]
   | Check.Print { ending; value } -> (
-      expr value @ [ Print { number = Check.Some_scalar (Check.expr_scalar value); ending } ])
+      expr value @ [ Print { number = Vocabulary.Some_scalar (Check.expr_scalar value); ending } ])
   | Check.Draw_line { x1; y1; x2; y2 } -> expr x1 @ expr y1 @ expr x2 @ expr y2 @ [ Line ]
   | Check.Assign { local; value } -> store local value
   | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
@@ -146,7 +146,7 @@ let rec step base enclosing returning = function
   | Check.Push { held; value } -> reference held @ expr value @ [ Push_array ]
   | Check.Expect { at; relation; actual; expected } ->
       arithmetic actual @ arithmetic expected
-      @ [ Expect { number = Check.Some_scalar (Check.arithmetic_scalar actual); relation; at } ]
+      @ [ Expect { number = Vocabulary.Some_scalar (Check.arithmetic_scalar actual); relation; at } ]
   | Check.Run { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
   | Check.Return r -> returning r
   | Check.Loop found -> loop base enclosing returning found
@@ -197,7 +197,7 @@ let top base = function
   | Check.Set_global { global; init } -> expr init @ [ Store_global (Check.Global.index global) ]
   | Check.Set_array_global { global; elements } ->
       List.concat_map expr elements @ [ New_array { index = Check.Array_global.index global; count = List.length elements } ]
-  | Check.Statement s -> statement base [] Check.never s
+  | Check.Statement s -> statement base [] Vocabulary.never s
 
 let lower ({ Check.functions; main } as checked) =
   let frame f leaves ops =
@@ -212,8 +212,8 @@ let lower ({ Check.functions; main } as checked) =
               frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] returned) body)
           | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] left) body)
           | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
-              frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] Check.never) body @ returned gives)
-          | Check.Void { id = _; body = Check.Void_returns_at_end body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] Check.never) body))
+              frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] Vocabulary.never) body @ returned gives)
+          | Check.Void { id = _; body = Check.Void_returns_at_end body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] Vocabulary.never) body))
         functions;
     main =
       {
@@ -346,7 +346,7 @@ let opcode_after = function
   | Op_while -> Some Op_expect
   | Op_expect -> None
 
-let opcodes = Check.listed opcode_after Op_constant
+let opcodes = Vocabulary.listed opcode_after Op_constant
 let byte_opcode byte = List.find_opt (fun o -> opcode_byte o = byte) opcodes
 
 let rec held_opcodes ops =
@@ -388,7 +388,7 @@ let rec encode_ops bytes ops =
           Buffer.add_char bytes (number_byte number);
           Buffer.add_char bytes (ending_byte ending)
       | Call f -> u32 bytes f
-      | Expect { number; relation; at = { Check.line; column } } ->
+      | Expect { number; relation; at = { Vocabulary.line; column } } ->
           Buffer.add_char bytes (number_byte number);
           Buffer.add_char bytes (relation_byte relation);
           u32 bytes line;
@@ -429,7 +429,7 @@ let encode { functions; main; globals; arrays } =
 let run checked = encode (lower checked)
 let ( let* ) = Result.bind
 
-exception Trap of Check.trap
+exception Trap of Vocabulary.trap
 
 module Growable : sig
   type t
@@ -451,7 +451,7 @@ end = struct
   let length grown = grown.length
 
   let within grown index =
-    if Int64.unsigned_compare index (Int64.of_int grown.length) >= 0 then raise (Trap Check.Index_out_of_bounds)
+    if Int64.unsigned_compare index (Int64.of_int grown.length) >= 0 then raise (Trap Vocabulary.Index_out_of_bounds)
     else Int64.to_int index
 
   let get grown index = grown.elements.(within grown index)
@@ -459,10 +459,10 @@ end = struct
 
   let larger elements =
     let capacity = Array.length elements in
-    if capacity > Sys.max_array_length / 2 then raise (Trap Check.Out_of_memory)
+    if capacity > Sys.max_array_length / 2 then raise (Trap Vocabulary.Out_of_memory)
     else
       match Array.make (2 * capacity) 0L with
-      | exception Out_of_memory -> raise (Trap Check.Out_of_memory)
+      | exception Out_of_memory -> raise (Trap Vocabulary.Out_of_memory)
       | block ->
           Array.blit elements 0 block 0 capacity;
           block
@@ -494,19 +494,19 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
         | Array_length -> if depth >= 1 then Some (Falls depth) else None
         | Push_array -> if depth >= 2 then Some (Falls (depth - 2)) else None
         | Fail_unless_same_length -> if depth >= 2 then Some (Falls (depth - 2)) else None
-        | Add (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar)
-        | Subtract (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar)
-        | Multiply (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar)
-        | Divide (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar)
-        | Remainder (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
+        | Add (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar)
+        | Subtract (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar)
+        | Multiply (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar)
+        | Divide (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar)
+        | Remainder (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64) ->
             if depth >= 2 then Some (Falls (depth - 1)) else None
-        | Sqrt | Round_to_i64 (Check.Ties_to_even | Check.Toward_zero) | To_f64 (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
-        | Negate (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar) ->
+        | Sqrt | Round_to_i64 (Vocabulary.Ties_to_even | Vocabulary.Toward_zero) | To_f64 (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)
+        | Negate (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar) ->
             if depth >= 1 then Some (Falls depth) else None
         | Print
             {
-              number = Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar;
-              ending = Check.Newline | Check.Same_line;
+              number = Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar;
+              ending = Vocabulary.Newline | Vocabulary.Same_line;
             } ->
             if depth >= 1 then Some (Falls (depth - 1)) else None
         | Line -> if depth >= 4 then Some (Falls (depth - 4)) else None
@@ -628,7 +628,7 @@ let read bytes =
               let* line = u32_at (i + 3) in
               let* column = u32_at (i + 7) in
               if i + 11 > stop then Error { at_byte = i }
-              else ops (i + 11) stop (Expect { number; relation; at = { Check.line; column } } :: acc)
+              else ops (i + 11) stop (Expect { number; relation; at = { Vocabulary.line; column } } :: acc)
           | None, _ -> Error { at_byte = i + 1 }
           | Some _, None -> Error { at_byte = i + 2 })
       | None -> Error { at_byte = i }
@@ -691,94 +691,94 @@ let read bytes =
 exception Returned of Int64.t
 exception Left
 
-let overflow integer = raise (Trap (Check.Overflow integer))
+let overflow integer = raise (Trap (Vocabulary.Overflow integer))
 
 let narrow integer result =
-  if Int64.compare result (Check.value_bits (Check.least integer)) < 0 || Int64.compare result (Check.value_bits (Check.largest integer)) > 0
+  if Int64.compare result (Vocabulary.value_bits (Vocabulary.least integer)) < 0 || Int64.compare result (Vocabulary.value_bits (Vocabulary.largest integer)) > 0
   then overflow integer
   else result
 
 let integer_holds integer relation a b =
   let order =
-    match Check.signedness integer with
-    | Check.Unsigned -> Int64.unsigned_compare a b
-    | Check.Signed -> Int64.compare a b
+    match Vocabulary.signedness integer with
+    | Vocabulary.Unsigned -> Int64.unsigned_compare a b
+    | Vocabulary.Signed -> Int64.compare a b
   in
   match relation with
-  | Check.Less -> order < 0
-  | Check.Less_equal -> order <= 0
-  | Check.Greater -> order > 0
-  | Check.Greater_equal -> order >= 0
-  | Check.Equal -> order = 0
-  | Check.Not_equal -> order <> 0
+  | Vocabulary.Less -> order < 0
+  | Vocabulary.Less_equal -> order <= 0
+  | Vocabulary.Greater -> order > 0
+  | Vocabulary.Greater_equal -> order >= 0
+  | Vocabulary.Equal -> order = 0
+  | Vocabulary.Not_equal -> order <> 0
 
 let f64_holds relation a b =
   let x = Int64.float_of_bits a and y = Int64.float_of_bits b in
   match relation with
-  | Check.Less -> x < y
-  | Check.Less_equal -> x <= y
-  | Check.Greater -> x > y
-  | Check.Greater_equal -> x >= y
-  | Check.Equal -> x = y
-  | Check.Not_equal -> x <> y
+  | Vocabulary.Less -> x < y
+  | Vocabulary.Less_equal -> x <= y
+  | Vocabulary.Greater -> x > y
+  | Vocabulary.Greater_equal -> x >= y
+  | Vocabulary.Equal -> x = y
+  | Vocabulary.Not_equal -> x <> y
 
 let holds number relation a b =
-  match number with Check.Some_scalar (Check.Integer_scalar integer) -> integer_holds integer relation a b | Check.Some_scalar Check.F64_scalar -> f64_holds relation a b
+  match number with Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer) -> integer_holds integer relation a b | Vocabulary.Some_scalar Vocabulary.F64_scalar -> f64_holds relation a b
 
 exception Expect_failure of string
 
 let add integer a b =
   let sum = Int64.add a b in
   match integer with
-  | Check.I64 -> if Int64.compare (Int64.logand (Int64.logxor a sum) (Int64.logxor b sum)) 0L < 0 then overflow integer else sum
-  | Check.U64 -> if Int64.unsigned_compare sum a < 0 then overflow integer else sum
-  | Check.U8 | Check.U32 | Check.I32 -> narrow integer sum
+  | Vocabulary.I64 -> if Int64.compare (Int64.logand (Int64.logxor a sum) (Int64.logxor b sum)) 0L < 0 then overflow integer else sum
+  | Vocabulary.U64 -> if Int64.unsigned_compare sum a < 0 then overflow integer else sum
+  | Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 -> narrow integer sum
 
 let subtract integer a b =
   let difference = Int64.sub a b in
   match integer with
-  | Check.I64 ->
+  | Vocabulary.I64 ->
       if Int64.compare (Int64.logand (Int64.logxor a b) (Int64.logxor a difference)) 0L < 0 then overflow integer
       else difference
-  | Check.U64 -> if Int64.unsigned_compare a b < 0 then overflow integer else difference
-  | Check.U8 | Check.U32 | Check.I32 -> narrow integer difference
+  | Vocabulary.U64 -> if Int64.unsigned_compare a b < 0 then overflow integer else difference
+  | Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 -> narrow integer difference
 
 let multiply integer a b =
   let product = Int64.mul a b in
   match integer with
-  | Check.I64 ->
+  | Vocabulary.I64 ->
       let wrapped =
         if Int64.equal b (-1L) then Int64.equal a Int64.min_int
         else if Int64.equal b 0L then false
         else not (Int64.equal (Int64.div product b) a)
       in
       if wrapped then overflow integer else product
-  | Check.U64 ->
+  | Vocabulary.U64 ->
       if (not (Int64.equal b 0L)) && not (Int64.equal (Int64.unsigned_div product b) a) then overflow integer
       else product
-  | Check.U8 | Check.U32 | Check.I32 -> narrow integer product
+  | Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 -> narrow integer product
 
-let nonzero b = if Int64.equal b 0L then raise (Trap Check.Division_by_zero)
+let nonzero b = if Int64.equal b 0L then raise (Trap Vocabulary.Division_by_zero)
 
 let quotient integer a b =
   nonzero b;
   match integer with
-  | Check.I64 -> if Int64.equal b (-1L) then (if Int64.equal a Int64.min_int then overflow integer else Int64.neg a) else Int64.div a b
-  | Check.I32 -> if Int64.equal b (-1L) then narrow integer (Int64.neg a) else Int64.div a b
-  | Check.U8 | Check.U32 | Check.U64 -> Int64.unsigned_div a b
+  | Vocabulary.I64 -> if Int64.equal b (-1L) then (if Int64.equal a Int64.min_int then overflow integer else Int64.neg a) else Int64.div a b
+  | Vocabulary.I32 -> if Int64.equal b (-1L) then narrow integer (Int64.neg a) else Int64.div a b
+  | Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64 -> Int64.unsigned_div a b
 
 let remainder integer a b =
   nonzero b;
   match integer with
-  | Check.I64 | Check.I32 -> if Int64.equal b (-1L) then 0L else Int64.rem a b
-  | Check.U8 | Check.U32 | Check.U64 -> Int64.unsigned_rem a b
+  | Vocabulary.I64 | Vocabulary.I32 -> if Int64.equal b (-1L) then 0L else Int64.rem a b
+  | Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64 -> Int64.unsigned_rem a b
 
 let text integer value =
-  match Check.signedness integer with
-  | Check.Unsigned -> Printf.sprintf "%Lu" value
-  | Check.Signed -> Int64.to_string value
+  match Vocabulary.signedness integer with
+  | Vocabulary.Unsigned -> Printf.sprintf "%Lu" value
+  | Vocabulary.Signed -> Int64.to_string value
 
-let shown number value = match number with Check.Some_scalar (Check.Integer_scalar integer) -> text integer value | Check.Some_scalar Check.F64_scalar -> Check.f64_text value
+let shown number value = match number with Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer) -> text integer value | Vocabulary.Some_scalar Vocabulary.F64_scalar -> Vocabulary.f64_text value
 
 let f64 operation a b = Int64.bits_of_float (operation (Int64.float_of_bits a) (Int64.float_of_bits b))
 
@@ -789,15 +789,15 @@ let ties_to_even x =
 
 let rounded_i64 rounding value =
   let x = Int64.float_of_bits value in
-  let rounded = match rounding with Check.Ties_to_even -> ties_to_even x | Check.Toward_zero -> x in
-  if rounded >= -9223372036854775808.0 && rounded < 9223372036854775808.0 then Int64.of_float rounded else raise (Trap Check.No_i64)
+  let rounded = match rounding with Vocabulary.Ties_to_even -> ties_to_even x | Vocabulary.Toward_zero -> x in
+  if rounded >= -9223372036854775808.0 && rounded < 9223372036854775808.0 then Int64.of_float rounded else raise (Trap Vocabulary.No_i64)
 
 let to_f64 integer value =
   match integer with
-  | Check.U64 when Int64.compare value 0L < 0 ->
+  | Vocabulary.U64 when Int64.compare value 0L < 0 ->
       let halved = Int64.logor (Int64.shift_right_logical value 1) (Int64.logand value 1L) in
       Int64.bits_of_float (2.0 *. Int64.to_float halved)
-  | Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64 -> Int64.bits_of_float (Int64.to_float value)
+  | Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64 -> Int64.bits_of_float (Int64.to_float value)
 
 let execute { functions; main; globals; arrays } =
   let functions = Array.of_list functions in
@@ -876,25 +876,25 @@ let execute { functions; main; globals; arrays } =
             if Int64.equal now recorded then stack
             else failwith "kava_vm: a range loop's fixed-lengths claim is broken: a listed array's length changed inside the loop"
         | [ _ ] | [] -> stuck ())
-    | Add (Check.Some_scalar (Check.Integer_scalar integer)) -> binary stack (add integer)
-    | Subtract (Check.Some_scalar (Check.Integer_scalar integer)) -> binary stack (subtract integer)
-    | Multiply (Check.Some_scalar (Check.Integer_scalar integer)) -> binary stack (multiply integer)
-    | Divide (Check.Some_scalar (Check.Integer_scalar integer)) -> binary stack (quotient integer)
-    | Add (Check.Some_scalar Check.F64_scalar) -> binary stack (f64 ( +. ))
-    | Subtract (Check.Some_scalar Check.F64_scalar) -> binary stack (f64 ( -. ))
-    | Multiply (Check.Some_scalar Check.F64_scalar) -> binary stack (f64 ( *. ))
-    | Divide (Check.Some_scalar Check.F64_scalar) -> binary stack (f64 ( /. ))
+    | Add (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (add integer)
+    | Subtract (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (subtract integer)
+    | Multiply (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (multiply integer)
+    | Divide (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (quotient integer)
+    | Add (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> binary stack (f64 ( +. ))
+    | Subtract (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> binary stack (f64 ( -. ))
+    | Multiply (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> binary stack (f64 ( *. ))
+    | Divide (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> binary stack (f64 ( /. ))
     | Remainder integer -> binary stack (remainder integer)
     | Sqrt -> ( match stack with value :: stack -> Int64.bits_of_float (Float.sqrt (Int64.float_of_bits value)) :: stack | [] -> stuck ())
     | To_f64 integer -> ( match stack with value :: stack -> to_f64 integer value :: stack | [] -> stuck ())
     | Round_to_i64 rounding -> ( match stack with value :: stack -> rounded_i64 rounding value :: stack | [] -> stuck ())
-    | Negate (Check.Some_scalar (Check.Integer_scalar integer)) -> ( match stack with value :: stack -> subtract integer 0L value :: stack | [] -> stuck ())
-    | Negate (Check.Some_scalar Check.F64_scalar) -> ( match stack with value :: stack -> Int64.logxor value Int64.min_int :: stack | [] -> stuck ())
+    | Negate (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> ( match stack with value :: stack -> subtract integer 0L value :: stack | [] -> stuck ())
+    | Negate (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> ( match stack with value :: stack -> Int64.logxor value Int64.min_int :: stack | [] -> stuck ())
     | Print { number; ending } -> (
         match stack with
         | value :: stack ->
             Buffer.add_string printed (shown number value);
-            (match ending with Check.Newline -> Buffer.add_char printed '\n' | Check.Same_line -> ());
+            (match ending with Vocabulary.Newline -> Buffer.add_char printed '\n' | Vocabulary.Same_line -> ());
             stack
         | [] -> stuck ())
     | Line -> (
@@ -905,7 +905,7 @@ let execute { functions; main; globals; arrays } =
             stack
         | [ _; _; _ ] | [ _; _ ] | [ _ ] | [] -> stuck ())
     | Call f -> (
-        if depth >= Check.depth_limit then raise (Trap Check.Call_too_deep)
+        if depth >= Vocabulary.depth_limit then raise (Trap Vocabulary.Call_too_deep)
         else
           let { arguments; leaves; slots; ops } = functions.(f) in
           let callee = Array.make slots 0L in
@@ -940,11 +940,11 @@ let execute { functions; main; globals; arrays } =
             if holds number relation actual expected then stack
             else
               let piece = function
-                | Check.Text text -> text
-                | Check.Got -> shown number actual
-                | Check.Expected -> shown number expected
+                | Vocabulary.Text text -> text
+                | Vocabulary.Got -> shown number actual
+                | Vocabulary.Expected -> shown number expected
               in
-              raise (Expect_failure (String.concat "" (List.map piece (Check.expect_message at relation))))
+              raise (Expect_failure (String.concat "" (List.map piece (Vocabulary.expect_message at relation))))
         | [ _ ] | [] -> stuck ())
   and binary stack operation =
     match stack with b :: a :: stack -> operation a b :: stack | [ _ ] | [] -> stuck ()

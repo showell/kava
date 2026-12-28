@@ -59,7 +59,7 @@ function lag(source, name, expected)
   return nil
 end
 
-local TRAP_EXIT = ocaml_status(WHO, "compiler_layers/check/check.ml", "failure_status")
+local TRAP_EXIT = ocaml_status(WHO, "compiler_layers/vocabulary/vocabulary.ml", "failure_status")
 kava_build(WHO)
 local found = kava_programs(WHO)
 

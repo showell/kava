@@ -5,7 +5,9 @@ targets: x86-64 executables, wasm, and kava's own VM, with Pascal a fourth
 (`pascal_backend/`).
 
 - `compiler_layers/`: the compiler, one dune library per layer: lex, parse,
-  check, then the vm, wasm and x86 backends.
+  check, then the vm, wasm and x86 backends; beside them, `vocabulary/`, the
+  language's small types and tables (scalars, values, operators, traps and
+  their texts) that check and every later layer name.
 - `compiler_driver/`: what the commands and the playground share: the
   lex-parse-check chain, a VM outcome's text and exit status, and the
   statuses of a refusal, an undecodable program and a misused command.

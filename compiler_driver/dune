@@ -1,6 +1,6 @@
 (library
  (name driver)
- (libraries lex parse check vm))
+ (libraries lex parse vocabulary check vm))
 
 (rule
  (target kava_library.ml)

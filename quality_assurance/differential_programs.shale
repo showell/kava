@@ -36,7 +36,7 @@
 --                       backend's layout, so what they printed first is not
 --                       compared (the gate exempts that trap for the same
 --                       reason; Steve 12-28: "The honesty principle is good
---                       here."). Its text is read from check.ml's trap_text.
+--                       here."). Its text is read from vocabulary.ml's trap_text.
 -- The summary gives the counts, the lines compared, each disagreement's
 -- reduced program, each trap's message and each kind of refusal.
 
@@ -668,8 +668,8 @@ function case_compile(source, dir)
 end
 
 function out_of_memory_text()
-  local m = re_find(read("compiler_layers/check/check.ml"), "\\| Out_of_memory -> \"([^\"]*)\\\\n\"")
-  if m == nil then fail(WHO .. ": check.ml's trap_text has no Out_of_memory case this script can read") end
+  local m = re_find(read("compiler_layers/vocabulary/vocabulary.ml"), "\\| Out_of_memory -> \"([^\"]*)\\\\n\"")
+  if m == nil then fail(WHO .. ": vocabulary.ml's trap_text has no Out_of_memory case this script can read") end
   return m.groups[1] .. "\n"
 end
 

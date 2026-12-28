@@ -1,0 +1,3 @@
+(library
+ (name vocabulary)
+ (libraries parse))

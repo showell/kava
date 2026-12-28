@@ -98,6 +98,14 @@ at most, and each is a dune library whose only dependency is the layer
 before it, so reaching across layers fails the build (Steve 12-22: "Every
 layer is a big function that converts a value from one type to
 another."; "the whole concept of layers forbids reaching across layers").
+One library sits beside the chain: **vocabulary**, the language's small
+types and tables that every layer from check on names (its scalar types
+and values, operators, relations, traps and their texts). It depends on
+parse alone, whose words spell them, and each later layer may depend on it
+as well as on the layer before, since copying it into each layer would
+make copies of the language's meaning. The rule serves its reasons and
+bends where a reason is compelling (Steve 12-28: "It's the whole spirit of
+the law trumps the letter of the law.").
 
 **Only the layers a program forces.** A layer is added when a program meets
 a fact that needs it, and the commit that adds it names the fact. Things
@@ -159,7 +167,7 @@ can differ between two valid programs is data, and travels in the checked
 record. For any other fact, ask: if one backend chose differently, would any
 program's behavior change (what it prints, its trap messages, its exit
 status)? If yes, it is the language's meaning and lives once, above the
-backends, in check. If no, it is that backend's convention and lives in
+backends: in check, or in vocabulary when every layer names it. If no, it is that backend's convention and lives in
 that backend; a convention never changes a program's behavior. The test: a
 Python backend would implement every semantic rule and inherit none of the
 others' conventions (Steve 12-26: "yes, reword principle 10 that way").
@@ -191,8 +199,8 @@ checked record stays the language's meaning, for the VM and Pascal. Until
 it lands no optimization is half underway (Steve 12-28: "I don't want to be
 refactoring against a moving target."). The IR starts with a types note. Code shared by two backends doesn't break the layer rule, as
 a backend reading past check would ("It's more about layers reaching up 2+
-layers being a problem"); how dune admits a shared library is settled when
-the first is needed. The VM doesn't veto lifting a fact, but a fact the VM
+layers being a problem"); the first shared library is vocabulary (Steve
+12-28: "yes, go ahead with the vocabulary library"). The VM doesn't veto lifting a fact, but a fact the VM
 ignores is a smell, and a fact the VM couldn't even assert at run time may
 be a backend's decision in disguise.
 

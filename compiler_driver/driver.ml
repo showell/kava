@@ -25,5 +25,5 @@ type shown = { pieces : Vm.piece list; diagnostic : string; status : int }
 
 let shown = function
   | Vm.Finished pieces -> { pieces; diagnostic = ""; status = 0 }
-  | Vm.Trapped (pieces, trap) -> { pieces; diagnostic = Check.trap_text trap; status = Check.trap_status trap }
-  | Vm.Failed (pieces, message) -> { pieces; diagnostic = message; status = Check.failure_status }
+  | Vm.Trapped (pieces, trap) -> { pieces; diagnostic = Vocabulary.trap_text trap; status = Vocabulary.trap_status trap }
+  | Vm.Failed (pieces, message) -> { pieces; diagnostic = message; status = Vocabulary.failure_status }
