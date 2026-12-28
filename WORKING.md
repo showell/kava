@@ -136,8 +136,9 @@ option waiting for a later layer, and no parameter marks a tree's stage.
 
 **A complicated pass means a missing type.** When a pass juggles two shapes
 at once, the next layer or type is due, and its commit names the fact. A
-type change is an opportunity, not friction (Steve 12-27: "Don't treat
-changing types as friction; it's an opportunity to make the code better.").
+type change is an opportunity, not friction, and needs no one's leave
+(Steve 12-27: "Don't treat changing types as friction; it's an opportunity
+to make the code better."; 12-28: "yes, you can always fix types").
 
 **Types grow column by column.** Each layer's types hold only what the
 built columns need: a family with no column has no constructor (Steve
