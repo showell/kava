@@ -33,6 +33,12 @@
 --                       targets compiled differently, with each one's output
 --   timed_out_<k>.kava  a program every target ran past 10 s: a generator bug,
 --                       since every loop it writes is bounded
+--   out_of_memory_<k>.kava a program every target ended with kava's out of
+--                       memory trap: where memory runs out depends on each
+--                       backend's layout, so what they printed first is not
+--                       compared (the gate exempts that trap for the same
+--                       reason; Steve 12-28: "The honesty principle is good
+--                       here."). Its text is read from check.ml's trap_text.
 -- The summary gives the counts, the lines compared, each disagreement's
 -- reduced program, each trap's message and each kind of refusal.
 
@@ -617,6 +623,14 @@ function case_compile(source, dir)
   return found
 end
 
+function out_of_memory_text()
+  local m = re_find(read("compiler_layers/check/check.ml"), "\\| Out_of_memory -> \"([^\"]*)\\\\n\"")
+  if m == nil then fail(WHO .. ": check.ml's trap_text has no Out_of_memory case this script can read") end
+  return m.groups[1] .. "\n"
+end
+
+const OUT_OF_MEMORY = out_of_memory_text()
+
 function case_limited_run(argv)
   local limited = {"prlimit", "--as=" .. ADDRESS_SPACE, "--"}
   for a in argv do push(limited, a) end
@@ -635,6 +649,7 @@ function case_run(dir)
   if PASCAL then push(runs, {"pascal", case_limited_run({"./" .. dir .. "/program"})}) end
   outcomes.agree = true
   outcomes.all_stopped = true
+  outcomes.out_of_memory = true
   for pair in runs do
     local r = pair[2]
     local code = "none"
@@ -642,6 +657,7 @@ function case_run(dir)
     outcomes[pair[1]] = "exit " .. code .. " (" .. r.ended .. ")\n" .. r.out
     if outcomes[pair[1]] ~= outcomes.vm then outcomes.agree = false end
     if r.ended == "exit" or r.ended ~= vm.ended then outcomes.all_stopped = false end
+    if r.ended ~= "exit" or not ends_with(r.out, OUT_OF_MEMORY) then outcomes.out_of_memory = false end
   end
   outcomes.ended = vm.ended
   if has_key(vm, "code") then outcomes.code = vm.code end
@@ -657,6 +673,7 @@ function case_judge(lines, dir)
   if not c.all_ok or not c.same then return {kind = "compile_failure", texts = c.texts} end
   local o = case_run(dir)
   if o.all_stopped then return {kind = "timed_out", texts = o} end
+  if o.out_of_memory then return {kind = "out_of_memory", texts = o} end
   if not o.agree then return {kind = "disagreed", texts = o} end
   if o.code ~= 0 then return {kind = "trapped", texts = o} end
   return {kind = "agreed", texts = o}
@@ -764,7 +781,7 @@ mkdir(OUT .. "/reduce")
 if PASCAL then pascal_runtime(WHO, PASCAL_UNITS) end
 
 local started = now()
-local counts = {refused = 0, compile_failure = 0, timed_out = 0, trapped = 0, agreed = 0, disagreed = 0}
+local counts = {refused = 0, compile_failure = 0, timed_out = 0, out_of_memory = 0, trapped = 0, agreed = 0, disagreed = 0}
 local refusals = {}
 local traps = {}
 local trap_order = {}
@@ -800,6 +817,8 @@ for k = 1, COUNT do
     refusals[kind].count = refusals[kind].count + 1
   elseif judged.kind == "timed_out" then
     replace(OUT .. "/timed_out_" .. k .. ".kava", join(program, "\n") .. "\n")
+  elseif judged.kind == "out_of_memory" then
+    replace(OUT .. "/out_of_memory_" .. k .. ".kava", join(program, "\n") .. "\n")
   elseif judged.kind == "compile_failure" then
     case_save(OUT .. "/compile_failure_" .. k, "program.", program, judged.texts)
     push(failures, OUT .. "/compile_failure_" .. k)
@@ -818,7 +837,7 @@ for k = 1, COUNT do
 end
 
 print("seed " .. SEED .. ": " .. COUNT .. " programs generated in " .. (now() - started) .. " s")
-for kind in {"refused", "compile_failure", "timed_out", "trapped", "agreed", "disagreed"} do
+for kind in {"refused", "compile_failure", "timed_out", "out_of_memory", "trapped", "agreed", "disagreed"} do
   print("  " .. pad(kind, 16) .. counts[kind])
 end
 print("  lines compared on every target (" .. join(TARGETS, ", ") .. "), past each exit status: " .. compared)
