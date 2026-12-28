@@ -1,7 +1,8 @@
 # kava
 
 A small research language with JavaScript's syntax, compiled by OCaml to three
-targets: x86-64 executables, wasm, and kava's own VM.
+targets: x86-64 executables, wasm, and kava's own VM. A fourth, Pascal, may lag
+the three (`pascal_backend/`).
 
 - `compiler_layers/`: the compiler, one dune library per layer: lex, parse,
   check, then the vm, wasm and x86 backends.
@@ -10,6 +11,11 @@ targets: x86-64 executables, wasm, and kava's own VM.
   statuses of a refusal, an undecodable program and a misused command.
 - `command_line_tools/`: `kava`, the compiler's command, and `kava_vm`, the
   VM's runner.
+- `pascal_backend/`: the fourth backend, which may lag the other three: the
+  layer `pascal/` (the checked record to a Pascal program), the command
+  `kava_pascal/` (`kava_pascal SOURCE OUT.pas`), `kava_runtime.pas` (the
+  runtime unit every program uses) and `gate.shale`, its own gate, run on a
+  more ad hoc basis than the one gate: `shale pascal_backend/gate.shale`.
 - `kava_programs/`: every kava program, flat in one of four folders:
   `test_programs/` (what kava is: each program states a rule it holds),
   `playground/` (what the playground page offers), `playground_targets/`
@@ -35,8 +41,10 @@ targets: x86-64 executables, wasm, and kava's own VM.
   frozen benchmark code also needs objdump, readelf and sha256sum.
 - `quality_assurance/`: `gate.shale`, the one gate every commit passes:
   `shale quality_assurance/gate.shale`. Each `ok` line it prints names one
-  thing it holds. And `brief.shale`, which assembles a delegated agent's brief
-  from WORKING.md's implementer and review sections.
+  thing it holds. `programs.shale` is what it shares with Pascal's gate: the
+  build, which programs there are and what each is held to. And
+  `brief.shale`, which assembles a delegated agent's brief from WORKING.md's
+  implementer and review sections.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.

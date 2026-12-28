@@ -1,0 +1,91 @@
+-- quality_assurance/programs.shale: what kava's two gates share, so neither
+-- copies it: the build, an exit status the compiler's source states, which
+-- programs there are beside which oracles, and what a program that runs is
+-- held to. The one gate (quality_assurance/gate.shale) and Pascal's
+-- (pascal_backend/gate.shale) each use it; each passes its own name, who, for
+-- the line a failure stops with.
+
+const BENCHMARKS = "kava_programs/benchmarks"
+
+function programs_fail(who, what)
+  fail(who .. ": " .. what)
+end
+
+-- The opam switch's dune builds everything, warnings as errors.
+function kava_build(who)
+  local build = run({real("opam:bin") .. "/dune", "build", "--root", "."}, {timeout_ms = 300000, tail = 40, env = {PATH = real("opam:bin") .. ":/usr/bin:/bin", OPAM_SWITCH_PREFIX = real("opam:.")}, want = "gate: the opam switch's dune, which builds wasm_of_ocaml's playground"})
+  if build.ended ~= "exit" or build.code ~= 0 then
+    print(build.out)
+    programs_fail(who, "the build failed")
+  end
+  return build
+end
+
+-- An exit status as the compiler's source states it, read through OCaml's
+-- own parser: the one top-level `let` of that name, an integer literal.
+function ocaml_status(who, path, name)
+  local found = {}
+  for d in ocaml_decls(path) do
+    if d.kind == "value" and d.name == name then push(found, d) end
+  end
+  if #found ~= 1 then programs_fail(who, path .. " has " .. #found .. " top-level lets named " .. name .. ", not one") end
+  if get(found[1], "lit", "") ~= "integer" then programs_fail(who, path .. "'s " .. name .. " is not an integer literal") end
+  return tonumber(found[1].value)
+end
+
+-- Every program under kava_programs/, as {have, programs}: have holds each
+-- file there, programs each program's stem, once each folder is found to hold
+-- programs and their oracles alone.
+function kava_programs(who)
+  for p in glob("kava_programs/*") do
+    if re_find(p, "^kava_programs/(test_programs|playground|playground_targets|benchmarks)$") == nil then
+      programs_fail(who, p .. ": kava_programs holds test_programs, playground, playground_targets and benchmarks alone")
+    end
+  end
+  local have = {}
+  for p in glob("kava_programs/*/*") do have[p] = true end
+  local programs = {}
+  for p in glob("kava_programs/*/*") do
+    local m = re_find(p, "^(.*)\\.([a-z]+)$")
+    if m == nil then programs_fail(who, p .. " has no extension kava_programs knows") end
+    local stem = m.groups[1]
+    local ext = m.groups[2]
+    if ext == "kava" then
+      push(programs, stem)
+      local outs = 0
+      if has_key(have, stem .. ".out") then outs = outs + 1 end
+      if has_key(have, stem .. ".refused") then outs = outs + 1 end
+      if outs ~= 1 then programs_fail(who, p .. " needs exactly one of a .out and a .refused") end
+      if has_key(have, stem .. ".trap") and not has_key(have, stem .. ".out") then
+        programs_fail(who, p .. " has a .trap but no .out")
+      end
+    elseif ext == "out" or ext == "trap" or ext == "refused" or ext == "tokens" then
+      if not has_key(have, stem .. ".kava") then programs_fail(who, p .. " is an oracle without its program") end
+    elseif ext == "code" or ext == "roc" then
+      local program = stem
+      if ext == "code" then
+        local c = re_find(stem, "^(.*)\\.(wasm|x86)$")
+        if c == nil then programs_fail(who, p .. ": frozen code is a .wasm.code or a .x86.code") end
+        program = c.groups[1]
+      end
+      if not starts_with(p, BENCHMARKS .. "/") then programs_fail(who, p .. ": frozen code and Roc twins belong in " .. BENCHMARKS .. " alone") end
+      if not has_key(have, program .. ".kava") then programs_fail(who, p .. " belongs to no program of its name") end
+    else
+      programs_fail(who, p .. ": kava_programs holds programs and their oracles alone")
+    end
+  end
+  return {have = have, programs = programs}
+end
+
+-- What a program that runs (one with a .out) is held to, as {text, code}: its
+-- .out, then its .trap when it traps, on the combined stream, and the exit
+-- status that goes with them.
+function expected_run(have, stem, trap_exit)
+  local text = read(stem .. ".out")
+  local code = 0
+  if has_key(have, stem .. ".trap") then
+    text = text .. read(stem .. ".trap")
+    code = trap_exit
+  end
+  return {text = text, code = code}
+end

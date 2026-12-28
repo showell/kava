@@ -1,0 +1,92 @@
+-- budget: arena_bytes=134217728 programs=2000 steps=8000000
+-- pascal_backend/gate.shale: Pascal's own gate (WORKING.md, "Pascal is a
+-- fourth backend that may lag"), run from the repository's root on a more
+-- ad hoc basis than the one gate (Steve 12-28: "we'll run its gates on a more
+-- ad hoc basis"):
+--
+--   shale pascal_backend/gate.shale
+--
+-- It holds every program that runs (each with a .out) to its oracles, as the
+-- one gate holds the VM: kava_pascal writes the program's Pascal, Free Pascal
+-- (/usr/bin/fpc) compiles it against pascal_backend/kava_runtime.pas, and its
+-- combined stream and exit status are held to the .out and .trap. Everything
+-- Free Pascal writes goes under _build/pascal/. Refusals aren't run: they come
+-- from Driver.checked, before any backend, and the one gate holds them. It
+-- prints only the laggards, each with its first differing line, and stops when
+-- there are any.
+--
+-- It loads quality_assurance/programs.shale through the repos: mount, so from
+-- another tree it reads the main checkout's copy: Shale's use takes a mount's
+-- path or one beside the script's own file, never the root's or a path with
+-- "..".
+
+use("repos:kava/quality_assurance/programs.shale")
+
+const WHO = "pascal_backend/gate.shale"
+const OUT = "_build/pascal"
+const UNITS = "_build/pascal/units"
+
+function pascal_fail(what)
+  fail(WHO .. ": " .. what)
+end
+
+-- The first line where got differs from wanted, or nil when they are the same.
+function first_difference(wanted, got)
+  if wanted == got then return nil end
+  local w = split(wanted, "\n")
+  local g = split(got, "\n")
+  local n = #w
+  if #g > n then n = #g end
+  for i = 1, n do
+    local wl = get(w, i, nil)
+    local gl = get(g, i, nil)
+    if wl ~= gl then
+      return "line " .. i .. ": wanted " .. json_write(wl) .. ", got " .. json_write(gl)
+    end
+  end
+  return "the same lines, differently ended"
+end
+
+-- Why a program lags on Pascal, or nil when it is held to its oracles.
+function lag(source, name, expected)
+  local pas = OUT .. "/" .. name .. ".pas"
+  local k = run({"_build/default/pascal_backend/kava_pascal/kava_pascal.exe", source, pas}, {timeout_ms = 60000, whole = 1000000, want = "pascal gate: the kava_pascal the build just made"})
+  if k.ended ~= "exit" or k.code ~= 0 then return trim(get(lines(k.out), 1, "kava_pascal: exit " .. tostring(k.code))) end
+  local c = run({"fpc", "-Fu" .. UNITS, "-FU" .. UNITS, "-FE" .. OUT, "-o" .. OUT .. "/" .. name, pas}, {timeout_ms = 60000, tail = 40})
+  if c.ended ~= "exit" or c.code ~= 0 then
+    local errors = re_lines(c.out, "(Error|Fatal):")
+    if #errors == 0 then return "fpc: exit " .. tostring(c.code) end
+    return "fpc: " .. trim(errors[1].text)
+  end
+  local r = run({"./" .. OUT .. "/" .. name}, {timeout_ms = 60000, whole = 1000000, want = "pascal gate: the executable Free Pascal just wrote"})
+  if r.ended ~= "exit" then return "ended by " .. r.ended end
+  local d = first_difference(expected.text, r.out)
+  if d ~= nil then return d end
+  if r.code ~= expected.code then return "exit " .. tostring(r.code) .. ", wanted " .. expected.code end
+  return nil
+end
+
+local TRAP_EXIT = ocaml_status(WHO, "compiler_layers/check/check.ml", "failure_status")
+kava_build(WHO)
+local found = kava_programs(WHO)
+
+mkdir(UNITS)
+local runtime = run({"fpc", "-FU" .. UNITS, "pascal_backend/kava_runtime.pas"}, {timeout_ms = 60000, tail = 40})
+if runtime.ended ~= "exit" or runtime.code ~= 0 then
+  print(runtime.out)
+  pascal_fail("pascal_backend/kava_runtime.pas failed to compile")
+end
+
+local lagging = false
+for stem in found.programs do
+  if has_key(found.have, stem .. ".out") then
+    local source = stem .. ".kava"
+    local why = lag(source, re_find(stem, "[^/]+$").text, expected_run(found.have, stem, TRAP_EXIT))
+    if why ~= nil then
+      print("lags " .. source .. ": " .. why)
+      lagging = true
+    end
+  end
+end
+if lagging then pascal_fail("the programs above lag on Pascal") end
+print("ok   every program that runs held to its oracles on Pascal")

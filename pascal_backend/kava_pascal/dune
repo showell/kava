@@ -1,0 +1,3 @@
+(executable
+ (name kava_pascal)
+ (libraries pascal driver))
