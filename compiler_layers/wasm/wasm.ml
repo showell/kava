@@ -1,6 +1,7 @@
 type valtype = I32 | I64
 type import = Fd_write | Proc_exit
 type channel = Out of Check.ending | Diagnostic
+type stream = Stdout | Stderr
 type width = One | Four | Eight
 type room = { width : width; slots : int }
 type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width | F64_text | Print_f64 of channel
@@ -349,13 +350,16 @@ let printer : type k. k Check.scalar -> channel -> routine =
   | Check.Integer_scalar integer -> Digits (Check.signedness integer, channel)
   | Check.F64_scalar -> Print_f64 channel
 
-let write fd =
-  [ I32_const fd; I32_const iovec; I32_const 1l; I32_const written; Call (Host Fd_write); Drop ]
+let stream_fd = function Stdout -> 1l | Stderr -> 2l
+let stream_of = function Out _ -> Stdout | Diagnostic -> Stderr
 
-let write_text messages fd text =
+let write stream =
+  [ I32_const (stream_fd stream); I32_const iovec; I32_const 1l; I32_const written; Call (Host Fd_write); Drop ]
+
+let write_text messages stream text =
   [ I32_const iovec; I32_const (message_offset messages text); I32_store 0;
     I32_const iovec; I32_const (Int32.of_int (String.length text)); I32_store 4 ]
-  @ write fd
+  @ write stream
 
 let rec step returning messages h a = function
   | Check.If { condition; chosen; otherwise } ->
@@ -366,14 +370,14 @@ let rec step returning messages h a = function
   | Check.Print { ending; value } -> expr h a value @ [ Call (Own (printer (Check.expr_scalar value) (Out ending))) ]
   | Check.Draw_line { x1; y1; x2; y2 } ->
       let shown ending = [ Call (Own (Print_f64 (Out ending))) ] in
-      let next local = write_text messages 1l Check.line_between @ [ Local_get local ] @ shown Check.Same_line in
+      let next local = write_text messages Stdout Check.line_between @ [ Local_get local ] @ shown Check.Same_line in
       expr h a x1 @ expr h a y1 @ expr h a x2 @ expr h a y2
       @ [ Local_set (a + 2); Local_set (a + 1); Local_set a ]
-      @ write_text messages 1l Check.line_start
+      @ write_text messages Stdout Check.line_start
       @ shown Check.Same_line
       @ next a
       @ next (a + 1)
-      @ write_text messages 1l Check.line_between
+      @ write_text messages Stdout Check.line_between
       @ [ Local_get (a + 2) ]
       @ shown Check.Newline
   | Check.Assign { local; value } -> store h a local value
@@ -393,7 +397,7 @@ let rec step returning messages h a = function
       let scalar = Check.arithmetic_scalar actual in
       let shown local = [ Local_get local; Call (Own (printer scalar Diagnostic)) ] in
       let piece = function
-        | Check.Text text -> write_text messages 2l text
+        | Check.Text text -> write_text messages Stderr text
         | Check.Got -> shown a
         | Check.Expected -> shown (a + 1)
       in
@@ -446,11 +450,10 @@ let digits (signedness, channel) =
   let at = 1 in
   let negative = 2 in
   let remainder = 3 in
-  let fd, finish =
+  let finish =
     match channel with
-    | Out Check.Newline -> (1l, [ I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8 ])
-    | Out Check.Same_line -> (1l, [ I32_const digits_end; Local_set at ])
-    | Diagnostic -> (2l, [ I32_const digits_end; Local_set at ])
+    | Out Check.Newline -> [ I32_const (Int32.pred digits_end); Local_tee at; I32_const 10l; I32_store8 ]
+    | Out Check.Same_line | Diagnostic -> [ I32_const digits_end; Local_set at ]
   in
   let digit, step_down, sign, setup =
     match signedness with
@@ -477,7 +480,7 @@ let digits (signedness, channel) =
       @ sign
       @ [ I32_const iovec; Local_get at; I32_store 0;
           I32_const iovec; I32_const digits_end; Local_get at; I32_sub; I32_store 4 ]
-      @ write fd;
+      @ write (stream_of channel);
   }
 
 let limb_bytes_of_any_f64 = 720
@@ -613,11 +616,10 @@ let f64_text =
 
 let print_f64 channel =
   let t = 1 in
-  let fd, ending =
+  let ending =
     match channel with
-    | Out Check.Newline -> (1l, [ Local_get t; I32_const 10l; I32_store8; Local_get t; I32_const 1l; I32_add; Local_set t ])
-    | Out Check.Same_line -> (1l, [])
-    | Diagnostic -> (2l, [])
+    | Out Check.Newline -> [ Local_get t; I32_const 10l; I32_store8; Local_get t; I32_const 1l; I32_add; Local_set t ]
+    | Out Check.Same_line | Diagnostic -> []
   in
   {
     locals = [ I32 ];
@@ -625,14 +627,14 @@ let print_f64 channel =
       [ Local_get 0; Call (Own F64_text); Local_set t ]
       @ ending
       @ [ I32_const iovec ] @ f64_text_at @ [ I32_store 0; I32_const iovec; Local_get t ] @ f64_text_at @ [ I32_sub; I32_store 4 ]
-      @ write fd;
+      @ write (stream_of channel);
   }
 
 let trap_routine messages trap =
   {
     locals = [];
     code =
-      write_text messages 2l (Check.trap_text trap)
+      write_text messages Stderr (Check.trap_text trap)
       @ [ I32_const (Int32.of_int (Check.trap_status trap)); Call (Host Proc_exit) ];
   }
 

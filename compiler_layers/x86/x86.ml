@@ -1,6 +1,7 @@
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
 type home_register = R8 | R9 | R10 | R12 | R13 | R14 | R15
 type channel = Out of Check.ending | Diagnostic
+type stream = Stdout | Stderr
 type width = One | Four | Eight
 type room = { width : width; slots : int }
 type routine = Digits of (Check.signedness * channel) | Trap of Check.trap | Array_push of width | F64_text | Print_f64 of channel
@@ -513,7 +514,9 @@ let store h next local value =
   (code @ [ Store (slot local, Rax) ], next)
 
 let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
-let write_text fd text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, fd); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
+let stream_fd = function Stdout -> 1L | Stderr -> 2L
+let stream_of = function Out _ -> Stdout | Diagnostic -> Stderr
+let write_text stream text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd stream); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
 
 let rec step returning h next = function
   | Check.If { condition; chosen; otherwise } ->
@@ -531,9 +534,9 @@ let rec step returning h next = function
       let pushed = in_order (fun next value -> let code, next = expr h next value in (code @ [ Push Rax ], next)) in
       let code, next = pushed next [ x1; y1; x2; y2 ] in
       let shown offset ending = [ Load_stack (Rax, offset); Call (Routine (Print_f64 (Out ending))) ] in
-      let between = write_text 1L Check.line_between in
+      let between = write_text Stdout Check.line_between in
       ( code
-        @ write_text 1L Check.line_start
+        @ write_text Stdout Check.line_start
         @ shown 24 Check.Same_line
         @ between @ shown 16 Check.Same_line
         @ between @ shown 8 Check.Same_line
@@ -566,7 +569,7 @@ let rec step returning h next = function
       let actual, next = arithmetic h (next + 1) actual in
       let code, next = pair next actual (right_side h expected) (fun next -> arithmetic h next expected) in
       let shown offset = [ Load_stack (Rax, offset); Call (Routine (printer scalar Diagnostic)) ] in
-      let piece = function Check.Text text -> write_text 2L text | Check.Got -> shown 0 | Check.Expected -> shown 8 in
+      let piece = function Check.Text text -> write_text Stderr text | Check.Got -> shown 0 | Check.Expected -> shown 8 in
       let passed =
         match scalar with
         | Check.Integer_scalar integer -> [ Cmp (Rax, Rcx); Jump (holding integer relation, Passed k) ]
@@ -666,11 +669,10 @@ let returned h next value =
   (code @ [ Jump (Always, Epilogue) ], next)
 
 let digits (signedness, channel) =
-  let fd, start =
+  let start =
     match channel with
-    | Out Check.Newline -> (1L, [ Dec Rsi; Mov_imm (Rdx, 10L); Store_dl_at_rsi ])
-    | Out Check.Same_line -> (1L, [])
-    | Diagnostic -> (2L, [])
+    | Out Check.Newline -> [ Dec Rsi; Mov_imm (Rdx, 10L); Store_dl_at_rsi ]
+    | Out Check.Same_line | Diagnostic -> []
   in
   let digit_loop =
     match signedness with
@@ -690,7 +692,7 @@ let digits (signedness, channel) =
   @ [ Mov_imm (Rcx, 10L) ]
   @ digit_loop
   @ [ Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
-      Mov_imm (Rax, 1L); Mov_imm (Rdi, fd); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
+      Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
 
 
 let outputs =
@@ -771,15 +773,14 @@ let f64_text =
       here Finished; Add_imm (Rsp, frame); Ret ]
 
 let print_f64 channel =
-  let fd, ending =
+  let ending =
     match channel with
-    | Out Check.Newline -> (1L, [ Mov_imm (Rdx, 10L); Store_byte (Rsi, 0, Rdx); Inc Rsi ])
-    | Out Check.Same_line -> (1L, [])
-    | Diagnostic -> (2L, [])
+    | Out Check.Newline -> [ Mov_imm (Rdx, 10L); Store_byte (Rsi, 0, Rdx); Inc Rsi ]
+    | Out Check.Same_line | Diagnostic -> []
   in
   [ Sub_imm (Rsp, text_bytes_of_any_f64); Lea_stack (Rsi, 0); Call (Routine F64_text) ]
   @ ending
-  @ [ Mov (Rdx, Rsi); Lea_stack (Rsi, 0); Sub (Rdx, Rsi); Mov_imm (Rax, 1L); Mov_imm (Rdi, fd); Syscall;
+  @ [ Mov (Rdx, Rsi); Lea_stack (Rsi, 0); Sub (Rdx, Rsi); Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall;
       Add_imm (Rsp, text_bytes_of_any_f64); Ret ]
 
 let push_routine w =
@@ -792,7 +793,7 @@ let push_routine w =
     Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax;
     Store_element { elements = Behind_header Rdx; pointer = Rdi; index = Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
 
-let trap_routine trap = write_text 2L (Check.trap_text trap) @ exit_with (Check.trap_status trap)
+let trap_routine trap = write_text Stderr (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
 let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
 
