@@ -3,4 +3,4 @@
  (modes wasm)
  (wasm_of_ocaml
   (compilation_mode whole_program))
- (libraries check vm driver js_of_ocaml))
+ (libraries check vm pascal driver js_of_ocaml))

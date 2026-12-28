@@ -22,6 +22,11 @@
   .pane { display: flex; flex-direction: column; min-height: 0; }
   .pane[hidden] { display: none; }
   #console { flex: 1 1 auto; }
+  dialog#pascal { width: 90vw; height: 85vh; max-width: none; max-height: none; padding: 0; border: 1px solid #999; }
+  dialog#pascal[open] { display: flex; flex-direction: column; }
+  dialog#pascal header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #ddd; }
+  dialog#pascal header span { flex: 1; color: #555; font-size: 0.9rem; }
+  dialog#pascal pre#pascal-text { flex: 1 1 0; height: auto; margin: 0; white-space: pre; overflow: auto; }
   pre { height: 40vh; background: #f4f4f4; overflow: auto; white-space: pre-wrap; }
   @media (min-width: 820px) {
     .page { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
@@ -37,6 +42,7 @@
   <div class="bar">
     <select id="programs"></select>
     <button id="run" disabled>Run</button>
+    <button id="show-pascal" disabled>Pascal</button>
     <span id="ending">loading the compiler…</span>
   </div>
   <div class="cols">
@@ -56,6 +62,14 @@
     </div>
   </div>
 </div>
+<dialog id="pascal">
+  <header>
+    <strong>Pascal</strong>
+    <span>kava's fourth backend: this program as Free Pascal source, using the runtime unit kava_runtime</span>
+    <button id="close-pascal">Close</button>
+  </header>
+  <pre id="pascal-text"></pre>
+</dialog>
 <script src="playground.bc.wasm.js"></script>
 <script type="module" src="playground.js"></script>
 </body>

@@ -6,6 +6,9 @@ const output = document.getElementById("output");
 const ending = document.getElementById("ending");
 const canvas = document.getElementById("canvas");
 const pen = canvas.getContext("2d");
+const showPascal = document.getElementById("show-pascal");
+const pascalDialog = document.getElementById("pascal");
+const pascalText = document.getElementById("pascal-text");
 const drawing = document.getElementById("drawing");
 const consolePane = document.getElementById("console");
 
@@ -65,6 +68,16 @@ try {
     }
   };
   run.addEventListener("click", go);
+  showPascal.addEventListener("click", () => {
+    try {
+      const { text } = kava.pascal(source.value);
+      pascalText.textContent = text;
+    } catch (e) {
+      pascalText.textContent = `the playground itself failed: ${e.message ?? e}`;
+    }
+    pascalDialog.showModal();
+  });
+  document.getElementById("close-pascal").addEventListener("click", () => pascalDialog.close());
   source.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
@@ -72,6 +85,7 @@ try {
     }
   });
   run.disabled = false;
+  showPascal.disabled = false;
   ending.textContent = "ready (Ctrl+Enter runs)";
 } catch (e) {
   ending.textContent = `the playground failed to load: ${e.message ?? e}`;

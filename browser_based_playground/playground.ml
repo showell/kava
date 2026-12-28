@@ -31,6 +31,14 @@ let answer source =
   Js.Unsafe.obj
     [| ("pieces", Js.Unsafe.inject (Js.array (Array.of_list pieces))); ("status", Js.Unsafe.inject status) |]
 
+let translated source =
+  let text, status =
+    match Driver.checked source with Error text -> (text, Driver.refused_status) | Ok checked -> (Pascal.run checked, 0)
+  in
+  Js.Unsafe.obj [| ("text", Js.Unsafe.inject (Js.string text)); ("status", Js.Unsafe.inject status) |]
+
 let () =
   Js.export "kavaPlayground"
-    (Js.Unsafe.obj [| ("run", Js.Unsafe.inject (Js.wrap_callback (fun source -> answer (Js.to_string source)))) |])
+    (Js.Unsafe.obj
+       [| ("run", Js.Unsafe.inject (Js.wrap_callback (fun source -> answer (Js.to_string source))));
+          ("pascal", Js.Unsafe.inject (Js.wrap_callback (fun source -> translated (Js.to_string source)))) |])

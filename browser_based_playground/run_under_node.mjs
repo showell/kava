@@ -23,4 +23,5 @@ for (const program of programs) {
   const name = basename(program, ".kava");
   writeFileSync(join(out, `${name}.page`), pieces.map((piece) => piece.text).join(""));
   writeFileSync(join(out, `${name}.page_status`), String(status));
+  writeFileSync(join(out, `${name}.page_pascal`), globalThis.kavaPlayground.pascal(readFileSync(program, "utf8")).text);
 }

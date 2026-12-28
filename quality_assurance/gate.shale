@@ -202,6 +202,17 @@ function held_on_page(source, name, code, wanted)
   return nil
 end
 
+-- The page's Pascal button (playground.ml's pascal) shows what kava_pascal
+-- writes, byte for byte: a refused program's refusal, or the Pascal source.
+function pascal_held_on_page(source, name, wanted)
+  local text = read(OUT .. "/" .. name .. ".page_pascal")
+  if text ~= wanted then
+    print("wanted:\n" .. sub(wanted, 1, 2000) .. "\ngot:\n" .. sub(text, 1, 2000))
+    gate_fail(source .. "'s Pascal on the playground page is not kava_pascal's")
+  end
+  return nil
+end
+
 -- A benchmark's wasm module as binaryen's wasm-dis prints it.
 function wasm_text(wasm)
   local r = run({real("opam:bin") .. "/wasm-dis", wasm}, {timeout_ms = 60000, whole = 8000000, env = {PATH = real("opam:bin") .. ":/usr/bin:/bin"}, want = "gate: binaryen's wasm-dis, the frozen wasm's text"})
@@ -267,6 +278,7 @@ for stem in programs do
   if has_key(have, stem .. ".refused") then
     local refused = read(stem .. ".refused")
     held_on_page(source, re_find(stem, "[^/]+$").text, REFUSED_EXIT, refused)
+    pascal_held_on_page(source, re_find(stem, "[^/]+$").text, refused)
     for target in {"vm", "wasm", "x86"} do
       held(source .. " refused on " .. target, kava({target, source, OUT .. "/refused"}), REFUSED_EXIT, refused)
     end
@@ -283,6 +295,9 @@ for stem in programs do
     held(source .. " to wasm", kava({"wasm", source, wasm}), 0, "")
     held(source .. " to x86", kava({"x86", source, x86}), 0, "")
     held_on_page(source, name, code, wanted)
+    local pas = OUT .. "/" .. name .. ".pas"
+    held(source .. " to Pascal", run({KAVA_PASCAL, source, pas}, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava_pascal the build made, the page's Pascal button's twin"}), 0, "")
+    pascal_held_on_page(source, name, read(pas))
     held(source .. " on the vm", run({"_build/default/command_line_tools/kava_vm.exe", vm}, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava VM the build just made"}), code, wanted)
     held(source .. " on wasm", whole_run({"wasmtime", wasm}), code, wanted)
     held(source .. " on x86", run({"./" .. x86}, {timeout_ms = 60000, whole = 1000000, want = "gate: the x86 executable kava just wrote"}), code, wanted)
@@ -292,7 +307,7 @@ for stem in programs do
     end
   end
 end
-ok("every program held to its oracles on vm, wasm, x86 and the playground page")
+ok("every program held to its oracles on vm, wasm, x86 and the playground page, its Pascal button held to kava_pascal")
 if #keys(REFREEZE) == 0 then ok("each benchmark's wasm and x86 held to its frozen code") end
 
 local exercised_argv = {"shale", "quality_assurance/cases_exercised.shale", "kvm=" .. join(vm_codes, ",")}
