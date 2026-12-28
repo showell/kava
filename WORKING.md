@@ -73,6 +73,7 @@ what other OCaml compilers learned (Steve 12-26):
 
 ## Steve's standing calls
 
+- **Compilers should be easy** (12-28, after a diff review found a simpler type shape: "That should be a constant theme in the development of this compiler. My thesis on compilers is that compilers SHOULD BE easy. If you get the type shapes mostly sane, the whole problem is just that there's a lot of surface area to fill in. But each function should be simple. There are gonna be some tricky problems along the way, but even there, the trickiness can often be resolved by striving for simplicity."). A function that is hard to write or read is a sign that a type shape is wrong. The fix is a better shape, not cleverer code, and every review looks for one.
 - **No holes: a type fits everywhere its kind fits** (12-27: "As we get
   deeper and deeper into the types, we can't have holes. Floats should be
   able to fit in naturally in every place that int types can, including
@@ -390,7 +391,7 @@ The other way round is a finding too, with no exception: a new type constructor 
 
 - Does each fact the change touches live in one place? Name any fact with two homes: code and a doc, two lists, a type and a table, a check that compares two copies.
 - What did the change delete? A change that only adds is suspect until the brief says why nothing could go.
-- Is there a simpler shape that meets the same need? For example, a variant in place of a flag, or a total match in place of a list a caller must remember.
+- Is there a simpler shape that meets the same need? For example, a variant in place of a flag, or a total match in place of a list a caller must remember. Name any function in the diff that isn't simple, and the type shape that would make it so (the standing call "Compilers should be easy").
 
 #### 3. The layer rule
 
