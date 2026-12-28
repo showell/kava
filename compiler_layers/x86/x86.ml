@@ -966,9 +966,256 @@ let homed held i =
   | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       i
 
+let number = function
+  | Rax -> 0
+  | Rcx -> 1
+  | Rdx -> 2
+  | Rbx -> 3
+  | Rsp -> 4
+  | Rbp -> 5
+  | Rsi -> 6
+  | Rdi -> 7
+  | R8 -> 8
+  | R9 -> 9
+  | R10 -> 10
+  | R11 -> 11
+  | R12 -> 12
+  | R13 -> 13
+  | R14 -> 14
+  | R15 -> 15
+
+let low reg = number reg land 7
+let high reg = number reg lsr 3
+
+let here = function
+  | Here label -> Some label
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
+  | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
+  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
+  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
+  | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
+  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
+      None
+
+let memory_base = function Length_at base | Capacity_at base | Elements_at base -> base
+
+let elements_source = function Hoisted _ -> [] | Hoisted_home home -> [ home ] | Behind_header header -> [ header ]
+
+let pointer_written pointer = function Hoisted_home _ -> [] | Hoisted _ | Behind_header _ -> [ pointer ]
+
+type registers_touched = { reads : reg list; writes : reg list }
+
+let scratch = [ Rax; Rcx; Rdx ]
+let routine_registers = [ Rax; Rcx; Rdx; Rsi; Rdi; R11 ]
+
+let touched_by = function
+  | Mov_imm (r, _) | Load (r, _) | Load_argument (r, _) | Load_global (r, _) | Lea_array (r, _) | Zero r | Pop r | Lea_stack (r, _)
+  | Load_stack (r, _) | Lea_message (r, _) | Movq_from_xmm (r, _) | Cvttsd2si (r, _) ->
+      { reads = []; writes = [ r ] }
+  | Mov (d, s) -> { reads = [ s ]; writes = [ d ] }
+  | Store (_, r) | Store_global (_, r) | Push r | Store_stack (_, r) | Movq_to_xmm (_, r) | Cvtsi2sd (_, r) | Cmp_imm (r, _) -> { reads = [ r ]; writes = [] }
+  | Load_memory (r, m) -> { reads = [ memory_base m ]; writes = [ r ] }
+  | Store_memory (m, r) | Cmp_memory (r, m) -> { reads = [ memory_base m; r ]; writes = [] }
+  | Load_element { into; elements; pointer; index; load = _ } -> { reads = index :: elements_source elements; writes = into :: pointer_written pointer elements }
+  | Store_element { elements; pointer; index; from; width = _ } -> { reads = index :: from :: elements_source elements; writes = pointer_written pointer elements }
+  | Load_f64_element { into = _; elements; pointer; index } | Store_f64_element { elements; pointer; index; from = _ } ->
+      { reads = index :: elements_source elements; writes = pointer_written pointer elements }
+  | Copy_elements { header; block; pointer; counter; value; width = _ } -> { reads = [ header; block ]; writes = [ pointer; counter; value ] }
+  | Add (d, s) | Sub (d, s) | Imul (d, s) | Or (d, s) | Xor (d, s) | And (d, s) | Add32 (d, s) | Sub32 (d, s) | Cmov (_, d, s) ->
+      { reads = [ d; s ]; writes = [ d ] }
+  | Mul32 r | Mul r -> { reads = [ Rax; r ]; writes = [ Rax; Rdx ] }
+  | Idiv r | Div r -> { reads = [ Rax; Rdx; r ]; writes = [ Rax; Rdx ] }
+  | Imul_imm (r, _) | Add_imm (r, _) | Sub_imm (r, _) | And_imm (r, _) | Inc r | Dec r | Neg r | Shr_imm (r, _) -> { reads = [ r ]; writes = [ r ] }
+  | Cmp (x, y) | Test (x, y) -> { reads = [ x; y ]; writes = [] }
+  | Cqo -> { reads = [ Rax ]; writes = [ Rdx ] }
+  | Store_dl_at_rsi -> { reads = [ Rdx; Rsi ]; writes = [] }
+  | Load_limb (r, i) -> { reads = [ i ]; writes = [ r ] }
+  | Store_limb (i, r) -> { reads = [ i; r ]; writes = [] }
+  | Load_byte (r, base, _) -> { reads = [ base ]; writes = [ r ] }
+  | Store_byte (base, _, r) -> { reads = [ base; r ]; writes = [] }
+  | Trap_if _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Roundsd _ | Here _ | Jump _ | Jump_equality _ -> { reads = []; writes = [] }
+  | Call (Defined _) -> { reads = []; writes = routine_registers }
+  | Call (Routine _) -> { reads = routine_registers; writes = routine_registers }
+  | Syscall -> { reads = [ Rax; Rdi; Rsi; Rdx ]; writes = [ Rax; Rcx; R11 ] }
+  | Ret -> { reads = [ Rax ]; writes = [] }
+
+type flow = Falls_through | Jumps_to of label | Branches_to of label | Ends
+
+let flow_of = function
+  | Jump (Always, l) -> Jumps_to l
+  | Jump ((Overflow | Not_zero | Not_negative | Greater_or_equal | Equal | Greater | Less_or_equal | Above | Below_or_equal | Below | Above_or_equal | Less | Parity), l) -> Branches_to l
+  | Jump_equality ((Ordered_equal | Unordered_or_unequal), l) -> Branches_to l
+  | Ret -> Ends
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _
+  | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _
+  | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _
+  | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Trap_if _
+  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
+  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Syscall ->
+      Falls_through
+
+let bit reg = 1 lsl number reg
+let mask regs = List.fold_left (fun m r -> m lor bit r) 0 regs
+let every_register = (1 lsl 16) - 1
+
+let registers_live_after_each_instruction instrs =
+  let n = Array.length instrs in
+  let labels = Hashtbl.create 16 in
+  Array.iteri (fun k i -> Option.iter (fun l -> Hashtbl.replace labels l k) (here i)) instrs;
+  let live_in = Array.make n 0 and live_out = Array.make n 0 in
+  let at l = match Hashtbl.find_opt labels l with Some k -> live_in.(k) | None -> every_register in
+  let rec settle () =
+    let changed = ref false in
+    for k = n - 1 downto 0 do
+      let next = if k + 1 < n then live_in.(k + 1) else every_register in
+      let out = match flow_of instrs.(k) with Falls_through -> next | Jumps_to l -> at l | Branches_to l -> next lor at l | Ends -> 0 in
+      let { reads; writes } = touched_by instrs.(k) in
+      let into = mask reads lor (out land lnot (mask writes)) in
+      if out <> live_out.(k) || into <> live_in.(k) then (
+        live_out.(k) <- out;
+        live_in.(k) <- into;
+        changed := true)
+    done;
+    if !changed then settle ()
+  in
+  settle ();
+  live_out
+
+let renamed_source scratch_reg home = function
+  | Behind_header header when header = scratch_reg -> Behind_header home
+  | (Hoisted _ | Hoisted_home _ | Behind_header _) as e -> e
+
+let read_through scratch_reg home i =
+  let swap r = if r = scratch_reg then home else r in
+  match i with
+  | Mov (d, s) -> Mov (d, swap s)
+  | Store (s, r) -> Store (s, swap r)
+  | Store_global (g, r) -> Store_global (g, swap r)
+  | Push r -> Push (swap r)
+  | Store_stack (disp, r) -> Store_stack (disp, swap r)
+  | Movq_to_xmm (x, r) -> Movq_to_xmm (x, swap r)
+  | Cvtsi2sd (x, r) -> Cvtsi2sd (x, swap r)
+  | Cmp_imm (r, n) -> Cmp_imm (swap r, n)
+  | Load_memory (r, Length_at b) -> Load_memory (r, Length_at (swap b))
+  | Load_memory (r, Capacity_at b) -> Load_memory (r, Capacity_at (swap b))
+  | Load_memory (r, Elements_at b) -> Load_memory (r, Elements_at (swap b))
+  | Store_memory (Length_at b, r) -> Store_memory (Length_at (swap b), swap r)
+  | Store_memory (Capacity_at b, r) -> Store_memory (Capacity_at (swap b), swap r)
+  | Store_memory (Elements_at b, r) -> Store_memory (Elements_at (swap b), swap r)
+  | Cmp_memory (r, Length_at b) -> Cmp_memory (swap r, Length_at (swap b))
+  | Cmp_memory (r, Capacity_at b) -> Cmp_memory (swap r, Capacity_at (swap b))
+  | Cmp_memory (r, Elements_at b) -> Cmp_memory (swap r, Elements_at (swap b))
+  | Load_element l -> Load_element { l with index = swap l.index; elements = renamed_source scratch_reg home l.elements }
+  | Store_element l -> Store_element { l with index = swap l.index; from = swap l.from; elements = renamed_source scratch_reg home l.elements }
+  | Load_f64_element l -> Load_f64_element { l with index = swap l.index; elements = renamed_source scratch_reg home l.elements }
+  | Store_f64_element l -> Store_f64_element { l with index = swap l.index; elements = renamed_source scratch_reg home l.elements }
+  | Cmp (x, y) -> Cmp (swap x, swap y)
+  | Test (x, y) -> Test (swap x, swap y)
+  | Store_limb (ix, r) -> Store_limb (swap ix, swap r)
+  | Load_limb (r, ix) -> Load_limb (r, swap ix)
+  | Load_byte (r, base, disp) -> Load_byte (r, swap base, disp)
+  | Store_byte (base, disp, r) -> Store_byte (swap base, disp, swap r)
+  | Add (d, s) -> Add (d, swap s)
+  | Sub (d, s) -> Sub (d, swap s)
+  | Imul (d, s) -> Imul (d, swap s)
+  | Or (d, s) -> Or (d, swap s)
+  | Xor (d, s) -> Xor (d, swap s)
+  | And (d, s) -> And (d, swap s)
+  | Add32 (d, s) -> Add32 (d, swap s)
+  | Sub32 (d, s) -> Sub32 (d, swap s)
+  | Cmov (c, d, s) -> Cmov (c, d, swap s)
+  | Mov_imm _ | Load _ | Load_argument _ | Load_global _ | Lea_array _ | Copy_elements _ | Mul32 _ | Mul _ | Idiv _ | Div _ | Imul_imm _ | Add_imm _ | Sub_imm _ | And_imm _ | Inc _ | Dec _ | Neg _ | Shr_imm _ | Cqo
+  | Store_dl_at_rsi | Zero _ | Pop _ | Lea_stack _ | Load_stack _ | Lea_message _ | Movq_from_xmm _ | Cvttsd2si _ | Trap_if _ | Addsd _ | Subsd _
+  | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Roundsd _ | Call _ | Syscall | Here _ | Jump _ | Jump_equality _ | Ret ->
+      i
+
+let as_move = function
+  | Mov (a, b) -> Some (a, b)
+  | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
+  | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
+  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _
+  | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _
+  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
+  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
+      None
+
+let on_home s home = function
+  | Inc r when r = s -> Some (Inc home)
+  | Dec r when r = s -> Some (Dec home)
+  | Add_imm (r, n) when r = s -> Some (Add_imm (home, n))
+  | Sub_imm (r, n) when r = s -> Some (Sub_imm (home, n))
+  | Imul_imm (r, n) when r = s -> Some (Imul_imm (home, n))
+  | Mov _ | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
+  | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
+  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _
+  | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _
+  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
+  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall -> None
+
+let home_moves_read_in_place code =
+  let instrs = Array.of_list code in
+  let n = Array.length instrs in
+  let live = registers_live_after_each_instruction instrs in
+  let dropped = Array.make n false in
+  let modified_in_place s home k =
+    let trapping j = j < n && (match instrs.(j) with Trap_if _ -> true | Mov _ | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
+  | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
+  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _
+  | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _
+  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
+  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall -> false) in
+    let changed_at = k + 1 in
+    let stored_at = if trapping (k + 2) then k + 3 else k + 2 in
+    if stored_at >= n || as_move instrs.(stored_at) <> Some (home, s) || live.(stored_at) land bit s <> 0 then false
+    else
+      match on_home s home instrs.(changed_at) with
+      | Some changed ->
+          instrs.(changed_at) <- changed;
+          dropped.(k) <- true;
+          dropped.(stored_at) <- true;
+          true
+      | None -> false
+  in
+  let rec forward s home j renamed_so_far =
+    if j >= n then None
+    else if dropped.(j) then forward s home (j + 1) renamed_so_far
+    else
+      let i = instrs.(j) in
+      match here i with
+      | Some _ -> None
+      | None ->
+          let { reads; writes } = touched_by i in
+          let renamed = if List.mem s reads then read_through s home i else i in
+          let still_alive = live.(j) land bit s <> 0 && not (List.mem s writes) in
+          if List.mem s (touched_by renamed).reads then None
+          else if List.mem home writes && still_alive then None
+          else
+            let renamed_so_far = if List.mem s reads then (j, renamed) :: renamed_so_far else renamed_so_far in
+            if not still_alive then Some renamed_so_far
+            else (
+              match flow_of i with
+              | Falls_through -> forward s home (j + 1) renamed_so_far
+              | Jumps_to _ | Branches_to _ | Ends -> None)
+  in
+  Array.iteri
+    (fun k i ->
+      if not dropped.(k) then
+        match as_move i with
+        | Some (a, b) when k + 1 < n && as_move instrs.(k + 1) = Some (b, a) -> dropped.(k + 1) <- true
+        | Some (s, home) when List.mem s scratch && List.mem home pool && modified_in_place s home k -> ()
+        | Some (s, home) when List.mem s scratch && List.mem home pool -> (
+            match forward s home (k + 1) [] with
+            | Some renamed ->
+                dropped.(k) <- true;
+                List.iter (fun (j, r) -> instrs.(j) <- r) renamed
+            | None -> ())
+        | Some _ | None -> ())
+    instrs;
+  List.filteri (fun k _ -> not dropped.(k)) (Array.to_list instrs)
+
 let registers code =
   let held = homes code in
-  (held, List.map (homed held) code)
+  (held, home_moves_read_in_place (List.map (homed held) code))
 
 let parameter_slot = function
   | Check.Scalar_parameter local -> slot local
@@ -1034,26 +1281,6 @@ let lower inlined =
         (Check.main_arrays checked);
   }
 
-let number = function
-  | Rax -> 0
-  | Rcx -> 1
-  | Rdx -> 2
-  | Rbx -> 3
-  | Rsp -> 4
-  | Rbp -> 5
-  | Rsi -> 6
-  | Rdi -> 7
-  | R8 -> 8
-  | R9 -> 9
-  | R10 -> 10
-  | R11 -> 11
-  | R12 -> 12
-  | R13 -> 13
-  | R14 -> 14
-  | R15 -> 15
-
-let low reg = number reg land 7
-let high reg = number reg lsr 3
 
 let condition_code = function
   | Always -> None
@@ -1136,6 +1363,13 @@ let rec instruction i =
     byte 0
   in
   let encoded i = Buffer.add_string b (fst (instruction i)) in
+  let based pointer elements =
+    match elements with
+    | Hoisted_home home -> home
+    | Hoisted _ | Behind_header _ ->
+        encoded (loaded pointer elements);
+        pointer
+  in
   let load_element into base index load =
     let r = high into and x = high index and bb = high base in
     (match load with
@@ -1183,13 +1417,13 @@ let rec instruction i =
     byte (0xc0 lor (field lsl 3) lor rm)
   in
   let f64_element op x elements pointer index =
-    encoded (loaded pointer elements);
+    let base = based pointer elements in
     byte 0xf2;
-    narrow ~r:0 ~x:(high index) ~base:(high pointer);
+    narrow ~r:0 ~x:(high index) ~base:(high base);
     byte 0x0f;
     byte op;
     byte (0x44 lor (xmm x lsl 3));
-    byte ((scale Eight lsl 6) lor (low index lsl 3) lor low pointer);
+    byte ((scale Eight lsl 6) lor (low index lsl 3) lor low base);
     byte 0
   in
   let short_code condition = match condition_code condition with Some code -> code - 0x10 | None -> 0xeb in
@@ -1348,12 +1582,10 @@ let rec instruction i =
         addressed 0x3b reg memory;
         None
     | Load_element { into; elements; pointer; index; load } ->
-        encoded (loaded pointer elements);
-        load_element into pointer index load;
+        load_element into (based pointer elements) index load;
         None
     | Store_element { elements; pointer; index; from; width = w } ->
-        encoded (loaded pointer elements);
-        store_element from pointer index w;
+        store_element from (based pointer elements) index w;
         None
     | Load_f64_element { into; elements; pointer; index } ->
         f64_element 0x10 into elements pointer index;
@@ -1478,16 +1710,6 @@ let rec instruction i =
         None
   in
   (Buffer.contents b, target)
-
-let here = function
-  | Here label -> Some label
-  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
-  | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
-  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
-  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
-      None
 
 let base = 0x400000
 let page = 0x1000
