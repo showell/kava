@@ -14,7 +14,7 @@
  (global $global$3 (mut i64) (i64.const 0))
  (global $global$4 (mut i64) (i64.const 0))
  (memory $0 1)
- (data $0 (i32.const 48) "kava: u8 overflow\nkava: u32 overflow\nkava: i32 overflow\nkava: u64 overflow\nkava: i64 overflow\nkava: division by zero\nkava: call stack too deep\nkava: index out of bounds\nkava: out of memory\nkava: round_to_i64 of nan, an infinity or a value past i64\n")
+ (data $0 (i32.const 48) "kava: u8 overflow\nkava: u32 overflow\nkava: i32 overflow\nkava: u64 overflow\nkava: i64 overflow\nkava: division by zero\nkava: call stack too deep\nkava: index out of bounds\nkava: out of memory\nkava: no i64 for nan, an infinity or a value past i64\n")
  (export "_start" (func $0))
  (export "memory" (memory $0))
  (func $0
@@ -922,7 +922,7 @@
   )
   (i32.store offset=4
    (i32.const 0)
-   (i32.const 59)
+   (i32.const 54)
   )
   (drop
    (call $fimport$0

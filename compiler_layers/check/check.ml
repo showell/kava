@@ -341,6 +341,10 @@ type _ operator =
   | Remainder : integer_valued operator
 
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
+type rounding = Ties_to_even | Toward_zero
+
+let roundings = listed (function Ties_to_even -> Some Toward_zero | Toward_zero -> None) Ties_to_even
+
 type position = { line : int; column : int }
 
 type _ operand =
@@ -355,7 +359,7 @@ type _ operand =
   | Sqrt : f64_valued expr -> f64_valued operand
   | To_f64 : integer_valued expr -> f64_valued operand
   | Widened : { argument : integer_valued expr; wider : integer } -> integer_valued operand
-  | Rounded_to_i64 : f64_valued expr -> integer_valued operand
+  | Rounded_to_i64 : { argument : f64_valued expr; rounding : rounding } -> integer_valued operand
   | Negate : 'k arithmetic -> 'k operand
   | Chosen : { condition : comparison; chosen : 'k expr; otherwise : 'k expr } -> 'k operand
 and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
@@ -419,15 +423,15 @@ type top =
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
   | Statement : nothing statement -> top
 type checked = { functions : func list; main : top list }
-type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_nearest_i64
+type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_i64
 
 let trap_after = function
   | Overflow integer -> Some (match integer_after integer with Some next -> Overflow next | None -> Division_by_zero)
   | Division_by_zero -> Some Call_too_deep
   | Call_too_deep -> Some Index_out_of_bounds
   | Index_out_of_bounds -> Some Out_of_memory
-  | Out_of_memory -> Some No_nearest_i64
-  | No_nearest_i64 -> None
+  | Out_of_memory -> Some No_i64
+  | No_i64 -> None
 
 let traps = listed trap_after (Overflow U8)
 
@@ -437,11 +441,11 @@ let trap_text = function
   | Call_too_deep -> "kava: call stack too deep\n"
   | Index_out_of_bounds -> "kava: index out of bounds\n"
   | Out_of_memory -> "kava: out of memory\n"
-  | No_nearest_i64 -> "kava: round_to_i64 of nan, an infinity or a value past i64\n"
+  | No_i64 -> "kava: no i64 for nan, an infinity or a value past i64\n"
 
 let failure_status = 1
 let trap_status = function
-  | Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_nearest_i64 -> failure_status
+  | Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_i64 -> failure_status
 let position_text { line; column } = Parse.line_column_text ~line ~column
 
 let relations =
@@ -733,7 +737,7 @@ type binding =
   | Bound_line : binding
   | Bound_builtin : builtin -> binding
 
-and builtin = Takes_sqrt | Converts_to_f64 | Widens_to of integer | Rounds_to_i64
+and builtin = Takes_sqrt | Converts_to_f64 | Widens_to of integer | Rounds_to_i64 of rounding
 
 type some_local = Some_local : 'k Local.t -> some_local
 type touch = Changes_length | Indexes of some_held
@@ -741,7 +745,7 @@ type touch = Changes_length | Indexes of some_held
 let builtin_scalar = function
   | Takes_sqrt | Converts_to_f64 -> Some_scalar F64_scalar
   | Widens_to wider -> Some_scalar (Integer_scalar wider)
-  | Rounds_to_i64 -> Some_scalar i64_scalar
+  | Rounds_to_i64 _ -> Some_scalar i64_scalar
 
 type ('returns, 'k) returning = {
   value : (string * binding) list -> Parse.position -> Parse.expr -> ('returns, refusal) result;
@@ -1176,7 +1180,7 @@ and builtin_call : type k. (string * binding) list -> k scalar -> Parse.name -> 
           | None ->
               let* argument = untyped (expr scope i64_scalar argument) (branch_literal argument) in
               Ok (Widened { argument; wider })))
-  | Rounds_to_i64 -> (
+  | Rounds_to_i64 rounding -> (
       match same_scalar i64_scalar want with
       | None -> mismatch (Some_scalar i64_scalar)
       | Some Same -> (
@@ -1185,7 +1189,7 @@ and builtin_call : type k. (string * binding) list -> k scalar -> Parse.name -> 
           | Some (Some_scalar (Integer_scalar _) as found) -> Error (No_conversion { at = callee; found })
           | Some (Some_scalar F64_scalar) | None ->
               let* argument = declared scope F64_scalar argument in
-              Ok (Rounded_to_i64 argument)))
+              Ok (Rounded_to_i64 { argument; rounding })))
 
 and passed scope callee parameters arguments =
   let wanted = List.length parameters and found = List.length arguments in
@@ -1448,7 +1452,7 @@ module Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length
     | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ -> []
     | Sqrt argument -> expr argument
     | To_f64 argument -> expr argument
-    | Rounded_to_i64 argument -> expr argument
+    | Rounded_to_i64 { argument; rounding = _ } -> expr argument
     | Negate negated -> arithmetic negated
     | Widened { argument; wider = _ } -> expr argument
     | Index_proved proof -> [ Indexes (Some_held (Proof.held proof)) ]
@@ -1508,7 +1512,7 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
     | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ | Index_proved _ -> []
     | Sqrt argument -> expr counter argument
     | To_f64 argument -> expr counter argument
-    | Rounded_to_i64 argument -> expr counter argument
+    | Rounded_to_i64 { argument; rounding = _ } -> expr counter argument
     | Negate negated -> arithmetic counter negated
     | Widened { argument; wider = _ } -> expr counter argument
     | Index { held; index } -> (if by_counter counter index then [ Some_held held ] else []) @ arithmetic counter index
@@ -1579,7 +1583,7 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
     | Sqrt argument -> Sqrt (expr counter guarded argument)
     | To_f64 argument -> To_f64 (expr counter guarded argument)
     | Widened { argument; wider } -> Widened { argument = expr counter guarded argument; wider }
-    | Rounded_to_i64 argument -> Rounded_to_i64 (expr counter guarded argument)
+    | Rounded_to_i64 { argument; rounding } -> Rounded_to_i64 { argument = expr counter guarded argument; rounding }
     | Negate negated -> Negate (arithmetic counter guarded negated)
     | Index { held; index } -> (
         match proving counter guarded held index with
@@ -1905,7 +1909,8 @@ let rec checked_items ({ scope; local; global; array; func; functions; main; let
 let builtins =
   [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line); ("line", Bound_line); ("sqrt", Bound_builtin Takes_sqrt); ("to_f64", Bound_builtin Converts_to_f64);
     ("to_u32", Bound_builtin (Widens_to U32)); ("to_u64", Bound_builtin (Widens_to U64)); ("to_i32", Bound_builtin (Widens_to I32));
-    ("to_i64", Bound_builtin (Widens_to I64)); ("round_to_i64", Bound_builtin Rounds_to_i64) ]
+    ("to_i64", Bound_builtin (Widens_to I64)); ("round_to_i64", Bound_builtin (Rounds_to_i64 Ties_to_even));
+    ("truncate_to_i64", Bound_builtin (Rounds_to_i64 Toward_zero)) ]
 
 let library_statement = function
   | Parse.Function _ | Parse.Const _ -> None

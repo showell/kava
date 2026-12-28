@@ -1,4 +1,4 @@
-// kava's math library: PI, sin, cos, atan2 and acos, compiled with each
+// kava's math library: PI, abs, sin, cos, atan2 and acos, compiled with each
 // program that names them. A name starting with _ is the library's own,
 // invisible to programs.
 //
@@ -48,6 +48,12 @@
 
 // M_PI's value, the f64 nearest pi, 0x400921FB54442D18.
 const PI: f64 = 3.141592653589793;
+
+// |x|: a negative x gives its exact magnitude, both zeros give 0.0, and NaN
+// passes through.
+function abs(x: f64): f64 {
+  return x <= 0.0 ? 0.0 - x : x;
+}
 
 // The f64 nearest pi/4, 0x3FE921FB54442D18: no reduction at or below it.
 const _PIO4: f64 = 0.7853981633974483;
@@ -171,7 +177,7 @@ function _reduced(x: f64, a: f64, shift: i64): f64 {
   const w: f64 = fn * _PIO2_2T - ((t - r) - w2);
   const y0: f64 = r - w;
   const q: i64 = ((n + shift) % _QUADRANTS + _QUADRANTS) % _QUADRANTS;
-  const size: f64 = y0 < 0.0 ? -y0 : y0;
+  const size: f64 = abs(y0);
   if (size < a * _ROUND_3_BELOW) {
     return _round_3(r, fn, q);
   }
@@ -186,7 +192,7 @@ function sin(x: f64): f64 {
   if (d != d) {
     return d;
   }
-  const a: f64 = x < 0.0 ? -x : x;
+  const a: f64 = abs(x);
   if (a < _TINY) {
     return x;
   }
@@ -205,7 +211,7 @@ function cos(x: f64): f64 {
   if (d != d) {
     return d;
   }
-  const a: f64 = x < 0.0 ? -x : x;
+  const a: f64 = abs(x);
   if (a < _TINY) {
     return 1.0;
   }
@@ -328,7 +334,7 @@ function _atan_reduced(t: f64, hi: f64, lo: f64, signed: f64): f64 {
 // s_atan.c: below 7/16 on x itself, the other ranges on |x|, then the sign
 // restored.
 function _atan(x: f64): f64 {
-  const a: f64 = x < 0.0 ? -x : x;
+  const a: f64 = abs(x);
   if (a >= _TWO_66) {
     return x > 0.0 ? _PIO2_HI + _PIO2_LO : -_PIO2_HI - _PIO2_LO;
   }
@@ -418,8 +424,8 @@ function atan2(y: f64, x: f64): f64 {
   if (x == 0.0) {
     return y < 0.0 ? -_PIO2_HI : _PIO2_HI;
   }
-  const ax: f64 = x < 0.0 ? -x : x;
-  const ay: f64 = y < 0.0 ? -y : y;
+  const ax: f64 = abs(x);
+  const ay: f64 = abs(y);
   if (ax == _INF) {
     return _atan2_of_infinite_x(y, ay, x);
   }
@@ -469,7 +475,7 @@ function _acos_positive(x: f64): f64 {
 
 // e_acos.c: acos(x) for |x| <= 1, and NaN for every other x and for NaN.
 function acos(x: f64): f64 {
-  const a: f64 = x < 0.0 ? -x : x;
+  const a: f64 = abs(x);
   if (a < 1.0) {
     if (a < _HALF) {
       if (a < _ACOS_TINY) {

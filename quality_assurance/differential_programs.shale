@@ -273,7 +273,7 @@ function gen_ex(g, sc, what, ty, d)
         return gen_value(f .. "(" .. gen_ex(g, sc, "declared", "f64", sub).t .. ")", false)
       end
       if ty == "i64" and gen_chance(g, 25) then
-        return gen_value("round_to_i64(" .. gen_ex(g, sc, "declared", "f64", sub).t .. ")", false)
+        return gen_value(gen_pick(g, {"round_to_i64", "truncate_to_i64"}) .. "(" .. gen_ex(g, sc, "declared", "f64", sub).t .. ")", false)
       end
       if #WIDENS_FROM[ty] > 0 then
         return gen_value("to_" .. ty .. "(" .. gen_ex(g, sc, "nonliteral", gen_pick(g, WIDENS_FROM[ty]), sub).t .. ")", false)

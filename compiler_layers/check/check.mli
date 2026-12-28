@@ -108,6 +108,11 @@ type _ operator =
 type relation = Less | Less_equal | Greater | Greater_equal | Equal | Not_equal
 
 val relations : relation list
+
+type rounding = Ties_to_even | Toward_zero
+
+val roundings : rounding list
+
 type position = { line : int; column : int }
 
 type _ operand =
@@ -122,7 +127,7 @@ type _ operand =
   | Sqrt : f64_valued expr -> f64_valued operand
   | To_f64 : integer_valued expr -> f64_valued operand
   | Widened : { argument : integer_valued expr; wider : integer } -> integer_valued operand
-  | Rounded_to_i64 : f64_valued expr -> integer_valued operand
+  | Rounded_to_i64 : { argument : f64_valued expr; rounding : rounding } -> integer_valued operand
   | Negate : 'k arithmetic -> 'k operand
   | Chosen : { condition : comparison; chosen : 'k expr; otherwise : 'k expr } -> 'k operand
 and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
@@ -186,7 +191,7 @@ type top =
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
   | Statement : nothing statement -> top
 type checked = { functions : func list; main : top list }
-type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_nearest_i64
+type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_i64
 
 val traps : trap list
 val trap_text : trap -> string

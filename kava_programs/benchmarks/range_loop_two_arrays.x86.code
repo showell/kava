@@ -1,4 +1,4 @@
-sha256 ded881bfccceb8b2fce40df7c0c14bca2193261812aa88bf9ccf6ebf1fad93b9, every byte of the executable; objdump reads its messages as instructions too
+sha256 2e86fd7a2379009cf5306184811dc84fe32625fa819ca2344c61b943d94ecfed, every byte of the executable; objdump reads its messages as instructions too
   4000b0:	mov    rbp,rsp
   4000b3:	sub    rsp,0x30
   4000ba:	xor    ebx,ebx
@@ -313,7 +313,7 @@ sha256 ded881bfccceb8b2fce40df7c0c14bca2193261812aa88bf9ccf6ebf1fad93b9, every b
   4007cb:	movabs rax,0x1
   4007d5:	movabs rdi,0x2
   4007df:	lea    rsi,[rip+0xbf2]        # 0x4013d8
-  4007e6:	movabs rdx,0x3b
+  4007e6:	movabs rdx,0x36
   4007f0:	syscall
   4007f2:	movabs rax,0x3c
   4007fc:	movabs rdi,0x1
@@ -925,25 +925,26 @@ sha256 ded881bfccceb8b2fce40df7c0c14bca2193261812aa88bf9ccf6ebf1fad93b9, every b
   4013d7:	or     ch,BYTE PTR [rbx+0x61]
   4013da:	jbe    0x40143d
   4013dc:	cmp    ah,BYTE PTR [rax]
-  4013de:	jb     0x40144f
-  4013e0:	jne    0x401450
-  4013e2:	fs pop rdi
-  4013e4:	je     0x401455
-  4013e6:	pop    rdi
-  4013e7:	imul   esi,DWORD PTR [rsi],0x666f2034
-  4013ed:	and    BYTE PTR [rsi+0x61],ch
-  4013f0:	outs   dx,BYTE PTR ds:[rsi]
-  4013f1:	sub    al,0x20
-  4013f3:	(bad)
-  4013f4:	outs   dx,BYTE PTR ds:[rsi]
-  4013f5:	and    BYTE PTR [rcx+0x6e],ch
-  4013f8:	imul   bp,WORD PTR [rsi+0x69],0x7974
-  4013fe:	and    BYTE PTR [rdi+0x72],ch
-  401401:	and    BYTE PTR [rcx+0x20],ah
-  401404:	jbe    0x401467
-  401406:	ins    BYTE PTR es:[rdi],dx
-  401407:	jne    0x40146e
-  401409:	and    BYTE PTR [rax+0x61],dh
-  40140c:	jae    0x401482
-  40140e:	and    BYTE PTR [rcx+0x36],ch
-  401411:	xor    al,0xa
+  4013de:	outs   dx,BYTE PTR ds:[rsi]
+  4013df:	outs   dx,DWORD PTR ds:[rsi]
+  4013e0:	and    BYTE PTR [rcx+0x36],ch
+  4013e3:	xor    al,0x20
+  4013e5:	outs   dx,WORD PTR ds:[rsi]
+  4013e7:	jb     0x401409
+  4013e9:	outs   dx,BYTE PTR ds:[rsi]
+  4013ea:	(bad)
+  4013eb:	outs   dx,BYTE PTR ds:[rsi]
+  4013ec:	sub    al,0x20
+  4013ee:	(bad)
+  4013ef:	outs   dx,BYTE PTR ds:[rsi]
+  4013f0:	and    BYTE PTR [rcx+0x6e],ch
+  4013f3:	imul   bp,WORD PTR [rsi+0x69],0x7974
+  4013f9:	and    BYTE PTR [rdi+0x72],ch
+  4013fc:	and    BYTE PTR [rcx+0x20],ah
+  4013ff:	jbe    0x401462
+  401401:	ins    BYTE PTR es:[rdi],dx
+  401402:	jne    0x401469
+  401404:	and    BYTE PTR [rax+0x61],dh
+  401407:	jae    0x40147d
+  401409:	and    BYTE PTR [rcx+0x36],ch
+  40140c:	xor    al,0xa

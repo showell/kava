@@ -265,14 +265,14 @@ let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand
       match Check.arithmetic_scalar negated with
       | Check.Integer_scalar integer -> [ I64_const 0L ] @ arithmetic h a negated @ binary a integer Check.Subtract
       | Check.F64_scalar -> arithmetic h a negated @ [ I64_const Int64.min_int; I64_xor ])
-  | Check.Rounded_to_i64 argument ->
+  | Check.Rounded_to_i64 { argument; rounding } ->
       let f64 bits = [ I64_const bits; F64_reinterpret_i64 ] in
-      let nearest = [ Local_get a; F64_reinterpret_i64 ] in
-      expr h a argument
-      @ [ F64_reinterpret_i64; F64_nearest; I64_reinterpret_f64; Local_set a ]
-      @ nearest @ f64 0xC3E0000000000000L @ [ F64_ge ]
-      @ nearest @ f64 0x43E0000000000000L @ [ F64_lt; I32_and; I32_eqz; Trap_if Check.No_nearest_i64 ]
-      @ nearest @ [ I64_trunc_f64_s ]
+      let rounded = [ Local_get a; F64_reinterpret_i64 ] in
+      let round = match rounding with Check.Ties_to_even -> [ F64_reinterpret_i64; F64_nearest; I64_reinterpret_f64 ] | Check.Toward_zero -> [] in
+      expr h a argument @ round @ [ Local_set a ]
+      @ rounded @ f64 0xC3E0000000000000L @ [ F64_ge ]
+      @ rounded @ f64 0x43E0000000000000L @ [ F64_lt; I32_and; I32_eqz; Trap_if Check.No_i64 ]
+      @ rounded @ [ I64_trunc_f64_s ]
   | Check.Sqrt argument -> expr h a argument @ [ F64_reinterpret_i64; F64_sqrt; I64_reinterpret_f64 ]
   | Check.Read local -> [ Local_get (slot local) ]
   | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]

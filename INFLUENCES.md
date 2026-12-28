@@ -30,7 +30,9 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   would; an unsigned type has no negation.
 - **Conversions**: Rust's `From` for widening, spelled `to_T` (`to_u32`,
   `to_i32`, `to_u64`, `to_i64`, and `to_f64` from any integer), and a function named for its meaning where the value changes
-  (`round_to_i64`, to nearest with ties to even, as IEEE rounds). Nothing
+  (`round_to_i64`, to nearest with ties to even, as IEEE rounds;
+  `truncate_to_i64`, toward zero, as C's `trunc` and Rust's `as i64`, trapping
+  where Rust saturates). Nothing
   converts implicitly or by default: a conversion with no function is refused.
 - **`sqrt(x)`**: C's and GLSL's name, a first-class builtin, not
   JavaScript's `Math.sqrt`.
@@ -52,6 +54,9 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   msun compares exponents. acos clears its square root's low bits by a
   Veltkamp split instead of msun's `SET_LOW_WORD`, and tests |x| < 1 first,
   so NaN fails every test and gives NaN.
+- **`abs(x)`**: GLSL's, Rust's and JavaScript's name for f64's absolute value
+  (C spells it `fabs`; C's `abs` is the integer one), kava source in kava's
+  library beside `sin`.
 - **A library name starting with `_` is the library's own**: Dart's
   library-private names. A program can't see it, and may bind the same
   name for itself.

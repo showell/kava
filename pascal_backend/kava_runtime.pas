@@ -43,6 +43,7 @@ function Sqrt_f64(a: Int64): Int64;
 function To_f64_signed(a: Int64): Int64;
 function To_f64_unsigned(a: Int64): Int64;
 function Round_to_i64(a: Int64; const text: AnsiString; status: LongInt): Int64;
+function Truncate_to_i64(a: Int64; const text: AnsiString; status: LongInt): Int64;
 function Less_signed(a, b: Int64): Boolean;
 function Less_equal_signed(a, b: Int64): Boolean;
 function Greater_signed(a, b: Int64): Boolean;
@@ -463,9 +464,8 @@ var
   x, below, part, half: Double;
   whole: Int64;
 begin
+  whole := Truncate_to_i64(a, text, status);
   x := As_double(a);
-  if not ((x >= As_double(Int64($C3E0000000000000))) and (x < As_double(Int64($43E0000000000000)))) then Trap(text, status);
-  whole := Trunc(x);
   below := whole;
   if below > x then begin
     whole := whole - 1;
@@ -475,6 +475,15 @@ begin
   half := As_double(Int64($3FE0000000000000));
   if (part > half) or ((part = half) and ((whole and 1) <> 0)) then whole := whole + 1;
   Result := whole;
+end;
+
+function Truncate_to_i64(a: Int64; const text: AnsiString; status: LongInt): Int64;
+var
+  x: Double;
+begin
+  x := As_double(a);
+  if not ((x >= As_double(Int64($C3E0000000000000))) and (x < As_double(Int64($43E0000000000000)))) then Trap(text, status);
+  Result := Trunc(x);
 end;
 
 function F64_text(bits: Int64): AnsiString;

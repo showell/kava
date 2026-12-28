@@ -18,7 +18,7 @@ type op =
   | Remainder of Check.integer
   | Sqrt
   | To_f64 of Check.integer
-  | Round_to_i64
+  | Round_to_i64 of Check.rounding
   | Negate of Check.some_scalar
   | Print of { number : Check.some_scalar; ending : Check.ending }
   | Line
@@ -66,6 +66,8 @@ let byte_relation byte = List.find_opt (fun relation -> relation_byte relation =
 
 let ending_byte = function Check.Newline -> '\000' | Check.Same_line -> '\001'
 let byte_ending byte = List.find_opt (fun ending -> ending_byte ending = byte) Check.endings
+let rounding_byte = function Check.Ties_to_even -> '\000' | Check.Toward_zero -> '\001'
+let byte_rounding byte = List.find_opt (fun rounding -> rounding_byte rounding = byte) Check.roundings
 
 let op_of : type k. k Check.operator -> k Check.scalar -> op =
  fun operator scalar ->
@@ -86,7 +88,7 @@ let rec operand : type k. k Check.operand -> op list = function
   | Check.To_f64 argument -> (
       expr argument @ match Check.expr_scalar argument with Check.Integer_scalar integer -> [ To_f64 integer ])
   | Check.Widened { argument; wider = _ } -> expr argument
-  | Check.Rounded_to_i64 argument -> expr argument @ [ Round_to_i64 ]
+  | Check.Rounded_to_i64 { argument; rounding } -> expr argument @ [ Round_to_i64 rounding ]
   | Check.Negate negated -> arithmetic negated @ [ Negate (Check.Some_scalar (Check.arithmetic_scalar negated)) ]
   | Check.Sqrt argument -> expr argument @ [ Sqrt ]
   | Check.Read local -> [ Load (slot local) ]
@@ -258,7 +260,7 @@ let opcode = function
   | Remainder _ -> Op_remainder
   | Sqrt -> Op_sqrt
   | To_f64 _ -> Op_to_f64
-  | Round_to_i64 -> Op_round_to_i64
+  | Round_to_i64 _ -> Op_round_to_i64
   | Negate _ -> Op_negate
   | Print _ -> Op_print
   | Line -> Op_line
@@ -341,7 +343,7 @@ let rec held_opcodes ops =
       | Choose { number = _; relation = _; chosen; otherwise } -> held_opcodes chosen @ held_opcodes otherwise
       | While { number = _; relation = _; test; body } -> held_opcodes test @ held_opcodes body
       | Constant _ | Load _ | Store _ | Load_global _ | Store_global _ | New_array _ | Index_array | Store_index | Array_length
-      | Push_array | Fail_unless_same_length | Add _ | Subtract _ | Multiply _ | Divide _ | Remainder _ | Sqrt | To_f64 _ | Round_to_i64 | Negate _
+      | Push_array | Fail_unless_same_length | Add _ | Subtract _ | Multiply _ | Divide _ | Remainder _ | Sqrt | To_f64 _ | Round_to_i64 _ | Negate _
       | Print _ | Line | Call _ | Return | Leave | Expect _ ->
           []))
     ops
@@ -365,7 +367,8 @@ let rec encode_ops bytes ops =
       | Index_array | Store_index | Array_length | Push_array | Fail_unless_same_length | Line | Return | Leave -> ()
       | Add n | Subtract n | Multiply n | Divide n | Negate n -> Buffer.add_char bytes (number_byte n)
       | Remainder w | To_f64 w -> Buffer.add_char bytes (type_byte w)
-      | Sqrt | Round_to_i64 -> ()
+      | Round_to_i64 rounding -> Buffer.add_char bytes (rounding_byte rounding)
+      | Sqrt -> ()
       | Print { number; ending } ->
           Buffer.add_char bytes (number_byte number);
           Buffer.add_char bytes (ending_byte ending)
@@ -482,7 +485,7 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
         | Divide (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar)
         | Remainder (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
             if depth >= 2 then Some (Falls (depth - 1)) else None
-        | Sqrt | Round_to_i64 | To_f64 (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
+        | Sqrt | Round_to_i64 (Check.Ties_to_even | Check.Toward_zero) | To_f64 (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
         | Negate (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar) ->
             if depth >= 1 then Some (Falls depth) else None
         | Print
@@ -537,6 +540,7 @@ let read bytes =
       let numbered_at j = if j >= stop then None else byte_number bytes.[j] in
       let related_at j = if j >= stop then None else byte_relation bytes.[j] in
       let ended_at j = if j >= stop then None else byte_ending bytes.[j] in
+      let rounded_at j = if j >= stop then None else byte_rounding bytes.[j] in
       let sized make =
         match typed_at (i + 1) with
         | Some integer -> ops (i + 2) stop (make integer :: acc)
@@ -580,7 +584,8 @@ let read bytes =
       | Some Op_remainder -> sized (fun w -> Remainder w)
       | Some Op_sqrt -> ops (i + 1) stop (Sqrt :: acc)
       | Some Op_line -> ops (i + 1) stop (Line :: acc)
-      | Some Op_round_to_i64 -> ops (i + 1) stop (Round_to_i64 :: acc)
+      | Some Op_round_to_i64 -> (
+          match rounded_at (i + 1) with Some rounding -> ops (i + 2) stop (Round_to_i64 rounding :: acc) | None -> Error { at_byte = i + 1 })
       | Some Op_negate -> numbered (fun n -> Negate n)
       | Some Op_to_f64 -> sized (fun w -> To_f64 w)
       | Some Op_call -> indexed (fun n -> Call n)
@@ -762,13 +767,15 @@ let shown number value = match number with Check.Some_scalar (Check.Integer_scal
 
 let f64 operation a b = Int64.bits_of_float (operation (Int64.float_of_bits a) (Int64.float_of_bits b))
 
-let nearest_i64 value =
-  let x = Int64.float_of_bits value in
+let ties_to_even x =
   let below = Float.floor x in
   let part = x -. below in
-  let nearest = if part > 0.5 then below +. 1.0 else if part < 0.5 then below else if Float.rem below 2.0 = 0.0 then below else below +. 1.0 in
-  if nearest >= -9223372036854775808.0 && nearest < 9223372036854775808.0 then Int64.of_float nearest
-  else raise (Trap Check.No_nearest_i64)
+  if part > 0.5 then below +. 1.0 else if part < 0.5 then below else if Float.rem below 2.0 = 0.0 then below else below +. 1.0
+
+let rounded_i64 rounding value =
+  let x = Int64.float_of_bits value in
+  let rounded = match rounding with Check.Ties_to_even -> ties_to_even x | Check.Toward_zero -> x in
+  if rounded >= -9223372036854775808.0 && rounded < 9223372036854775808.0 then Int64.of_float rounded else raise (Trap Check.No_i64)
 
 let to_f64 integer value =
   match integer with
@@ -865,7 +872,7 @@ let execute { functions; main; globals; arrays } =
     | Remainder integer -> binary stack (remainder integer)
     | Sqrt -> ( match stack with value :: stack -> Int64.bits_of_float (Float.sqrt (Int64.float_of_bits value)) :: stack | [] -> stuck ())
     | To_f64 integer -> ( match stack with value :: stack -> to_f64 integer value :: stack | [] -> stuck ())
-    | Round_to_i64 -> ( match stack with value :: stack -> nearest_i64 value :: stack | [] -> stuck ())
+    | Round_to_i64 rounding -> ( match stack with value :: stack -> rounded_i64 rounding value :: stack | [] -> stuck ())
     | Negate (Check.Some_scalar (Check.Integer_scalar integer)) -> ( match stack with value :: stack -> subtract integer 0L value :: stack | [] -> stuck ())
     | Negate (Check.Some_scalar Check.F64_scalar) -> ( match stack with value :: stack -> Int64.logxor value Int64.min_int :: stack | [] -> stuck ())
     | Print { number; ending } -> (

@@ -74,9 +74,9 @@
 --    wrong number of arguments, and Bound_twice, a program binding its name
 --    again. Each refusal's text is read as in 1, with the builtin's name in
 --    the hole its format quotes (`%s`). kava_library/math.kava's functions
---    (sin, cos, atan2, acos) and PI are not builtins: they are kava
---    declarations, whose arguments are counted, and whose names are held to
---    one binding, by the same code as a program's own functions and consts.
+--    and consts are not builtins: they are kava declarations, whose
+--    arguments are counted, and whose names are held to one binding, by the
+--    same code as a program's own functions and consts.
 -- 4. Every VM opcode is in some program's VM code: `kava_vm opcodes` reads
 --    each .kvm this gate wrote with the VM's own decoder and prints the byte
 --    of each opcode they hold, and vm.ml's opcode_byte, read as written

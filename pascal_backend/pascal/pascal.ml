@@ -10,7 +10,7 @@ type computed =
   | F64_arithmetic of { operation : Check.f64_valued Check.operator; left : value; right : value }
   | F64_negate of value
   | To_f64 of { integer : Check.integer; value : value }
-  | Rounded_to_i64 of value
+  | Rounded_to_i64 of { rounding : Check.rounding; value : value }
   | Sqrt of value
 
 type condition = { number : Check.some_scalar; relation : Check.relation; left : value; right : value }
@@ -85,9 +85,9 @@ let rec operand : type k. temporaries -> k Check.operand -> statement list * val
   | Check.To_f64 argument ->
       let before, value = expr counter argument in
       into counter before (To_f64 { integer = integer_of (Check.expr_scalar argument); value })
-  | Check.Rounded_to_i64 argument ->
+  | Check.Rounded_to_i64 { argument; rounding } ->
       let before, value = expr counter argument in
-      into counter before (Rounded_to_i64 value)
+      into counter before (Rounded_to_i64 { rounding; value })
   | Check.Read local -> ([], Slot (local_slot local))
   | Check.Read_global global -> ([], Slot (Global (Check.Global.index global)))
   | Check.Call { func; arguments } ->
@@ -319,7 +319,8 @@ let computed_text = function
   | F64_arithmetic { operation; left; right } -> call (operator_name operation ^ "_f64") [ value_text left; value_text right ]
   | F64_negate value -> call "Negate_f64" [ value_text value ]
   | To_f64 { integer; value } -> call ("To_f64_" ^ signedness_name integer) [ value_text value ]
-  | Rounded_to_i64 value -> call "Round_to_i64" ([ value_text value ] @ trap_arguments Check.No_nearest_i64)
+  | Rounded_to_i64 { rounding; value } ->
+      call (match rounding with Check.Ties_to_even -> "Round_to_i64" | Check.Toward_zero -> "Truncate_to_i64") ([ value_text value ] @ trap_arguments Check.No_i64)
   | Sqrt value -> call "Sqrt_f64" [ value_text value ]
 
 let relation_name = function

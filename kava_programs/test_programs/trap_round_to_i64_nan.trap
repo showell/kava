@@ -1,1 +1,1 @@
-kava: round_to_i64 of nan, an infinity or a value past i64
+kava: no i64 for nan, an infinity or a value past i64

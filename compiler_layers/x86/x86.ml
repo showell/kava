@@ -168,7 +168,7 @@ type _ shape =
   | Indexed : { held : 'k Check.held; index : Check.integer_valued Check.arithmetic } -> 'k shape
   | Converted_from : Check.integer_valued Check.expr -> Check.f64_valued shape
   | Widened_from : Check.integer_valued Check.expr -> Check.integer_valued shape
-  | Rounded_from : Check.f64_valued Check.expr -> Check.integer_valued shape
+  | Rounded_from : { argument : Check.f64_valued Check.expr; rounding : Check.rounding } -> Check.integer_valued shape
   | Negated_from : 'k Check.arithmetic -> 'k shape
   | Rooted : Check.f64_valued Check.expr -> Check.f64_valued shape
   | Chosen_from : { condition : Check.comparison; chosen : 'k Check.expr; otherwise : 'k Check.expr } -> 'k shape
@@ -252,7 +252,7 @@ let shape : type k. k Check.operand -> k shape = function
   | Check.F64_constant f -> Leaf (F64_constant_leaf f)
   | Check.To_f64 argument -> Converted_from argument
   | Check.Widened { argument; wider = _ } -> Widened_from argument
-  | Check.Rounded_to_i64 argument -> Rounded_from argument
+  | Check.Rounded_to_i64 { argument; rounding } -> Rounded_from { argument; rounding }
   | Check.Negate negated -> Negated_from negated
   | Check.Sqrt argument -> Rooted argument
   | Check.Read local -> Leaf (Read_leaf local)
@@ -291,12 +291,14 @@ let rec operand : type k. (Check.some_held * slot) list -> int -> k Check.operan
       match Check.arithmetic_scalar negated with
       | Check.Integer_scalar integer -> (code @ [ Mov (Rcx, Rax); Zero Rax ] @ binary next integer Check.Subtract, next)
       | Check.F64_scalar -> (code @ [ Mov_imm (Rcx, Int64.min_int); Xor (Rax, Rcx) ], next))
-  | Rounded_from argument ->
+  | Rounded_from { argument; rounding } ->
       let code, next = expr h next argument in
+      let round = match rounding with Check.Ties_to_even -> [ Roundsd (Xmm0, Xmm0) ] | Check.Toward_zero -> [] in
       ( code
-        @ [ Movq_to_xmm (Xmm0, Rax); Roundsd (Xmm0, Xmm0); Mov_imm (Rcx, 0x43E0000000000000L); Movq_to_xmm (Xmm1, Rcx);
-            Ucomisd (Xmm1, Xmm0); Trap_if (Below_or_equal, Check.No_nearest_i64); Mov_imm (Rcx, 0xC3E0000000000000L);
-            Movq_to_xmm (Xmm1, Rcx); Ucomisd (Xmm0, Xmm1); Trap_if (Below, Check.No_nearest_i64); Cvttsd2si (Rax, Xmm0) ],
+        @ [ Movq_to_xmm (Xmm0, Rax) ]
+        @ round
+        @ [ Mov_imm (Rcx, 0x43E0000000000000L); Movq_to_xmm (Xmm1, Rcx); Ucomisd (Xmm1, Xmm0); Trap_if (Below_or_equal, Check.No_i64);
+            Mov_imm (Rcx, 0xC3E0000000000000L); Movq_to_xmm (Xmm1, Rcx); Ucomisd (Xmm0, Xmm1); Trap_if (Below, Check.No_i64); Cvttsd2si (Rax, Xmm0) ],
         next )
   | Rooted argument ->
       let code, next = expr h next argument in
