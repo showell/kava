@@ -112,6 +112,8 @@ type refusal =
   | Empty_group of position
   | Unclosed_group of position
   | Unmatched_close of position
+  | Negated_twice of position
+  | Subtracts_negation of position
 
 let refusal_text = function
   | Unexpected token -> refused_at (Printf.sprintf "`%s` is not expected here" (Lex.text token.Lex.kind)) token.Lex.at
@@ -131,6 +133,8 @@ let refusal_text = function
   | Empty_group at -> refused_at "`()` groups nothing; parentheses hold an expression" at
   | Unclosed_group at -> refused_at "this `(` has no matching `)`" at
   | Unmatched_close at -> refused_at "this `)` has no matching `(`" at
+  | Negated_twice at -> refused_at "a minus followed by a minus negates twice; write x, not - -x" at
+  | Subtracts_negation at -> refused_at "a minus followed by a minus subtracts a negation; write x + y, not x - -y" at
 
 let ( let* ) = Result.bind
 
@@ -221,14 +225,18 @@ let listed end_at item tokens =
       | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _ ->
           more [] tokens)
 
+let negates = function next :: _ -> next.Lex.kind = Lex.Punctuation Lex.Minus | [] -> false
+
 let rec operand end_at tokens =
   let* token, rest = next end_at tokens in
   match token.Lex.kind with
   | Lex.Integer value -> Ok (Integer { value = Magnitude.of_lex value; at = token.Lex.at }, rest)
   | Lex.F64_literal value -> Ok (F64_literal { value = F64.of_lex value; at = token.Lex.at }, rest)
   | Lex.Punctuation Lex.Minus ->
-      let* negated, rest = operand end_at rest in
-      Ok (Negated { at = token.Lex.at; operand = negated }, rest)
+      if negates rest then Error (Negated_twice token.Lex.at)
+      else
+        let* negated, rest = operand end_at rest in
+        Ok (Negated { at = token.Lex.at; operand = negated }, rest)
   | Lex.Name spelling -> (
       let named = { spelling; at = token.Lex.at } in
       match continuation rest with
@@ -270,6 +278,7 @@ and climb end_at least tokens =
     | Operates (operator, at, after) ->
         let level = precedence operator in
         if level < least then Ok (left, tokens)
+        else if operator = Subtract && negates after then Error (Subtracts_negation at)
         else
           let* right, rest = climb end_at (level + 1) after in
           more (Binary { operator; at; left; right }) rest

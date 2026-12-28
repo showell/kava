@@ -1,4 +1,0 @@
-// A literal negated twice is the literal itself, as a negated literal is a
-// literal: - -5 is 5.
-const x: i64 = - -5;
-print_line(x);

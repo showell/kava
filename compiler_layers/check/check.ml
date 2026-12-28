@@ -1011,13 +1011,6 @@ and negation : type k. (string * binding) list -> k scalar -> Parse.position -> 
         Ok (Operand (Negate negated))
   in
   match negated with
-  | Parse.Negated { at = _; operand = inner } -> (
-      match bare inner with
-      | (Parse.Integer _ | Parse.F64_literal _) as literal -> (
-          match want with
-          | Integer_scalar ((U8 | U32 | U64) as integer) -> Error (Unsigned_negation { at; integer })
-          | Integer_scalar (I32 | I64) | F64_scalar -> operand scope want literal)
-      | Parse.Negated _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> negate ())
   | Parse.Integer { value; at = _ } -> (
       match want with
       | F64_scalar -> Error (Integer_literal_where_f64 at)
@@ -1034,7 +1027,7 @@ and negation : type k. (string * binding) list -> k scalar -> Parse.position -> 
             let* found = negated_f64_constant want value at in
             Ok (Operand found)
           else Error (F64_bare_literal at))
-  | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> negate ()
+  | Parse.Negated _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> negate ()
 
 and arithmetic : type k. (string * binding) list -> k scalar -> Parse.arithmetic -> (k arithmetic, refusal) result =
  fun scope want -> function
@@ -1111,20 +1104,13 @@ and declared_arithmetic : type k. (string * binding) list -> k scalar -> Parse.a
           Ok (Operand (Chosen { condition; chosen; otherwise }))
       | Parse.Negated { at; operand = negated } -> (
           match bare negated with
-          | Parse.Negated { at = _; operand = inner } -> (
-              match bare inner with
-              | (Parse.Integer _ | Parse.F64_literal _) as literal -> (
-                  match want with
-                  | Integer_scalar ((U8 | U32 | U64) as integer) -> Error (Unsigned_negation { at; integer })
-                  | Integer_scalar (I32 | I64) | F64_scalar -> declared_arithmetic scope want (Parse.Operand literal))
-              | Parse.Negated _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> typed ())
           | Parse.Integer { value; at = _ } ->
               let* found = negated_constant want value at in
               Ok (Operand found)
           | Parse.F64_literal { value; at = _ } ->
               let* found = negated_f64_constant want value at in
               Ok (Operand found)
-          | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> typed ())
+          | Parse.Negated _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> typed ())
       | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ -> typed ())
 
 and builtin_call : type k. (string * binding) list -> k scalar -> Parse.name -> Parse.expr list -> builtin -> (k operand, refusal) result =

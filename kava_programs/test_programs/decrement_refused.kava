@@ -1,3 +1,0 @@
-// kava has no decrement, so -- is refused; - -x, with a space, negates twice.
-const x: i64 = 1;
-print_line(--x);

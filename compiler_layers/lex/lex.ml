@@ -81,7 +81,6 @@ type refusal =
   | Integer_too_large of position
   | Leading_zero of position
   | F64_too_large of position
-  | Decrement of position
 
 let punctuation_text = function
   | Equals -> "="
@@ -146,7 +145,6 @@ let refusal_text = function
   | Integer_too_large at -> refused_at ("this integer is past the largest kava reads, " ^ Magnitude.to_string Magnitude.largest) at
   | Leading_zero at -> refused_at "a number starts with 0 only when its whole part is 0" at
   | F64_too_large at -> refused_at "this f64 literal is past the largest f64" at
-  | Decrement at -> refused_at "kava has no `--`; write - -x" at
 let is_digit c = c >= '0' && c <= '9'
 let is_word_start c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
 let is_word c = is_word_start c || is_digit c
@@ -202,7 +200,6 @@ let run source =
       | '=' -> single Equals
       | '>' -> single Greater
       | '+' -> single Plus
-      | '-' when i + 1 < length && source.[i + 1] = '-' -> Error (Decrement at)
       | '-' -> single Minus
       | '*' -> single Star
       | '/' -> single Slash
