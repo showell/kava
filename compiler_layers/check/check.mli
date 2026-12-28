@@ -11,10 +11,16 @@ type integer_valued = Integer_valued
 type f64_valued = F64_valued
 type _ scalar = Integer_scalar : integer -> integer_valued scalar | F64_scalar : f64_valued scalar
 type some_scalar = Some_scalar : 'k scalar -> some_scalar
+module Frame_slot : sig
+  type t
+
+  val index : t -> int
+end
+
 module Local : sig
   type 'k t
 
-  val index : 'k t -> int
+  val frame_slot : 'k t -> Frame_slot.t
 end
 
 module Global : sig
@@ -26,7 +32,7 @@ end
 module Array_local : sig
   type 'k t
 
-  val index : 'k t -> int
+  val frame_slot : 'k t -> Frame_slot.t
 end
 
 module Array_global : sig
@@ -72,6 +78,7 @@ module F64 : sig
   val bits : t -> Int64.t
 end
 
+val limbs_of_any_f64 : int
 val f64_text : Int64.t -> string
 
 type 'k held = Local_held of 'k Array_local.t | Global_held of 'k Array_global.t
@@ -155,6 +162,7 @@ type 'returns looped = Bind_each of store | Each of 'returns step
 
 type lengths = Lengths_may_change | Lengths_fixed of some_held list
 type guard = Unguarded | Guarded_by of Guard.t
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list }
 
 type 'returns statement =
   | Bind of store
@@ -189,7 +197,6 @@ val depth_limit : int
 val arithmetic_scalar : 'k arithmetic -> 'k scalar
 val expr_scalar : 'k expr -> 'k scalar
 val as_constant : 'k expr -> Int64.t option
-val looped_returns : 'returns looped list -> bool
 
 
 type refusal =
@@ -251,3 +258,11 @@ val library_refusal_text : library_refusal -> string
 
 val run : parsed -> (checked, refused) result
 val guarded_loop : limit:integer_valued Local.t -> Guard.t -> 'returns looped list -> comparison * 'returns looped list
+
+val range_loop :
+  counter:integer_valued Local.t ->
+  limit:integer_valued Local.t ->
+  lo:integer_valued arithmetic ->
+  hi:integer_valued arithmetic ->
+  'returns looped list ->
+  'returns range_loop

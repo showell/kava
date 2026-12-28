@@ -1,4 +1,3 @@
-type number = Integer_number of Check.integer | F64_number
 
 type op =
   | Constant of Int64.t
@@ -11,23 +10,24 @@ type op =
   | Store_index
   | Array_length
   | Push_array
-  | Add of number
-  | Subtract of number
-  | Multiply of number
-  | Divide of number
+  | Fail_unless_same_length
+  | Add of Check.some_scalar
+  | Subtract of Check.some_scalar
+  | Multiply of Check.some_scalar
+  | Divide of Check.some_scalar
   | Remainder of Check.integer
   | Sqrt
   | To_f64 of Check.integer
   | Round_to_i64
-  | Negate of number
-  | Print of { number : number; ending : Check.ending }
+  | Negate of Check.some_scalar
+  | Print of { number : Check.some_scalar; ending : Check.ending }
   | Line
   | Call of int
   | Return
   | Leave
-  | Choose of { number : number; relation : Check.relation; chosen : op list; otherwise : op list }
-  | While of { number : number; relation : Check.relation; test : op list; body : op list }
-  | Expect of { number : number; relation : Check.relation; at : Check.position }
+  | Choose of { number : Check.some_scalar; relation : Check.relation; chosen : op list; otherwise : op list }
+  | While of { number : Check.some_scalar; relation : Check.relation; test : op list; body : op list }
+  | Expect of { number : Check.some_scalar; relation : Check.relation; at : Check.position }
 
 type leaves = Leaves_value | Leaves_nothing
 type body = { arguments : int; leaves : leaves; slots : int; ops : op list }
@@ -40,7 +40,7 @@ let piece_text = function
   | Printed text -> text
   | Drew { x1; y1; x2; y2 } -> Check.line_start ^ String.concat Check.line_between (List.map Check.f64_text [ x1; y1; x2; y2 ]) ^ "\n"
 
-let slot local = Check.Local.index local
+let slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
 
 let type_byte = function
   | Check.U8 -> '\000'
@@ -50,13 +50,9 @@ let type_byte = function
   | Check.I64 -> '\004'
 
 let byte_type byte = List.find_opt (fun integer -> type_byte integer = byte) Check.integers
-let number_byte = function Integer_number integer -> type_byte integer | F64_number -> '\005'
-let numbers = List.map (fun integer -> Integer_number integer) Check.integers @ [ F64_number ]
+let number_byte = function Check.Some_scalar (Check.Integer_scalar integer) -> type_byte integer | Check.Some_scalar Check.F64_scalar -> '\005'
+let numbers = List.map (fun integer -> Check.Some_scalar (Check.Integer_scalar integer)) Check.integers @ [ Check.Some_scalar Check.F64_scalar ]
 let byte_number byte = List.find_opt (fun number -> number_byte number = byte) numbers
-
-let number_of : type k. k Check.scalar -> number = function
-  | Check.Integer_scalar integer -> Integer_number integer
-  | Check.F64_scalar -> F64_number
 
 let relation_byte = function
   | Check.Less -> '\000'
@@ -74,14 +70,14 @@ let byte_ending byte = List.find_opt (fun ending -> ending_byte ending = byte) C
 let op_of : type k. k Check.operator -> k Check.scalar -> op =
  fun operator scalar ->
   match operator with
-  | Check.Add -> Add (number_of scalar)
-  | Check.Subtract -> Subtract (number_of scalar)
-  | Check.Multiply -> Multiply (number_of scalar)
-  | Check.Divide -> Divide (number_of scalar)
+  | Check.Add -> Add (Check.Some_scalar scalar)
+  | Check.Subtract -> Subtract (Check.Some_scalar scalar)
+  | Check.Multiply -> Multiply (Check.Some_scalar scalar)
+  | Check.Divide -> Divide (Check.Some_scalar scalar)
   | Check.Remainder -> ( match scalar with Check.Integer_scalar integer -> Remainder integer)
 
 let reference = function
-  | Check.Local_held local -> [ Load (Check.Array_local.index local) ]
+  | Check.Local_held local -> [ Load (Check.Frame_slot.index (Check.Array_local.frame_slot local)) ]
   | Check.Global_held global -> [ Constant (Int64.of_int (Check.Array_global.index global)) ]
 
 let rec operand : type k. k Check.operand -> op list = function
@@ -91,7 +87,7 @@ let rec operand : type k. k Check.operand -> op list = function
       expr argument @ match Check.expr_scalar argument with Check.Integer_scalar integer -> [ To_f64 integer ])
   | Check.Widened { argument; wider = _ } -> expr argument
   | Check.Rounded_to_i64 argument -> expr argument @ [ Round_to_i64 ]
-  | Check.Negate negated -> arithmetic negated @ [ Negate (number_of (Check.arithmetic_scalar negated)) ]
+  | Check.Negate negated -> arithmetic negated @ [ Negate (Check.Some_scalar (Check.arithmetic_scalar negated)) ]
   | Check.Sqrt argument -> expr argument @ [ Sqrt ]
   | Check.Read local -> [ Load (slot local) ]
   | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
@@ -120,7 +116,7 @@ and expr : type k. k Check.expr -> op list = function
       test @ [ Choose { number; relation; chosen = expr chosen; otherwise = expr otherwise } ]
 
 and comparison = function
-  | Check.Compare (relation, left, right) -> (number_of (Check.arithmetic_scalar left), relation, arithmetic left @ arithmetic right)
+  | Check.Compare (relation, left, right) -> (Check.Some_scalar (Check.arithmetic_scalar left), relation, arithmetic left @ arithmetic right)
 
 let store local value = expr value @ [ Store (slot local) ]
 
@@ -136,7 +132,7 @@ let rec step returning = function
               otherwise = List.concat_map (step returning) otherwise;
             } ]
   | Check.Print { ending; value } -> (
-      expr value @ [ Print { number = number_of (Check.expr_scalar value); ending } ])
+      expr value @ [ Print { number = Check.Some_scalar (Check.expr_scalar value); ending } ])
   | Check.Draw_line { x1; y1; x2; y2 } -> expr x1 @ expr y1 @ expr x2 @ expr y2 @ [ Line ]
   | Check.Assign { local; value } -> store local value
   | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
@@ -145,7 +141,7 @@ let rec step returning = function
   | Check.Push { held; value } -> reference held @ expr value @ [ Push_array ]
   | Check.Expect { at; relation; actual; expected } ->
       arithmetic actual @ arithmetic expected
-      @ [ Expect { number = number_of (Check.arithmetic_scalar actual); relation; at } ]
+      @ [ Expect { number = Check.Some_scalar (Check.arithmetic_scalar actual); relation; at } ]
   | Check.Run { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
   | Check.Return r -> returning r
 
@@ -153,59 +149,62 @@ let looped returning = function
   | Check.Bind_each (Check.Store { local; init }) -> store local init
   | Check.Each s -> step returning s
 
-let statement returning = function
+let while_loop returning lengths_checked condition body =
+  let number, relation, test = comparison condition in
+  [ While { number; relation; test = lengths_checked @ test; body = List.concat_map (looped returning) body } ]
+
+let rec statement base returning = function
   | Check.Bind (Check.Store { local; init }) -> store local init
   | Check.Step s -> step returning s
-  | Check.While { condition; body } ->
-      let number, relation, test = comparison condition in
-      [ While { number; relation; test; body = List.concat_map (looped returning) body } ]
-  | Check.Range { counter; limit; lo; hi; body; lengths = _; guard } -> (
-      let number = number_of (Check.arithmetic_scalar lo) in
-      let loop body =
-        [ While
-            {
-              number;
-              relation = Check.Less;
-              test = [ Load (slot counter); Load (slot limit) ];
-              body =
-                (let ops = List.concat_map (looped returning) body in
-                 if Check.looped_returns body then ops
-                 else ops @ [ Load (slot counter); Constant 1L; Add number; Store (slot counter) ]);
-            } ]
-      in
-      arithmetic lo @ [ Store (slot counter) ] @ arithmetic hi @ [ Store (slot limit) ]
+  | Check.While { condition; body } -> while_loop returning [] condition body
+  | Check.Range { counter; limit; lo; hi; body; lengths; guard } -> (
+      let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
+      let lengths_at ops = List.concat (List.mapi (fun k found -> match found with Check.Some_held held -> reference held @ [ Array_length ] @ ops (base + k)) fixed) in
+      let recorded = lengths_at (fun s -> [ Store s ]) in
+      let lengths_checked = lengths_at (fun s -> [ Load s; Fail_unless_same_length ]) in
+      let range body = Check.range_loop ~counter ~limit ~lo ~hi body in
+      let loop { Check.set_counter = _; set_limit = _; condition; body } = while_loop returning lengths_checked condition body in
+      let checked = range body in
+      statement base returning (Check.Bind checked.Check.set_counter)
+      @ statement base returning (Check.Bind checked.Check.set_limit)
+      @ recorded
       @
       match guard with
-      | Check.Unguarded -> loop body
+      | Check.Unguarded -> loop checked
       | Check.Guarded_by guard ->
           let holds, fast = Check.guarded_loop ~limit guard body in
           let number, relation, test = comparison holds in
-          test @ [ Choose { number; relation; chosen = loop fast; otherwise = loop body } ])
+          test @ [ Choose { number; relation; chosen = loop (range fast); otherwise = loop checked } ])
 
 let returned value = expr value @ [ Return ]
 let left () = [ Leave ]
 let never (n : Check.nothing) = match n with _ -> .
 
-let top = function
+let top base = function
   | Check.Set_global { global; init } -> expr init @ [ Store_global (Check.Global.index global) ]
   | Check.Set_array_global { global; elements } ->
       List.concat_map expr elements @ [ New_array { index = Check.Array_global.index global; count = List.length elements } ]
-  | Check.Statement s -> statement never s
+  | Check.Statement s -> statement base never s
 
 let lower ({ Check.functions; main } as checked) =
   let frame f leaves ops =
-    { arguments = List.length (Check.function_parameters f); leaves; slots = Check.function_locals f; ops }
+    { arguments = List.length (Check.function_parameters f); leaves; slots = Check.function_locals f + Check.function_most_indexed f; ops }
   in
   {
     functions =
       List.map
         (fun f ->
           match f with
-          | Check.Valued { id = _; body } -> frame f Leaves_value (List.concat_map (statement returned) body)
-          | Check.Void { id = _; body } -> frame f Leaves_nothing (List.concat_map (statement left) body))
+          | Check.Valued { id = _; body } -> frame f Leaves_value (List.concat_map (statement (Check.function_locals f) returned) body)
+          | Check.Void { id = _; body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) left) body))
         functions;
     main =
-      { arguments = 0; leaves = Leaves_nothing; slots = Check.main_locals checked; ops = List.concat_map top main };
+      {
+        arguments = 0;
+        leaves = Leaves_nothing;
+        slots = Check.main_locals checked + Check.main_most_indexed checked;
+        ops = List.concat_map (top (Check.main_locals checked)) main;
+      };
     globals = Check.main_globals checked;
     arrays = List.length (Check.main_arrays checked);
   }
@@ -221,6 +220,7 @@ type opcode =
   | Op_store_index
   | Op_array_length
   | Op_push_array
+  | Op_fail_unless_same_length
   | Op_add
   | Op_subtract
   | Op_multiply
@@ -250,6 +250,7 @@ let opcode = function
   | Store_index -> Op_store_index
   | Array_length -> Op_array_length
   | Push_array -> Op_push_array
+  | Fail_unless_same_length -> Op_fail_unless_same_length
   | Add _ -> Op_add
   | Subtract _ -> Op_subtract
   | Multiply _ -> Op_multiply
@@ -279,6 +280,7 @@ let opcode_byte = function
   | Op_store_index -> '\020'
   | Op_array_length -> '\021'
   | Op_push_array -> '\022'
+  | Op_fail_unless_same_length -> '\028'
   | Op_add -> '\004'
   | Op_subtract -> '\006'
   | Op_multiply -> '\010'
@@ -307,7 +309,8 @@ let opcode_after = function
   | Op_index_array -> Some Op_store_index
   | Op_store_index -> Some Op_array_length
   | Op_array_length -> Some Op_push_array
-  | Op_push_array -> Some Op_add
+  | Op_push_array -> Some Op_fail_unless_same_length
+  | Op_fail_unless_same_length -> Some Op_add
   | Op_add -> Some Op_subtract
   | Op_subtract -> Some Op_multiply
   | Op_multiply -> Some Op_divide
@@ -338,7 +341,7 @@ let rec held_opcodes ops =
       | Choose { number = _; relation = _; chosen; otherwise } -> held_opcodes chosen @ held_opcodes otherwise
       | While { number = _; relation = _; test; body } -> held_opcodes test @ held_opcodes body
       | Constant _ | Load _ | Store _ | Load_global _ | Store_global _ | New_array _ | Index_array | Store_index | Array_length
-      | Push_array | Add _ | Subtract _ | Multiply _ | Divide _ | Remainder _ | Sqrt | To_f64 _ | Round_to_i64 | Negate _
+      | Push_array | Fail_unless_same_length | Add _ | Subtract _ | Multiply _ | Divide _ | Remainder _ | Sqrt | To_f64 _ | Round_to_i64 | Negate _
       | Print _ | Line | Call _ | Return | Leave | Expect _ ->
           []))
     ops
@@ -359,7 +362,7 @@ let rec encode_ops bytes ops =
       | New_array { index; count } ->
           u32 bytes index;
           u32 bytes count
-      | Index_array | Store_index | Array_length | Push_array | Line | Return | Leave -> ()
+      | Index_array | Store_index | Array_length | Push_array | Fail_unless_same_length | Line | Return | Leave -> ()
       | Add n | Subtract n | Multiply n | Divide n | Negate n -> Buffer.add_char bytes (number_byte n)
       | Remainder w | To_f64 w -> Buffer.add_char bytes (type_byte w)
       | Sqrt | Round_to_i64 -> ()
@@ -472,18 +475,19 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
         | Store_index -> if depth >= 3 then Some (Falls (depth - 3)) else None
         | Array_length -> if depth >= 1 then Some (Falls depth) else None
         | Push_array -> if depth >= 2 then Some (Falls (depth - 2)) else None
-        | Add (Integer_number (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) | F64_number)
-        | Subtract (Integer_number (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) | F64_number)
-        | Multiply (Integer_number (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) | F64_number)
-        | Divide (Integer_number (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) | F64_number)
+        | Fail_unless_same_length -> if depth >= 2 then Some (Falls (depth - 2)) else None
+        | Add (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar)
+        | Subtract (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar)
+        | Multiply (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar)
+        | Divide (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar)
         | Remainder (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) ->
             if depth >= 2 then Some (Falls (depth - 1)) else None
         | Sqrt | Round_to_i64 | To_f64 (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)
-        | Negate (Integer_number (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) | F64_number) ->
+        | Negate (Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar) ->
             if depth >= 1 then Some (Falls depth) else None
         | Print
             {
-              number = Integer_number (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64) | F64_number;
+              number = Check.Some_scalar (Check.Integer_scalar (Check.U8 | Check.U32 | Check.I32 | Check.U64 | Check.I64)) | Check.Some_scalar Check.F64_scalar;
               ending = Check.Newline | Check.Same_line;
             } ->
             if depth >= 1 then Some (Falls (depth - 1)) else None
@@ -563,6 +567,7 @@ let read bytes =
       | Some Op_store_index -> ops (i + 1) stop (Store_index :: acc)
       | Some Op_array_length -> ops (i + 1) stop (Array_length :: acc)
       | Some Op_push_array -> ops (i + 1) stop (Push_array :: acc)
+      | Some Op_fail_unless_same_length -> ops (i + 1) stop (Fail_unless_same_length :: acc)
       | Some Op_add -> numbered (fun n -> Add n)
       | Some Op_print -> (
           match (numbered_at (i + 1), ended_at (i + 2)) with
@@ -698,7 +703,7 @@ let f64_holds relation a b =
   | Check.Not_equal -> x <> y
 
 let holds number relation a b =
-  match number with Integer_number integer -> integer_holds integer relation a b | F64_number -> f64_holds relation a b
+  match number with Check.Some_scalar (Check.Integer_scalar integer) -> integer_holds integer relation a b | Check.Some_scalar Check.F64_scalar -> f64_holds relation a b
 
 exception Expect_failure of string
 
@@ -753,7 +758,7 @@ let text integer value =
   | Check.Unsigned -> Printf.sprintf "%Lu" value
   | Check.Signed -> Int64.to_string value
 
-let shown number value = match number with Integer_number integer -> text integer value | F64_number -> Check.f64_text value
+let shown number value = match number with Check.Some_scalar (Check.Integer_scalar integer) -> text integer value | Check.Some_scalar Check.F64_scalar -> Check.f64_text value
 
 let f64 operation a b = Int64.bits_of_float (operation (Int64.float_of_bits a) (Int64.float_of_bits b))
 
@@ -843,20 +848,26 @@ let execute { functions; main; globals; arrays } =
             Growable.push (entry reference) value;
             stack
         | [ _ ] | [] -> stuck ())
-    | Add (Integer_number integer) -> binary stack (add integer)
-    | Subtract (Integer_number integer) -> binary stack (subtract integer)
-    | Multiply (Integer_number integer) -> binary stack (multiply integer)
-    | Divide (Integer_number integer) -> binary stack (quotient integer)
-    | Add F64_number -> binary stack (f64 ( +. ))
-    | Subtract F64_number -> binary stack (f64 ( -. ))
-    | Multiply F64_number -> binary stack (f64 ( *. ))
-    | Divide F64_number -> binary stack (f64 ( /. ))
+    | Fail_unless_same_length -> (
+        match stack with
+        | recorded :: now :: stack ->
+            if Int64.equal now recorded then stack
+            else failwith "kava_vm: a range loop's fixed-lengths claim is broken: a listed array's length changed inside the loop"
+        | [ _ ] | [] -> stuck ())
+    | Add (Check.Some_scalar (Check.Integer_scalar integer)) -> binary stack (add integer)
+    | Subtract (Check.Some_scalar (Check.Integer_scalar integer)) -> binary stack (subtract integer)
+    | Multiply (Check.Some_scalar (Check.Integer_scalar integer)) -> binary stack (multiply integer)
+    | Divide (Check.Some_scalar (Check.Integer_scalar integer)) -> binary stack (quotient integer)
+    | Add (Check.Some_scalar Check.F64_scalar) -> binary stack (f64 ( +. ))
+    | Subtract (Check.Some_scalar Check.F64_scalar) -> binary stack (f64 ( -. ))
+    | Multiply (Check.Some_scalar Check.F64_scalar) -> binary stack (f64 ( *. ))
+    | Divide (Check.Some_scalar Check.F64_scalar) -> binary stack (f64 ( /. ))
     | Remainder integer -> binary stack (remainder integer)
     | Sqrt -> ( match stack with value :: stack -> Int64.bits_of_float (Float.sqrt (Int64.float_of_bits value)) :: stack | [] -> stuck ())
     | To_f64 integer -> ( match stack with value :: stack -> to_f64 integer value :: stack | [] -> stuck ())
     | Round_to_i64 -> ( match stack with value :: stack -> nearest_i64 value :: stack | [] -> stuck ())
-    | Negate (Integer_number integer) -> ( match stack with value :: stack -> subtract integer 0L value :: stack | [] -> stuck ())
-    | Negate F64_number -> ( match stack with value :: stack -> Int64.logxor value Int64.min_int :: stack | [] -> stuck ())
+    | Negate (Check.Some_scalar (Check.Integer_scalar integer)) -> ( match stack with value :: stack -> subtract integer 0L value :: stack | [] -> stuck ())
+    | Negate (Check.Some_scalar Check.F64_scalar) -> ( match stack with value :: stack -> Int64.logxor value Int64.min_int :: stack | [] -> stuck ())
     | Print { number; ending } -> (
         match stack with
         | value :: stack ->

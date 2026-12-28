@@ -28,6 +28,7 @@ procedure Print_signed_newline(value: Int64);
 procedure Print_unsigned(value: Int64);
 procedure Print_unsigned_newline(value: Int64);
 procedure Size_array_table(count: Int64);
+procedure Size_f64_limbs(count: Int64);
 procedure Make_array(reference: Int64; const items: array of Int64; const text: AnsiString; status: LongInt);
 function Index(reference, at: Int64; const text: AnsiString; status: LongInt): Int64;
 procedure Assign_index(reference, at, value: Int64; const text: AnsiString; status: LongInt);
@@ -73,6 +74,7 @@ type
 var
   depth: Int64;
   arrays: array of Elements;
+  limbs: array of LongInt;
 
 const
   capacity = High(SizeInt) div (2 * SizeOf(Int64));
@@ -238,6 +240,11 @@ end;
 procedure Size_array_table(count: Int64);
 begin
   SetLength(arrays, count);
+end;
+
+procedure Size_f64_limbs(count: Int64);
+begin
+  SetLength(limbs, count);
 end;
 
 procedure Make_array(reference: Int64; const items: array of Int64; const text: AnsiString; status: LongInt);
@@ -457,7 +464,6 @@ var
   biased, power, used, k, i, factor, carry, v, count, exponent, magnitude: LongInt;
   fraction, mantissa: Int64;
   sign, digits, piece: AnsiString;
-  limbs: array[0..199] of LongInt;
   kept: array[0..16] of LongInt;
   up, sticky, overflowed: Boolean;
 

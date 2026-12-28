@@ -190,32 +190,44 @@ let f64_text bits =
     ^ (if magnitude < 10 then "0" else "")
     ^ string_of_int magnitude
 
+module Frame_slot : sig
+  type t
+
+  val make : int -> t
+  val index : t -> int
+end = struct
+  type t = int
+
+  let make index = index
+  let index slot = slot
+end
+
 module Local : sig
   type 'k t
 
   val make : int -> 'k scalar -> 'k t
-  val index : 'k t -> int
+  val frame_slot : 'k t -> Frame_slot.t
   val scalar : 'k t -> 'k scalar
 end = struct
-  type 'k t = { index : int; scalar : 'k scalar }
+  type 'k t = { frame_slot : Frame_slot.t; scalar : 'k scalar }
 
-  let make index scalar = { index; scalar }
-  let index { index; scalar = _ } = index
-  let scalar { index = _; scalar } = scalar
+  let make index scalar = { frame_slot = Frame_slot.make index; scalar }
+  let frame_slot { frame_slot; scalar = _ } = frame_slot
+  let scalar { frame_slot = _; scalar } = scalar
 end
 
 module Array_local : sig
   type 'k t
 
   val make : int -> 'k scalar -> 'k t
-  val index : 'k t -> int
+  val frame_slot : 'k t -> Frame_slot.t
   val scalar : 'k t -> 'k scalar
 end = struct
-  type 'k t = { index : int; scalar : 'k scalar }
+  type 'k t = { frame_slot : Frame_slot.t; scalar : 'k scalar }
 
-  let make index scalar = { index; scalar }
-  let index { index; scalar = _ } = index
-  let scalar { index = _; scalar } = scalar
+  let make index scalar = { frame_slot = Frame_slot.make index; scalar }
+  let frame_slot { frame_slot; scalar = _ } = frame_slot
+  let scalar { frame_slot = _; scalar } = scalar
 end
 
 type parameter = Scalar_parameter : 'k Local.t -> parameter | Array_parameter : 'k Array_local.t -> parameter
@@ -277,13 +289,16 @@ let held_scalar = function
   | Local_held local -> Array_local.scalar local
   | Global_held global -> Array_global.scalar global
 
+let array_local_slot local = Frame_slot.index (Array_local.frame_slot local)
+let local_slot local = Frame_slot.index (Local.frame_slot local)
+
 let same_held : type a b. a held -> b held -> (a, b) same option =
  fun found want ->
   match same_scalar (held_scalar found) (held_scalar want) with
   | None -> None
   | Some Same -> (
       match (found, want) with
-      | Local_held f, Local_held w -> if Array_local.index f = Array_local.index w then Some Same else None
+      | Local_held f, Local_held w -> if array_local_slot f = array_local_slot w then Some Same else None
       | Global_held f, Global_held w -> if Array_global.index f = Array_global.index w then Some Same else None
       | Local_held _, Global_held _ | Global_held _, Local_held _ -> None)
 
@@ -380,6 +395,7 @@ type 'returns looped = Bind_each of store | Each of 'returns step
 
 type lengths = Lengths_may_change | Lengths_fixed of some_held list
 type guard = Unguarded | Guarded_by of Guard.t
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list }
 
 type 'returns statement =
   | Bind of store
@@ -1377,7 +1393,7 @@ module Walk_block_to_list_every_local_it_assigns = struct
   let walk statements = List.fold_left statement [] statements
 end
 
-let local_index = function Some_local local -> Local.index local
+let local_index = function Some_local local -> Frame_slot.index (Local.frame_slot local)
 
 let assigned lets assigns =
   let reassigned (_, local) = List.exists (fun l -> local_index l = local_index local) assigns in
@@ -1483,7 +1499,7 @@ end
 
 let by_counter counter index =
   match index with
-  | Operand (Read l) -> Local.index l = Local.index counter
+  | Operand (Read l) -> local_slot l = local_slot counter
   | Operand (Constant _ | Read_global _ | Length _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _ | Negate _ | Chosen _) | Binary _ -> false
 
 module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof = struct
@@ -1646,6 +1662,16 @@ end
 
 let guarded_loop ~limit guard body =
   (guard_condition limit guard, Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter.walk (Guard.counter guard) (Guard.held guard) body)
+
+let range_loop ~counter ~limit ~lo ~hi body =
+  let one = match Local.scalar counter with Integer_scalar integer -> value_of integer 1L in
+  let step = Each (Assign { local = counter; value = Arithmetic (Binary (Add, Operand (Read counter), Operand (Constant one))) }) in
+  {
+    set_counter = Store { local = counter; init = Arithmetic lo };
+    set_limit = Store { local = limit; init = Arithmetic hi };
+    condition = Compare (Less, Operand (Read counter), Operand (Read limit));
+    body = (if looped_returns body then body else body @ [ step ]);
+  }
 
 let proof_of counter lo hi =
   match (lo, hi) with

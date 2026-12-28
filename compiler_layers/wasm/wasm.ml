@@ -202,8 +202,11 @@ let binary a integer (operator : Check.integer_valued Check.operator) =
   in
   [ Local_set b; Local_set a ] @ body @ [ Local_get result ]
 
+let slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
+let array_slot local = Check.Frame_slot.index (Check.Array_local.frame_slot local)
+
 let reference = function
-  | Check.Local_held local -> [ Local_get (Check.Array_local.index local) ]
+  | Check.Local_held local -> [ Local_get (array_slot local) ]
   | Check.Global_held global -> [ Array_reference (Check.Array_global.index global) ]
 
 let address held = reference held @ [ I32_wrap_i64 ]
@@ -271,13 +274,13 @@ let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand
       @ nearest @ f64 0x43E0000000000000L @ [ F64_lt; I32_and; I32_eqz; Trap_if Check.No_nearest_i64 ]
       @ nearest @ [ I64_trunc_f64_s ]
   | Check.Sqrt argument -> expr h a argument @ [ F64_reinterpret_i64; F64_sqrt; I64_reinterpret_f64 ]
-  | Check.Read local -> [ Local_get (Check.Local.index local) ]
+  | Check.Read local -> [ Local_get (slot local) ]
   | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
   | Check.Call { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
   | Check.Index { held; index } -> arithmetic h a index @ [ Local_set a ] @ within held a @ element h held a @ [ loaded held 0 ]
   | Check.Index_proved proof ->
       let held = Check.Proof.held proof in
-      element h held (Check.Local.index (Check.Proof.counter proof)) @ [ loaded held 0 ]
+      element h held (slot (Check.Proof.counter proof)) @ [ loaded held 0 ]
   | Check.Length held -> address held @ [ I64_load length_at ]
   | Check.Chosen { condition; chosen; otherwise } -> expr h a (Check.Choose { condition; chosen; otherwise })
 
@@ -342,7 +345,7 @@ and test integer relation =
   | Check.Signed, Check.Greater_equal -> I64_ge_s
   | Check.Unsigned, Check.Greater_equal -> I64_ge_u
 
-let store h a local value = expr h a value @ [ Local_set (Check.Local.index local) ]
+let store h a local value = expr h a value @ [ Local_set (slot local) ]
 
 let printer : type k. k Check.scalar -> channel -> routine =
  fun scalar channel ->
@@ -390,7 +393,7 @@ let rec step returning messages h a = function
       let held = Check.Proof.held proof in
       expr h a value
       @ [ Local_set (a + 1) ]
-      @ element h held (Check.Local.index (Check.Proof.counter proof))
+      @ element h held (slot (Check.Proof.counter proof))
       @ [ Local_get (a + 1); stored (held_width held) 0 ]
   | Check.Push { held; value } -> expr h a value @ reference held @ [ Call (Own (Array_push (held_width held))) ]
   | Check.Expect { at; relation; actual; expected } ->
@@ -413,24 +416,25 @@ let looped returning messages h a = function
   | Check.Bind_each (Check.Store { local; init }) -> store h a local init
   | Check.Each s -> step returning messages h a s
 
-let statement returning messages a = function
+let rec statement returning messages a = function
   | Check.Bind (Check.Store { local; init }) -> store [] a local init
   | Check.Step s -> step returning messages [] a s
   | Check.While { condition; body } ->
       [ Loop (comparison [] a condition @ [ when_true (List.concat_map (looped returning messages [] a) body @ [ Br 1 ]) ]) ]
   | Check.Range { counter = counter_local; limit = limit_local; lo; hi; body; lengths; guard } ->
-      let counter = Check.Local.index counter_local and limit = Check.Local.index limit_local in
+      let { Check.set_counter; set_limit; condition; body = _ } = Check.range_loop ~counter:counter_local ~limit:limit_local ~lo ~hi body in
+      let counter = slot counter_local in
       let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
       let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) fixed in
-      let integer = match Check.arithmetic_scalar lo with Check.Integer_scalar integer -> integer in
       let loop body =
         [ Loop
-            ([ Local_get counter; Local_get limit; test integer Check.Less ]
+            (comparison h a condition
             @ [ when_true
                   (List.concat_map (looped returning messages h a) body
                   @ [ Local_get counter; I64_const 1L; I64_add; Local_set counter; Br 1 ]) ]) ]
       in
-      arithmetic [] a lo @ [ Local_set counter ] @ arithmetic [] a hi @ [ Local_set limit ]
+      statement returning messages a (Check.Bind set_counter)
+      @ statement returning messages a (Check.Bind set_limit)
       @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) h
       @ (match guard with
         | Check.Unguarded -> loop body

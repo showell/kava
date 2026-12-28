@@ -207,10 +207,10 @@ let scalar_load : type k. k Check.scalar -> load = function
   | Check.Integer_scalar integer -> integer_load integer
   | Check.F64_scalar -> Eight_bytes
 
-let slot local = Slot (Check.Local.index local)
+let slot local = Slot (Check.Frame_slot.index (Check.Local.frame_slot local))
 
 let reference reg = function
-  | Check.Local_held local -> Load (reg, Slot (Check.Array_local.index local))
+  | Check.Local_held local -> Load (reg, Slot (Check.Frame_slot.index (Check.Array_local.frame_slot local)))
   | Check.Global_held global -> Lea_array (reg, Check.Array_global.index global)
 
 let held_width : type k. k Check.held -> width =
@@ -587,7 +587,7 @@ let looped returning h next = function
   | Check.Bind_each (Check.Store { local; init }) -> store h next local init
   | Check.Each s -> step returning h next s
 
-let statement base returning next = function
+let rec statement base returning next = function
   | Check.Bind (Check.Store { local; init }) -> store [] next local init
   | Check.Step s -> step returning [] next s
   | Check.While { condition; body } ->
@@ -601,21 +601,21 @@ let statement base returning next = function
         next )
   | Check.Range { counter; limit; lo; hi; body; lengths; guard } ->
       let k = next in
-      let integer = match Check.arithmetic_scalar lo with Check.Integer_scalar integer -> integer in
-      let from, next = arithmetic [] (next + 1) lo in
-      let upto, next = arithmetic [] next hi in
+      let { Check.set_counter; set_limit; condition; body = _ } = Check.range_loop ~counter ~limit ~lo ~hi body in
+      let from, next = statement base returning (next + 1) (Check.Bind set_counter) in
+      let upto, next = statement base returning next (Check.Bind set_limit) in
       let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
       let h = List.mapi (fun j held -> (held, Slot (base + j))) fixed in
       let loop_code k body next =
+        let test, next = unless h next condition (Loop_exit k) in
         let body, next = in_order (looped returning h) next body in
-        ( [ Here (Loop_top k); Load (Rax, slot counter); Load (Rcx, slot limit); Cmp (Rax, Rcx);
-            Jump (holding integer Check.Greater_equal, Loop_exit k) ]
+        ( [ Here (Loop_top k) ] @ test
           @ body
           @ [ Load (Rax, slot counter); Inc Rax; Store (slot counter, Rax); Jump (Always, Loop_top k); Here (Loop_exit k) ],
           next )
       in
       let setup =
-        [ Here (Loop_region k) ] @ from @ [ Store (slot counter, Rax) ] @ upto @ [ Store (slot limit, Rax) ]
+        [ Here (Loop_region k) ] @ from @ upto
         @ List.concat_map
             (fun (found, s) ->
               match found with Check.Some_held held -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ])
@@ -871,7 +871,7 @@ let registers code =
 
 let parameter_slot = function
   | Check.Scalar_parameter local -> slot local
-  | Check.Array_parameter local -> Slot (Check.Array_local.index local)
+  | Check.Array_parameter local -> Slot (Check.Frame_slot.index (Check.Array_local.frame_slot local))
 
 let kava_function f =
   let parameters = Check.function_parameters f in

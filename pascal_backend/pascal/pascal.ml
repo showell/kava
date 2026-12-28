@@ -1,6 +1,5 @@
 type slot = Local of int | Global of int | Temporary of int
 type value = Slot of slot | Bits of Int64.t
-type number = Integer_number of Check.integer | F64_number
 
 type computed =
   | Copy of value
@@ -14,13 +13,13 @@ type computed =
   | Rounded_to_i64 of value
   | Sqrt of value
 
-type condition = { number : number; relation : Check.relation; left : value; right : value }
+type condition = { number : Check.some_scalar; relation : Check.relation; left : value; right : value }
 
 type statement =
   | Set of { slot : slot; computed : computed }
   | If of { condition : condition; chosen : statement list; otherwise : statement list }
   | While of { test : statement list; condition : condition; body : statement list }
-  | Print of { number : number; ending : Check.ending; value : value }
+  | Print of { number : Check.some_scalar; ending : Check.ending; value : value }
   | Draw_line of { x1 : value; y1 : value; x2 : value; y2 : value }
   | Fail_unless of { at : Check.position; condition : condition }
   | Run of { func : int; arguments : value list }
@@ -52,10 +51,6 @@ let temporary counter =
 
 let integer_of : Check.integer_valued Check.scalar -> Check.integer = function Check.Integer_scalar integer -> integer
 
-let number_of : type k. k Check.scalar -> number = function
-  | Check.Integer_scalar integer -> Integer_number integer
-  | Check.F64_scalar -> F64_number
-
 let binary : type k. k Check.operator -> k Check.scalar -> value -> value -> computed =
  fun operator scalar left right ->
   match scalar with
@@ -73,8 +68,11 @@ let left_to_right lower items =
       (before @ more, values @ [ value ]))
     ([], []) items
 
+let local_slot local = Local (Check.Frame_slot.index (Check.Local.frame_slot local))
+let array_slot local = Local (Check.Frame_slot.index (Check.Array_local.frame_slot local))
+
 let reference = function
-  | Check.Local_held local -> Slot (Local (Check.Array_local.index local))
+  | Check.Local_held local -> Slot (array_slot local)
   | Check.Global_held global -> Bits (Int64.of_int (Check.Array_global.index global))
 
 let rec operand : type k. temporaries -> k Check.operand -> statement list * value =
@@ -90,7 +88,7 @@ let rec operand : type k. temporaries -> k Check.operand -> statement list * val
   | Check.Rounded_to_i64 argument ->
       let before, value = expr counter argument in
       into counter before (Rounded_to_i64 value)
-  | Check.Read local -> ([], Slot (Local (Check.Local.index local)))
+  | Check.Read local -> ([], Slot (local_slot local))
   | Check.Read_global global -> ([], Slot (Global (Check.Global.index global)))
   | Check.Call { func; arguments } ->
       let before, values = argument_values counter arguments in
@@ -99,7 +97,7 @@ let rec operand : type k. temporaries -> k Check.operand -> statement list * val
       let before, i = arithmetic counter index in
       into counter before (Index { reference = reference held; index = i })
   | Check.Index_proved proof ->
-      into counter [] (Index { reference = reference (Check.Proof.held proof); index = Slot (Local (Check.Local.index (Check.Proof.counter proof))) })
+      into counter [] (Index { reference = reference (Check.Proof.held proof); index = Slot (local_slot (Check.Proof.counter proof)) })
   | Check.Length held -> into counter [] (Length (reference held))
   | Check.Widened { argument; wider = _ } -> expr counter argument
   | Check.Negate negated ->
@@ -154,7 +152,7 @@ and comparison counter = function
       let before_left, l = arithmetic counter left in
       let before_right, r = arithmetic counter right in
       ( before_left @ before_right,
-        { number = number_of (Check.arithmetic_scalar left); relation; left = l; right = r } )
+        { number = Check.Some_scalar (Check.arithmetic_scalar left); relation; left = l; right = r } )
 
 let assigned counter slot value =
   let before, v = expr counter value in
@@ -162,7 +160,7 @@ let assigned counter slot value =
 
 let rec step counter returning = function
   | Check.Print { ending; value } ->
-      let number = number_of (Check.expr_scalar value) in
+      let number = Check.Some_scalar (Check.expr_scalar value) in
       let before, v = expr counter value in
       before @ [ Print { number; ending; value = v } ]
   | Check.Draw_line { x1; y1; x2; y2 } ->
@@ -171,7 +169,7 @@ let rec step counter returning = function
       let before_x2, x2 = expr counter x2 in
       let before_y2, y2 = expr counter y2 in
       before_x1 @ before_y1 @ before_x2 @ before_y2 @ [ Draw_line { x1; y1; x2; y2 } ]
-  | Check.Assign { local; value } -> assigned counter (Local (Check.Local.index local)) value
+  | Check.Assign { local; value } -> assigned counter (local_slot local) value
   | Check.Assign_index { held; index; value } ->
       let before_index, i = arithmetic counter index in
       let before_value, v = expr counter value in
@@ -182,14 +180,14 @@ let rec step counter returning = function
       @ [ Assign_index
             {
               reference = reference (Check.Proof.held proof);
-              index = Slot (Local (Check.Local.index (Check.Proof.counter proof)));
+              index = Slot (local_slot (Check.Proof.counter proof));
               value = v;
             } ]
   | Check.Push { held; value } ->
       let before, v = expr counter value in
       before @ [ Push { reference = reference held; value = v } ]
   | Check.Expect { at; relation; actual; expected } ->
-      let number = number_of (Check.arithmetic_scalar actual) in
+      let number = Check.Some_scalar (Check.arithmetic_scalar actual) in
       let before_actual, a = arithmetic counter actual in
       let before_expected, e = arithmetic counter expected in
       before_actual @ before_expected @ [ Fail_unless { at; condition = { number; relation; left = a; right = e } } ]
@@ -208,25 +206,20 @@ let rec step counter returning = function
   | Check.Return r -> returning r
 
 let looped counter returning = function
-  | Check.Bind_each (Check.Store { local; init }) -> assigned counter (Local (Check.Local.index local)) init
+  | Check.Bind_each (Check.Store { local; init }) -> assigned counter (local_slot local) init
   | Check.Each s -> step counter returning s
 
-let statement counter returning = function
-  | Check.Bind (Check.Store { local; init }) -> assigned counter (Local (Check.Local.index local)) init
+let rec statement counter returning = function
+  | Check.Bind (Check.Store { local; init }) -> assigned counter (local_slot local) init
   | Check.Step s -> step counter returning s
   | Check.While { condition; body } ->
       let test, condition = comparison counter condition in
       [ While { test; condition; body = List.concat_map (looped counter returning) body } ]
   | Check.Range { counter = c; limit; lo; hi; body; lengths = _; guard = _ } ->
-      let integer = integer_of (Check.arithmetic_scalar lo) in
-      let c = Local (Check.Local.index c) in
-      let limit = Local (Check.Local.index limit) in
-      let before_lo, l = arithmetic counter lo in
-      let before_hi, h = arithmetic counter hi in
-      let body = List.concat_map (looped counter returning) body in
-      let step = Set { slot = c; computed = Integer_arithmetic { operation = Check.Add; integer; left = Slot c; right = Bits 1L } } in
-      before_lo @ [ Set { slot = c; computed = Copy l } ] @ before_hi @ [ Set { slot = limit; computed = Copy h } ]
-      @ [ While { test = []; condition = { number = Integer_number integer; relation = Check.Less; left = Slot c; right = Slot limit }; body = body @ [ step ] } ]
+      let { Check.set_counter; set_limit; condition; body } = Check.range_loop ~counter:c ~limit ~lo ~hi body in
+      statement counter returning (Check.Bind set_counter)
+      @ statement counter returning (Check.Bind set_limit)
+      @ statement counter returning (Check.While { condition; body })
 
 let never (n : Check.nothing) = match n with _ -> .
 
@@ -298,7 +291,7 @@ let operator_name : type k. k Check.operator -> string = function
   | Check.Remainder -> "Remainder"
 
 let signedness_name integer = match Check.signedness integer with Check.Signed -> "signed" | Check.Unsigned -> "unsigned"
-let number_name = function Integer_number integer -> signedness_name integer | F64_number -> "f64"
+let number_name = function Check.Some_scalar (Check.Integer_scalar integer) -> signedness_name integer | Check.Some_scalar Check.F64_scalar -> "f64"
 
 let computed_text = function
   | Copy v -> value_text v
@@ -341,8 +334,8 @@ let condition_text { number; relation; left; right } =
   let operands = [ value_text left; value_text right ] in
   let kind =
     match (relation, number) with
-    | (Check.Equal | Check.Not_equal), Integer_number _ -> "integer"
-    | (Check.Less | Check.Less_equal | Check.Greater | Check.Greater_equal), Integer_number _ | (Check.Less | Check.Less_equal | Check.Greater | Check.Greater_equal | Check.Equal | Check.Not_equal), F64_number -> number_name number
+    | (Check.Equal | Check.Not_equal), Check.Some_scalar (Check.Integer_scalar _) -> "integer"
+    | (Check.Less | Check.Less_equal | Check.Greater | Check.Greater_equal), Check.Some_scalar (Check.Integer_scalar _) | (Check.Less | Check.Less_equal | Check.Greater | Check.Greater_equal | Check.Equal | Check.Not_equal), Check.Some_scalar Check.F64_scalar -> number_name number
   in
   call (relation_name relation ^ "_" ^ kind) operands
 
@@ -415,7 +408,9 @@ let encode { globals; functions; main_locals; main_temporaries; arrays; main } =
     @ [ "" ]
     @ List.concat_map definition functions
     @ declarations (names "l" 0 main_locals @ names "t" 0 main_temporaries)
-    @ [ "begin"; "  " ^ call "Size_array_table" [ string_of_int arrays ] ^ ";" ]
+    @ [ "begin";
+        "  " ^ call "Size_array_table" [ string_of_int arrays ] ^ ";";
+        "  " ^ call "Size_f64_limbs" [ string_of_int Check.limbs_of_any_f64 ] ^ ";" ]
     @ List.concat_map (statement_lines "  ") main
     @ [ "end."; "" ])
 
