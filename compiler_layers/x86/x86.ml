@@ -96,6 +96,7 @@ type instr =
   | Add of reg * reg
   | Sub of reg * reg
   | Imul of reg * reg
+  | Imul_imm of reg * int
   | Cmov of condition * reg * reg
   | Add32 of reg * reg
   | Sub32 of reg * reg
@@ -152,7 +153,7 @@ type instr =
   | Save_home of slot * home_register
   | Restore_home of home_register * slot
 
-type right_side = Into_rcx of instr list | Through_rax
+type right_side = Into_rcx of instr list | Immediate of int | Through_rax
 
 type _ leaf =
   | Constant_leaf : Check.value -> Check.integer_valued leaf
@@ -233,6 +234,16 @@ let elements h held =
   | Some s -> ([], Hoisted s)
   | None -> ([ reference Rdx held ], Behind_header Rdx)
 
+let within_32_bits bits = if Int64.compare bits (-2147483648L) >= 0 && Int64.compare bits 2147483647L <= 0 then Some (Int64.to_int bits) else None
+
+let immediate_leaf : type k. k leaf -> int option = function
+  | Constant_leaf value -> within_32_bits (Check.value_bits value)
+  | F64_constant_leaf _ -> None
+  | Read_leaf _ -> None
+  | Global_leaf _ -> None
+  | Length_leaf _ -> None
+  | Proved_leaf _ -> None
+
 let leaf : type k. reg -> (Check.some_held * slot) list -> k leaf -> instr list =
  fun into h -> function
   | Constant_leaf value -> [ Mov_imm (into, Check.value_bits value) ]
@@ -309,20 +320,22 @@ and right_side : type k. (Check.some_held * slot) list -> k Check.arithmetic -> 
   | Check.Binary _ -> Through_rax
   | Check.Operand o -> (
       match shape o with
-      | Leaf found -> Into_rcx (leaf Rcx h found)
+      | Leaf found -> ( match immediate_leaf found with Some n -> Immediate n | None -> Into_rcx (leaf Rcx h found))
       | Widened_from (Check.Arithmetic argument) -> right_side h argument
       | Called _ | Converted_from _ | Widened_from (Check.Choose _) | Chosen_from _ | Rounded_from _ | Negated_from _ | Rooted _ -> Through_rax
       | Indexed { held; index } -> (
+          let loaded index_code =
+            Into_rcx (index_code @ within Rcx held @ [ load_element Rcx (elements_after_within h held) Rcx held ])
+          in
           match right_side h index with
-          | Into_rcx code ->
-              Into_rcx
-                (code @ within Rcx held
-                @ [ load_element Rcx (elements_after_within h held) Rcx held ])
+          | Into_rcx code -> loaded code
+          | Immediate n -> loaded [ Mov_imm (Rcx, Int64.of_int n) ]
           | Through_rax -> Through_rax))
 
 and pair next left side right =
   match side with
   | Into_rcx code -> (left @ code, next)
+  | Immediate n -> (left @ [ Mov_imm (Rcx, Int64.of_int n) ], next)
   | Through_rax ->
       let code, next = right next in
       (left @ [ Push Rax ] @ code @ [ Mov (Rcx, Rax); Pop Rax ], next)
@@ -358,8 +371,12 @@ and arithmetic : type k. (Check.some_held * slot) list -> int -> k Check.arithme
       | Check.Integer_scalar integer ->
           let k = next in
           let left, next = arithmetic h (next + 1) left in
-          let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
-          (code @ binary k integer (operator : Check.integer_valued Check.operator), next)
+          let side = right_side h right in
+          (match (side, immediate_binary integer (operator : Check.integer_valued Check.operator)) with
+          | Immediate n, Some applied -> (left @ applied n, next)
+          | (Immediate _ | Into_rcx _ | Through_rax), (Some _ | None) ->
+              let code, next = pair next left side (fun next -> arithmetic h next right) in
+              (code @ binary k integer (operator : Check.integer_valued Check.operator), next))
       | Check.F64_scalar ->
           let left, next = arithmetic h next left in
           let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
@@ -367,6 +384,23 @@ and arithmetic : type k. (Check.some_held * slot) list -> int -> k Check.arithme
             @ [ Movq_to_xmm (Xmm0, Rax); Movq_to_xmm (Xmm1, Rcx);
                 f64_binary (operator : Check.f64_valued Check.operator) Xmm0 Xmm1; Movq_from_xmm (Rax, Xmm0) ],
             next ))
+
+and immediate_binary integer operator =
+  let overflow = Check.Overflow integer in
+  match (integer, operator) with
+  | Check.I64, Check.Add -> Some (fun n -> [ Add_imm (Rax, n); Trap_if (Overflow, overflow) ])
+  | Check.I64, Check.Subtract -> Some (fun n -> [ Sub_imm (Rax, n); Trap_if (Overflow, overflow) ])
+  | Check.I64, Check.Multiply -> Some (fun n -> [ Imul_imm (Rax, n); Trap_if (Overflow, overflow) ])
+  | Check.I64, (Check.Divide | Check.Remainder)
+  | (Check.U8 | Check.U32 | Check.I32 | Check.U64), (Check.Add | Check.Subtract | Check.Multiply | Check.Divide | Check.Remainder) ->
+      None
+
+and compared next left side right =
+  match side with
+  | Immediate n -> (left @ [ Cmp_imm (Rax, n) ], next)
+  | Into_rcx _ | Through_rax ->
+      let code, next = pair next left side right in
+      (code @ [ Cmp (Rax, Rcx) ], next)
 
 and f64_binary operator a b =
   match operator with
@@ -443,9 +477,8 @@ and moved :
     instr list * int =
  fun h next integer relation left right chosen otherwise ->
   let left, next = arithmetic h next left in
-  let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
-  ( code @ [ Cmp (Rax, Rcx); Mov_imm (Rax, otherwise); Mov_imm (Rdx, chosen); Cmov (holding integer relation, Rax, Rdx) ],
-    next )
+  let code, next = compared next left (right_side h right) (fun next -> arithmetic h next right) in
+  (code @ [ Mov_imm (Rax, otherwise); Mov_imm (Rdx, chosen); Cmov (holding integer relation, Rax, Rdx) ], next)
 
 and branch k test chosen otherwise =
   test @ chosen @ [ Jump (Always, Joined k); Here (Otherwise k) ] @ otherwise @ [ Here (Joined k) ]
@@ -456,8 +489,8 @@ and unless h next condition label =
       match Check.arithmetic_scalar left with
       | Check.Integer_scalar integer ->
           let left, next = arithmetic h next left in
-          let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
-          (code @ [ Cmp (Rax, Rcx); Jump (holding integer (negated relation), label) ], next)
+          let code, next = compared next left (right_side h right) (fun next -> arithmetic h next right) in
+          (code @ [ Jump (holding integer (negated relation), label) ], next)
       | Check.F64_scalar ->
           let j = next in
           let left, next = arithmetic h (next + 1) left in
@@ -832,7 +865,7 @@ let homes code =
         (span, heat, entered, (s, span, heat) :: found)
     | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
   | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
-  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
+  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
@@ -874,7 +907,7 @@ let homed held i =
       match List.assoc_opt s held with Some home -> Store_element { l with elements = Hoisted_home home } | None -> i)
   | Here _ | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
   | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
-  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
+  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
@@ -1141,6 +1174,12 @@ let rec instruction i =
             byte (code - 0x40);
             byte (0xc0 lor (number dst lsl 3) lor number src);
             None)
+    | Imul_imm (reg, n) ->
+        byte rex_w;
+        byte 0x69;
+        byte (0xc0 lor (number reg lsl 3) lor number reg);
+        int32 n;
+        None
     | Add_imm (reg, n) ->
         immediate 0 reg n;
         None
@@ -1369,7 +1408,7 @@ let rec instruction i =
 
 let here = function
   | Here label -> Some label
-  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
