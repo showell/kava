@@ -6,6 +6,7 @@
 --   shale quality_assurance/brief.shale role=implementer column=pascal note=PATH pattern=COMMIT
 --   shale quality_assurance/brief.shale role=types_review column=pascal note=PATH slots=PATH
 --   shale quality_assurance/brief.shale role=diff_review column=pascal slots=PATH
+--   shale quality_assurance/brief.shale role=task column=random_programs task=PATH
 --
 -- note= and slots= are Shale paths (essays:notes/x.note, scratch:...); the
 -- brief names their real paths. It writes _build/briefs/<column>.<role>.md and
@@ -14,11 +15,12 @@
 -- implementer gets "The implementer", a reviewer "The review brief". The note
 -- is the column's types note; slots is the session's filled slots (the
 -- program, the standing calls applied, what to read first, known unknowns,
--- out of scope), written for this column. Nothing about the box is copied
+-- out of scope), written for this column. role=task is work outside a
+-- column (a tool, a recipe, a lint): the preamble, then the task file whole. Nothing about the box is copied
 -- here: the brief names the docs that hold it.
 
 const WHO = "brief.shale"
-const ROLES = {implementer = "## The implementer", types_review = "## The review brief", diff_review = "## The review brief"}
+const ROLES = {implementer = "## The implementer", types_review = "## The review brief", diff_review = "## The review brief", task = ""}
 
 function brief_fail(what)
   fail(WHO .. ": " .. what)
@@ -42,8 +44,10 @@ if re_find(column, "^[a-z0-9_]+$") == nil then brief_fail("column= names the col
 
 local note = arg("note", "")
 local slots = arg("slots", "")
-if role ~= "diff_review" and note == "" then brief_fail(role .. " needs note=, the column's types note") end
-if role ~= "implementer" and slots == "" then brief_fail(role .. " needs slots=, the session's filled slots") end
+local task = arg("task", "")
+if role == "task" and (task == "" or not exists(task)) then brief_fail("task needs task=, an existing file saying the work") end
+if role ~= "diff_review" and role ~= "task" and note == "" then brief_fail(role .. " needs note=, the column's types note") end
+if (role == "types_review" or role == "diff_review") and slots == "" then brief_fail(role .. " needs slots=, the session's filled slots") end
 local pattern = arg("pattern", "")
 if role == "implementer" and pattern == "" then brief_fail("implementer needs pattern=, the commit WORKING calls the last column's worked pattern") end
 if note ~= "" and not exists(note) then brief_fail("note= " .. note .. " does not exist") end
@@ -53,14 +57,17 @@ local kava = real(".")
 local parts = {}
 push(parts, "# Brief: " .. column .. ", " .. role .. "\n")
 push(parts, "You are working on kava, a small compiler in OCaml at " .. kava .. ". Read " .. kava .. "/WORKING.md first, then " .. kava .. "/README.md and " .. kava .. "/INFLUENCES.md. All shell work on this box goes through Shale (a hook refuses anything else): read " .. real("repos:shale/README.md") .. " and " .. real("repos:shale/docs/SHALE-AGENTS.md") .. " before your first command, and prefer the Read and Grep tools for reading code. The gate's header, " .. kava .. "/quality_assurance/gate.shale, says how kava is built and checked.\n")
-if role == "implementer" then
+push(parts, "Two habits, learned from earlier briefs: before naming a new file, read the naming rules and lints of the repo it goes in (its README says where they are); and run every command you hand back exactly as you write it, so the reader can paste it.\n")
+if role == "task" then
+  push(parts, read(task))
+elseif role == "implementer" then
   push(parts, "Your contract is the types note: " .. real(note) .. ". What it doesn't name isn't built. The worked pattern to read first is commit " .. pattern .. " (git show " .. pattern .. ", through Shale).\n")
 elseif role == "types_review" then
   push(parts, "This is the types review. Its input is the types note: " .. real(note) .. ". Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program.\n")
 else
   push(parts, "This is the diff review. Its input is the uncommitted diff in " .. kava .. " (git diff, and git status for new files, through Shale). Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program: check each expected output by reading its program.\n")
 end
-push(parts, section(read("WORKING.md"), ROLES[role]))
+if role ~= "task" then push(parts, section(read("WORKING.md"), ROLES[role])) end
 if slots ~= "" then
   push(parts, "\n## This column's slots, filled by the session\n\n" .. read(slots))
 end
