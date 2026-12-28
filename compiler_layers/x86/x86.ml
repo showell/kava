@@ -172,7 +172,7 @@ type _ shape =
   | Negated_from : 'k Check.arithmetic -> 'k shape
   | Rooted : Check.f64_valued Check.expr -> Check.f64_valued shape
   | Chosen_from : { condition : Check.comparison; chosen : 'k Check.expr; otherwise : 'k Check.expr } -> 'k shape
-type region = Function_wide | Within of int
+type region = Function_wide | Within of int * region
 
 type entry = Main | Entry of callee
 type program = { blocks : (entry * instr list) list; messages : string list; globals : int; arrays : room list }
@@ -515,18 +515,21 @@ let store h next local value =
   let code, next = expr h next value in
   (code @ [ Store (slot local, Rax) ], next)
 
+let initialized h next (Check.Store { local; init }) = store h next local init
+
 let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
 let stream_fd = function Stdout -> 1L | Stderr -> 2L
 let stream_of = function Out _ -> Stdout | Diagnostic -> Stderr
 let write_text stream text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd stream); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
 
-let rec step returning h next = function
+let rec step base returning h next = function
   | Check.If { condition; chosen; otherwise } ->
       let k = next in
       let test, next = unless h (next + 1) condition (Otherwise k) in
-      let chosen, next = in_order (step returning h) next chosen in
-      let otherwise, next = in_order (step returning h) next otherwise in
+      let chosen, next = in_order (step base returning h) next chosen in
+      let otherwise, next = in_order (step base returning h) next otherwise in
       (branch k test chosen otherwise, next)
+  | Check.Loop found -> loop base returning h next found
   | Check.Run { func; arguments } -> invoke h next (Check.Func.index func) arguments
   | Check.Return r -> returning h next r
   | Check.Print { ending; value } ->
@@ -585,17 +588,15 @@ let rec step returning h next = function
         @ [ Here (Passed k) ],
         next )
 
-let looped returning h next = function
-  | Check.Bind_each (Check.Store { local; init }) -> store h next local init
-  | Check.Each s -> step returning h next s
+and looped base returning h next = function
+  | Check.Bind_each found -> initialized h next found
+  | Check.Each s -> step base returning h next s
 
-let rec statement base returning next = function
-  | Check.Bind (Check.Store { local; init }) -> store [] next local init
-  | Check.Step s -> step returning [] next s
+and loop base returning enclosing next = function
   | Check.While { condition; body } ->
       let k = next in
-      let test, next = unless [] (next + 1) condition (Loop_exit k) in
-      let body, next = in_order (looped returning []) next body in
+      let test, next = unless enclosing (next + 1) condition (Loop_exit k) in
+      let body, next = in_order (looped base returning enclosing) next body in
       ( [ Here (Loop_region k); Here (Loop_top k) ]
         @ test
         @ body
@@ -604,13 +605,19 @@ let rec statement base returning next = function
   | Check.Range { counter; limit; lo; hi; body; lengths; guard } ->
       let k = next in
       let { Check.set_counter; set_limit; condition; body = _ } = Check.range_loop ~counter ~limit ~lo ~hi body in
-      let from, next = statement base returning (next + 1) (Check.Bind set_counter) in
-      let upto, next = statement base returning next (Check.Bind set_limit) in
-      let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
-      let h = List.mapi (fun j held -> (held, Slot (base + j))) fixed in
+      let from, next = initialized enclosing (next + 1) set_counter in
+      let upto, next = initialized enclosing next set_limit in
+      let hoisting, h =
+        match lengths with
+        | Check.Lengths_may_change -> ([], [])
+        | Check.Lengths_fixed indexed ->
+            let h = List.mapi (fun j held -> (held, Slot (base + j))) indexed in
+            (h, h)
+        | Check.Lengths_fixed_outside -> ([], enclosing)
+      in
       let loop_code k body next =
         let test, next = unless h next condition (Loop_exit k) in
-        let body, next = in_order (looped returning h) next body in
+        let body, next = in_order (looped base returning h) next body in
         ( [ Here (Loop_top k) ] @ test
           @ body
           @ [ Load (Rax, slot counter); Inc Rax; Store (slot counter, Rax); Jump (Always, Loop_top k); Here (Loop_exit k) ],
@@ -621,7 +628,7 @@ let rec statement base returning next = function
         @ List.concat_map
             (fun (found, s) ->
               match found with Check.Some_held held -> [ reference Rdx held; Load_memory (Rdx, Elements_at Rdx); Store (s, Rdx) ])
-            h
+            hoisting
       in
       (match guard with
       | Check.Unguarded ->
@@ -636,6 +643,10 @@ let rec statement base returning next = function
           let slow, next = loop_code slow_k body (next + 1) in
           ( setup @ test @ fast @ [ Jump (Always, Joined j); Here (Otherwise j); Here (Loop_region k) ] @ slow @ [ Here (Joined j) ],
             next ))
+
+let statement base returning next = function
+  | Check.Bind found -> initialized [] next found
+  | Check.Step s -> step base returning [] next s
 
 let never _ _ (n : Check.nothing) = match n with _ -> .
 
@@ -799,23 +810,26 @@ let trap_routine trap = write_text Stderr (Check.trap_text trap) @ exit_with (Ch
 
 let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
 
-let conflicts a b =
-  match (a, b) with
-  | Function_wide, (Function_wide | Within _) | Within _, Function_wide -> true
-  | Within j, Within k -> j = k
+let rec encloses outer inner =
+  outer = inner || match inner with Within (_, around) -> encloses outer around | Function_wide -> false
+
+let conflicts a b = encloses a b || encloses b a
+
+let rec common a b = if encloses a b then a else match a with Within (_, around) -> common around b | Function_wide -> Function_wide
 
 let homes code =
-  let touched (span, heat, found) i =
+  let touched (span, heat, entered, found) i =
     match i with
-    | Here (Loop_region k) -> (Within k, heat, found)
-    | Here (Loop_top _) -> (span, 16, found)
-    | Here (Loop_exit _) -> (Function_wide, 1, found)
+    | Here (Loop_region k) -> (Within (k, span), heat, (span, heat) :: entered, found)
+    | Here (Loop_top _) -> (span, 16 * (match entered with (_, outside) :: _ -> outside | [] -> 1), entered, found)
+    | Here (Loop_exit _) -> (
+        match entered with (around, outside) :: rest -> (around, outside, rest, found) | [] -> (Function_wide, 1, [], found))
     | Here
         ( Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _
         | Unhalved _ | Converted _ | Printed _ | Epilogue ) ->
-        (span, heat, found)
+        (span, heat, entered, found)
     | Load (_, s) | Store (s, _) | Load_element { elements = Hoisted s; _ } | Store_element { elements = Hoisted s; _ } ->
-        (span, heat, (s, span, heat) :: found)
+        (span, heat, entered, (s, span, heat) :: found)
     | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
   | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
   | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
@@ -823,16 +837,16 @@ let homes code =
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
   | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
-        (span, heat, found)
+        (span, heat, entered, found)
   in
-  let _, _, found = List.fold_left touched (Function_wide, 1, []) code in
+  let _, _, _, found = List.fold_left touched (Function_wide, 1, [], []) code in
   let weighed s =
     let mine = List.filter (fun (t, _, _) -> t = s) found in
     let weight = List.fold_left (fun total (_, _, heat) -> total + heat) 0 mine in
     let region =
-      match List.sort_uniq compare (List.map (fun (_, span, _) -> span) mine) with
-      | [ Within k ] -> Within k
-      | [] | [ Function_wide ] | _ :: _ :: _ -> Function_wide
+      match List.map (fun (_, span, _) -> span) mine with
+      | [] -> Function_wide
+      | first :: rest -> List.fold_left common first rest
     in
     (s, weight, region)
   in

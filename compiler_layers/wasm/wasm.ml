@@ -346,6 +346,7 @@ and test integer relation =
   | Check.Unsigned, Check.Greater_equal -> I64_ge_u
 
 let store h a local value = expr h a value @ [ Local_set (slot local) ]
+let initialized h a (Check.Store { local; init }) = store h a local init
 
 let printer : type k. k Check.scalar -> channel -> routine =
  fun scalar channel ->
@@ -370,6 +371,7 @@ let rec step returning messages h a = function
       @ [ If (List.concat_map (step returning messages h a) chosen, List.concat_map (step returning messages h a) otherwise) ]
   | Check.Run { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
   | Check.Return r -> returning h a r
+  | Check.Loop found -> loop returning messages h a found
   | Check.Print { ending; value } -> expr h a value @ [ Call (Own (printer (Check.expr_scalar value) (Out ending))) ]
   | Check.Draw_line { x1; y1; x2; y2 } ->
       let shown ending = [ Call (Own (Print_f64 (Out ending))) ] in
@@ -412,35 +414,43 @@ let rec step returning messages h a = function
             (List.concat_map piece (Check.expect_message at relation)
             @ [ I32_const (Int32.of_int Check.failure_status); Call (Host Proc_exit) ]) ]
 
-let looped returning messages h a = function
-  | Check.Bind_each (Check.Store { local; init }) -> store h a local init
+and looped returning messages h a = function
+  | Check.Bind_each found -> initialized h a found
   | Check.Each s -> step returning messages h a s
 
-let rec statement returning messages a = function
-  | Check.Bind (Check.Store { local; init }) -> store [] a local init
-  | Check.Step s -> step returning messages [] a s
+and loop returning messages enclosing a = function
   | Check.While { condition; body } ->
-      [ Loop (comparison [] a condition @ [ when_true (List.concat_map (looped returning messages [] a) body @ [ Br 1 ]) ]) ]
+      [ Loop (comparison enclosing a condition @ [ when_true (List.concat_map (looped returning messages enclosing a) body @ [ Br 1 ]) ]) ]
   | Check.Range { counter = counter_local; limit = limit_local; lo; hi; body; lengths; guard } ->
       let { Check.set_counter; set_limit; condition; body = _ } = Check.range_loop ~counter:counter_local ~limit:limit_local ~lo ~hi body in
       let counter = slot counter_local in
-      let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
-      let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) fixed in
-      let loop body =
+      let hoisting, h =
+        match lengths with
+        | Check.Lengths_may_change -> ([], [])
+        | Check.Lengths_fixed indexed ->
+            let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) indexed in
+            (h, h)
+        | Check.Lengths_fixed_outside -> ([], enclosing)
+      in
+      let lowered body =
         [ Loop
             (comparison h a condition
             @ [ when_true
                   (List.concat_map (looped returning messages h a) body
                   @ [ Local_get counter; I64_const 1L; I64_add; Local_set counter; Br 1 ]) ]) ]
       in
-      statement returning messages a (Check.Bind set_counter)
-      @ statement returning messages a (Check.Bind set_limit)
-      @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) h
+      initialized enclosing a set_counter
+      @ initialized enclosing a set_limit
+      @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) hoisting
       @ (match guard with
-        | Check.Unguarded -> loop body
+        | Check.Unguarded -> lowered body
         | Check.Guarded_by guard ->
             let holds, fast = Check.guarded_loop ~limit:limit_local guard body in
-            comparison [] a holds @ [ If (loop fast, loop body) ])
+            comparison [] a holds @ [ If (lowered fast, lowered body) ])
+
+let statement returning messages a = function
+  | Check.Bind found -> initialized [] a found
+  | Check.Step s -> step returning messages [] a s
 
 let pointer_locals most = List.init most (fun _ -> I32)
 

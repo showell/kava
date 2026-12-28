@@ -144,6 +144,10 @@ and comparison = Compare : relation * 'k arithmetic * 'k arithmetic -> compariso
 
 type nothing = |
 
+type store = Store : { local : 'k Local.t; init : 'k expr } -> store
+type lengths = Lengths_may_change | Lengths_fixed of some_held list | Lengths_fixed_outside
+type guard = Unguarded | Guarded_by of Guard.t
+
 type ending = Newline | Same_line
 
 val endings : ending list
@@ -159,19 +163,9 @@ type 'returns step =
   | If : { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list } -> 'returns step
   | Run : { func : unit Func.t; arguments : argument list } -> 'returns step
   | Return : 'returns -> 'returns step
-
-type piece = Text of string | Got | Expected
-
-type store = Store : { local : 'k Local.t; init : 'k expr } -> store
-type 'returns looped = Bind_each of store | Each of 'returns step
-
-type lengths = Lengths_may_change | Lengths_fixed of some_held list
-type guard = Unguarded | Guarded_by of Guard.t
-type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list }
-
-type 'returns statement =
-  | Bind of store
-  | Step of 'returns step
+  | Loop : 'returns loop -> 'returns step
+and 'returns looped = Bind_each of store | Each of 'returns step
+and 'returns loop =
   | While of { condition : comparison; body : 'returns looped list }
   | Range of {
       counter : integer_valued Local.t;
@@ -182,6 +176,12 @@ type 'returns statement =
       lengths : lengths;
       guard : guard;
     }
+
+type piece = Text of string | Got | Expected
+
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list }
+
+type 'returns statement = Bind of store | Step of 'returns step
 
 type func =
   | Valued : { id : 'k scalar Func.t; body : 'k expr statement list } -> func

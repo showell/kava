@@ -331,10 +331,52 @@ end
 -- loop's body: consts and steps) or "if" (a branch: steps alone). A while
 -- loop's bound is a const the generator chose, its counter a let only its
 -- last line assigns; a range runs over an array's length or two small consts.
+-- A loop inside a loop or a branch, up to three loops deep, binds no let or
+-- const before it: a range runs over an array's length, and a while counts
+-- to 2 on a let declared before the outermost loop (ctx.inner holds those
+-- not in use), set to 0 just before it.
 function gen_st(g, sc, ctx, level, depth)
+  if level ~= "block" and ctx.loops < 3 and gen_chance(g, 12) then
+    local arrays = gen_arrays(sc, "")
+    if #ctx.inner > 0 and (#arrays == 0 or gen_chance(g, 50)) then
+      local v = pop(ctx.inner)
+      v.assigned = true
+      gen_emit(g, depth, v.name .. " = 0;")
+      gen_emit(g, depth, "while (" .. v.name .. " < 2) {")
+      ctx.loops = ctx.loops + 1
+      local body = gen_copied(sc)
+      for k = 1, 1 + gen_rnd(g, 3) do gen_st(g, body, ctx, "loop", depth + 1) end
+      ctx.loops = ctx.loops - 1
+      gen_emit(g, depth + 1, v.name .. " = " .. v.name .. " + 1;")
+      gen_emit(g, depth, "}")
+      push(ctx.inner, v)
+      return nil
+    end
+    if #arrays > 0 then
+      local a = gen_pick(g, arrays)
+      local i = gen_name(g, "k")
+      local counter = gen_entry(i, "i64", "counter")
+      counter.over = a.name
+      gen_emit(g, depth, "for (const " .. i .. " of range(0, " .. a.name .. ".length)) {")
+      ctx.loops = ctx.loops + 1
+      local body = gen_copied(sc)
+      push(body, counter)
+      for k = 1, 1 + gen_rnd(g, 3) do gen_st(g, body, ctx, "loop", depth + 1) end
+      ctx.loops = ctx.loops - 1
+      gen_emit(g, depth, "}")
+      return nil
+    end
+  end
   local r = gen_rnd(g, 100)
   if level == "loop" then r = 24 + gen_rnd(g, 76) end
   if level == "if" then r = 32 + gen_rnd(g, 68) end
+  if level == "block" and r < 16 and gen_chance(g, 50) then
+    local v = gen_entry(gen_name(g, "v"), "i64", "inner")
+    v.assigned = false
+    gen_emit(g, depth, "let " .. v.name .. ": i64 = 0;")
+    push(ctx.lets, v)
+    push(ctx.inner, v)
+  end
   if level == "block" and r < 8 then
     local ty = gen_pick(g, SCALARS)
     local w = gen_name(g, "w")
@@ -355,7 +397,9 @@ function gen_st(g, sc, ctx, level, depth)
     push(sc, gen_entry(w, ty, "counter"))
     gen_emit(g, depth, "while (" .. w .. " < " .. m .. ") {")
     local body = gen_copied(sc)
+    ctx.loops = ctx.loops + 1
     for k = 1, 1 + gen_rnd(g, 3) do gen_st(g, body, ctx, "loop", depth + 1) end
+    ctx.loops = ctx.loops - 1
     gen_emit(g, depth + 1, w .. " = " .. w .. " + " .. one .. ";")
     gen_emit(g, depth, "}")
     return nil
@@ -387,7 +431,9 @@ function gen_st(g, sc, ctx, level, depth)
     end
     local body = gen_copied(sc)
     push(body, counter)
+    ctx.loops = ctx.loops + 1
     for k = 1, 1 + gen_rnd(g, 3) do gen_st(g, body, ctx, "loop", depth + 1) end
+    ctx.loops = ctx.loops - 1
     gen_emit(g, depth, "}")
     return nil
   end
@@ -529,7 +575,7 @@ function gen_function(g, globals)
     if e.array then push(texts, p .. ": " .. e.ty .. "[]") else push(texts, p .. ": " .. e.ty) end
   end
   gen_emit(g, 0, "function " .. name .. "(" .. join(texts, ", ") .. "): " .. f.ret .. " {")
-  local ctx = {ret = f.ret, lets = {}, ifs = 0}
+  local ctx = {ret = f.ret, lets = {}, ifs = 0, loops = 0, inner = {}}
   if recursive then
     gen_emit(g, 1, "if (" .. names[1] .. " == 0) {")
     gen_return(g, sc, ctx, 2)
@@ -582,7 +628,7 @@ function gen_program(seed, k)
   end
   for n = 1, gen_rnd(g, 5) do gen_function(g, globals) end
   local sc = gen_copied(globals)
-  local ctx = {ret = "", lets = {}, ifs = 0}
+  local ctx = {ret = "", lets = {}, ifs = 0, loops = 0, inner = {}}
   for n = 1, 4 + gen_rnd(g, 10) do gen_st(g, sc, ctx, "block", 0) end
   gen_finish_lets(g, sc, ctx, 0)
   for f in g.funcs do

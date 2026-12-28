@@ -121,8 +121,9 @@ and comparison = function
   | Check.Compare (relation, left, right) -> (Check.Some_scalar (Check.arithmetic_scalar left), relation, arithmetic left @ arithmetic right)
 
 let store local value = expr value @ [ Store (slot local) ]
+let initialized (Check.Store { local; init }) = store local init
 
-let rec step returning = function
+let rec step base enclosing returning = function
   | Check.If { condition; chosen; otherwise } ->
       let number, relation, test = comparison condition in
       test
@@ -130,8 +131,8 @@ let rec step returning = function
             {
               number;
               relation;
-              chosen = List.concat_map (step returning) chosen;
-              otherwise = List.concat_map (step returning) otherwise;
+              chosen = List.concat_map (step base enclosing returning) chosen;
+              otherwise = List.concat_map (step base enclosing returning) otherwise;
             } ]
   | Check.Print { ending; value } -> (
       expr value @ [ Print { number = Check.Some_scalar (Check.expr_scalar value); ending } ])
@@ -146,37 +147,47 @@ let rec step returning = function
       @ [ Expect { number = Check.Some_scalar (Check.arithmetic_scalar actual); relation; at } ]
   | Check.Run { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
   | Check.Return r -> returning r
+  | Check.Loop found -> loop base enclosing returning found
 
-let looped returning = function
-  | Check.Bind_each (Check.Store { local; init }) -> store local init
-  | Check.Each s -> step returning s
+and looped base enclosing returning = function
+  | Check.Bind_each found -> initialized found
+  | Check.Each s -> step base enclosing returning s
 
-let while_loop returning lengths_checked condition body =
+and while_loop base enclosing returning lengths_checked condition body =
   let number, relation, test = comparison condition in
-  [ While { number; relation; test = lengths_checked @ test; body = List.concat_map (looped returning) body } ]
+  [ While { number; relation; test = lengths_checked @ test; body = List.concat_map (looped base enclosing returning) body } ]
 
-let rec statement base returning = function
-  | Check.Bind (Check.Store { local; init }) -> store local init
-  | Check.Step s -> step returning s
-  | Check.While { condition; body } -> while_loop returning [] condition body
+and loop base enclosing returning = function
+  | Check.While { condition; body } -> while_loop base enclosing returning [] condition body
   | Check.Range { counter; limit; lo; hi; body; lengths; guard } -> (
-      let fixed = match lengths with Check.Lengths_may_change -> [] | Check.Lengths_fixed indexed -> indexed in
-      let lengths_at ops = List.concat (List.mapi (fun k found -> match found with Check.Some_held held -> reference held @ [ Array_length ] @ ops (base + k)) fixed) in
-      let recorded = lengths_at (fun s -> [ Store s ]) in
-      let lengths_checked = lengths_at (fun s -> [ Load s; Fail_unless_same_length ]) in
+      let recording, fixed =
+        match lengths with
+        | Check.Lengths_may_change -> ([], [])
+        | Check.Lengths_fixed indexed -> (indexed, indexed)
+        | Check.Lengths_fixed_outside -> ([], enclosing)
+      in
+      let lengths_at arrays ops =
+        List.concat (List.mapi (fun k found -> match found with Check.Some_held held -> reference held @ [ Array_length ] @ ops (base + k)) arrays)
+      in
+      let recorded = lengths_at recording (fun s -> [ Store s ]) in
+      let lengths_checked = lengths_at fixed (fun s -> [ Load s; Fail_unless_same_length ]) in
       let range body = Check.range_loop ~counter ~limit ~lo ~hi body in
-      let loop { Check.set_counter = _; set_limit = _; condition; body } = while_loop returning lengths_checked condition body in
+      let lowered { Check.set_counter = _; set_limit = _; condition; body } = while_loop base fixed returning lengths_checked condition body in
       let checked = range body in
-      statement base returning (Check.Bind checked.Check.set_counter)
-      @ statement base returning (Check.Bind checked.Check.set_limit)
+      initialized checked.Check.set_counter
+      @ initialized checked.Check.set_limit
       @ recorded
       @
       match guard with
-      | Check.Unguarded -> loop checked
+      | Check.Unguarded -> lowered checked
       | Check.Guarded_by guard ->
           let holds, fast = Check.guarded_loop ~limit guard body in
           let number, relation, test = comparison holds in
-          test @ [ Choose { number; relation; chosen = loop (range fast); otherwise = loop checked } ])
+          test @ [ Choose { number; relation; chosen = lowered (range fast); otherwise = lowered checked } ])
+
+let statement base returning = function
+  | Check.Bind found -> initialized found
+  | Check.Step s -> step base [] returning s
 
 let returned value = expr value @ [ Return ]
 let left () = [ Leave ]

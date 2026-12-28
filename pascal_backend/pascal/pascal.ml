@@ -158,6 +158,8 @@ let assigned counter slot value =
   let before, v = expr counter value in
   before @ [ Set { slot; computed = Copy v } ]
 
+let initialized counter (Check.Store { local; init }) = assigned counter (local_slot local) init
+
 let rec step counter returning = function
   | Check.Print { ending; value } ->
       let number = Check.Some_scalar (Check.expr_scalar value) in
@@ -204,22 +206,25 @@ let rec step counter returning = function
       let before, values = argument_values counter arguments in
       before @ [ Run { func = Check.Func.index func; arguments = values } ]
   | Check.Return r -> returning r
+  | Check.Loop found -> loop counter returning found
 
-let looped counter returning = function
-  | Check.Bind_each (Check.Store { local; init }) -> assigned counter (local_slot local) init
+and looped counter returning = function
+  | Check.Bind_each found -> initialized counter found
   | Check.Each s -> step counter returning s
 
-let rec statement counter returning = function
-  | Check.Bind (Check.Store { local; init }) -> assigned counter (local_slot local) init
-  | Check.Step s -> step counter returning s
+and loop counter returning = function
   | Check.While { condition; body } ->
       let test, condition = comparison counter condition in
       [ While { test; condition; body = List.concat_map (looped counter returning) body } ]
   | Check.Range { counter = c; limit; lo; hi; body; lengths = _; guard = _ } ->
       let { Check.set_counter; set_limit; condition; body } = Check.range_loop ~counter:c ~limit ~lo ~hi body in
-      statement counter returning (Check.Bind set_counter)
-      @ statement counter returning (Check.Bind set_limit)
-      @ statement counter returning (Check.While { condition; body })
+      initialized counter set_counter
+      @ initialized counter set_limit
+      @ loop counter returning (Check.While { condition; body })
+
+let statement counter returning = function
+  | Check.Bind found -> initialized counter found
+  | Check.Step s -> step counter returning s
 
 let never (n : Check.nothing) = match n with _ -> .
 
