@@ -16,6 +16,33 @@
 -- to the separate streams to be good unix citizens. So I am arguing that
 -- shale itself should combine the streams."), so a trapping program's .trap
 -- is held as the line after its .out.
+--
+-- Its last checks but the playground's hold that every case the compiler can
+-- end in is exercised by some program. They run as a script of their own,
+-- quality_assurance/cases_exercised.shale, whose arena holds OCaml's trees
+-- apart from this run's, and each reads the compiler through OCaml's own
+-- parser (ocaml_tree), so a comment or a string elsewhere never counts:
+--
+-- 1. Every constructor of Lex.refusal, Parse.refusal and Check.refusal has
+--    its text in some kava_programs/*/*.refused. Its text is the string
+--    literals in its case of its layer's refusal_text. A literal that is
+--    Printf.sprintf's format has holes, its conversions (%s, %d), and is read
+--    as the fixed fragments between them, which must appear in the .refused
+--    in order, each after the one before: a hole is any text. A literal
+--    joined with ^ is one fragment. Every literal of a case must appear so
+--    in one .refused, each looked for from the file's start, since the order
+--    of a case's literals in the source need not be the order of their text
+--    in the message. What a hole stands for (a name, a type, a token's text)
+--    comes from a helper and is not checked; the fragments around it are.
+-- 2. Every constructor of Check.trap has its trap_text, read the same way,
+--    in some .trap, but those cases_exercised.shale's UNTESTED_TRAPS names,
+--    each with why no program can be its test.
+-- 3. Every VM opcode is in some program's VM code: `kava_vm opcodes` reads
+--    each .kvm this gate wrote with the VM's own decoder and prints the byte
+--    of each opcode they hold, and vm.ml's opcode_byte, read as written
+--    ('\NNN'), names the opcode of each byte. An opcode in a branch no run
+--    takes counts as held: the check is of the code each program lowers to,
+--    not a trace of its run.
 
 use("./programs.shale")
 
@@ -174,6 +201,7 @@ function held(what, r, code, wanted)
   return nil
 end
 
+local vm_codes = {}
 for stem in programs do
   local source = stem .. ".kava"
   if has_key(have, stem .. ".tokens") then
@@ -191,6 +219,7 @@ for stem in programs do
     local wanted = expected.text
     local code = expected.code
     local vm = OUT .. "/" .. name .. ".kvm"
+    push(vm_codes, vm)
     local wasm = OUT .. "/" .. name .. ".wasm"
     local x86 = OUT .. "/" .. name .. ".x86"
     held(source .. " to vm", kava({"vm", source, vm}), 0, "")
@@ -208,6 +237,16 @@ for stem in programs do
 end
 ok("every program held to its oracles on vm, wasm, x86 and the playground page")
 if #keys(REFREEZE) == 0 then ok("each benchmark's wasm and x86 held to its frozen code") end
+
+local exercised_argv = {"shale", "quality_assurance/cases_exercised.shale", "kvm=" .. join(vm_codes, ",")}
+local exercised = run(exercised_argv, {timeout_ms = 60000, tail = 40, want = "gate: every refusal, trap and VM opcode exercised, in a run with its own arena for OCaml's trees"})
+if exercised.ended ~= "exit" or exercised.code ~= 0 then
+  print(exercised.out)
+  gate_fail("some refusal, trap or VM opcode is exercised by no program (named above)")
+end
+for line in lines(exercised.out) do
+  if starts_with(line, "ok   ") then print(line) end
+end
 
 local site = run({"shale", "browser_based_playground/build.shale"}, {timeout_ms = 60000, tail = 20, want = "gate: the playground page's assembly"})
 if site.ended ~= "exit" or site.code ~= 0 then

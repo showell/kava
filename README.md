@@ -10,7 +10,7 @@ the three (`pascal_backend/`).
   lex-parse-check chain, a VM outcome's text and exit status, and the
   statuses of a refusal, an undecodable program and a misused command.
 - `command_line_tools/`: `kava`, the compiler's command, and `kava_vm`, the
-  VM's runner.
+  VM's runner (`kava_vm opcodes FILE...` lists the opcodes VM code holds).
 - `pascal_backend/`: the fourth backend, which may lag the other three: the
   layer `pascal/` (the checked record to a Pascal program), the command
   `kava_pascal/` (`kava_pascal SOURCE OUT.pas`), `kava_runtime.pas` (the
@@ -42,7 +42,9 @@ the three (`pascal_backend/`).
 - `quality_assurance/`: `gate.shale`, the one gate every commit passes:
   `shale quality_assurance/gate.shale`. Each `ok` line it prints names one
   thing it holds. `programs.shale` is what it shares with Pascal's gate: the
-  build, which programs there are and what each is held to. And
+  build, which programs there are and what each is held to.
+  `cases_exercised.shale`, which the gate runs, holds that every refusal,
+  trap and VM opcode is exercised by some program. And
   `brief.shale`, which assembles a delegated agent's brief from WORKING.md's
   implementer and review sections. And `differential_programs.shale`, run by
   hand, never by the gate: it generates well-typed programs from a seed and

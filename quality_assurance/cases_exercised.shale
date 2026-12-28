@@ -1,0 +1,239 @@
+-- quality_assurance/cases_exercised.shale: the one gate's checks that every
+-- refusal, trap and VM opcode is exercised by some program, run by the gate
+-- (quality_assurance/gate.shale, whose header says what each check holds and
+-- how) after it has written each program's VM code, named by kvm=:
+--
+--   shale quality_assurance/cases_exercised.shale kvm=_build/gate/a.kvm,_build/gate/b.kvm
+--
+-- A run of its own, so OCaml's trees fill this arena and not the gate's.
+-- budget: arena_bytes=134217728 steps=4000000
+
+const WHO = "cases_exercised.shale"
+
+function gate_fail(what)
+  fail(WHO .. ": " .. what)
+end
+
+function ok(what)
+  print("ok   " .. what)
+  return nil
+end
+
+-- The nodes of node k's subtree end at the index this gives.
+function subtree_last(nodes, k)
+  local j = k + 1
+  while j <= #nodes and nodes[j].depth > nodes[k].depth do j = j + 1 end
+  return j - 1
+end
+
+-- The top-level items of a file's tree: its types and its values bound to a
+-- `function` of cases, each by name.
+function top_items(nodes)
+  local types = {}
+  local functions = {}
+  for item in nodes[1].kids do
+    for k in nodes[item].kids do
+      local n = nodes[k]
+      if n.kind == "type_declaration" then push_at(types, n.name, k) end
+      if n.kind == "value_binding" and #n.kids == 2 and nodes[n.kids[1]].kind == "Ppat_var" and nodes[n.kids[2]].kind == "Pexp_function" then
+        push_at(functions, nodes[n.kids[1]].name, n.kids[2])
+      end
+    end
+  end
+  return {types = types, functions = functions}
+end
+
+-- The constructors of the top-level type of that name, in order.
+function type_constructors(file, name)
+  local found = get(file.items.types, name, {})
+  if #found ~= 1 then gate_fail(file.path .. " has " .. #found .. " top-level types named " .. name .. ", not one") end
+  local names = {}
+  for c in file.nodes[found[1]].kids do
+    if file.nodes[c].kind == "constructor_declaration" then push(names, file.nodes[c].name) end
+  end
+  if #names == 0 then gate_fail(file.path .. "'s type " .. name .. " has no constructors") end
+  return names
+end
+
+-- The constructors a case's pattern names at its root, through or-patterns.
+function pattern_constructors(nodes, k, into)
+  local n = nodes[k]
+  if n.kind == "Ppat_construct" then
+    local parts = split(n.name, ".")
+    push(into, parts[#parts])
+  elseif n.kind == "Ppat_or" then
+    for c in n.kids do pattern_constructors(nodes, c, into) end
+  end
+  return into
+end
+
+-- The top-level function of cases of that name, as a map from each
+-- constructor its cases name to the node indices of that case's body.
+function function_cases(file, name)
+  local found = get(file.items.functions, name, {})
+  if #found ~= 1 then gate_fail(file.path .. " has " .. #found .. " top-level functions of cases named " .. name .. ", not one") end
+  local nodes = file.nodes
+  local cases = {}
+  local now = {}
+  for c in nodes[found[1]].kids do
+    if starts_with(nodes[c].kind, "Ppat_") then
+      now = pattern_constructors(nodes, c, {})
+      if #now == 0 then gate_fail(file.path .. ":" .. nodes[c].line .. ": a case of " .. name .. " names no constructor") end
+      for ctor in now do cases[ctor] = {} end
+    else
+      for ctor in now do push(cases[ctor], c) end
+    end
+  end
+  return cases
+end
+
+-- A literal's fixed fragments: the literal whole, or a format's text
+-- between its conversions.
+function fragments(path, text, is_format)
+  if not is_format then return {text} end
+  if find(text, "%%") ~= nil then gate_fail(path .. ": the format " .. text .. " holds %%, which the hole reader doesn't read") end
+  local found = {}
+  local from = 1
+  for m in re_find_all(text, "%[-+ #0-9.]*[lLn]?[a-zA-Z]") do
+    push(found, sub(text, from, m.at - 1))
+    from = m.at + #m.text
+  end
+  push(found, sub(text, from))
+  return found
+end
+
+-- The string literals of a case's body, each as its fragments.
+function case_literals(file, bodies)
+  local nodes = file.nodes
+  local literals = {}
+  for b in bodies do
+    for j = b, subtree_last(nodes, b) do
+      local n = nodes[j]
+      if n.kind == "Pexp_constant" and get(n, "lit", "") == "string" and n.value ~= "" then
+        local p = nodes[n.parent]
+        local is_format = p.kind == "Pexp_apply" and #p.kids >= 2 and p.kids[2] == j and nodes[p.kids[1]].kind == "Pexp_ident" and nodes[p.kids[1]].name == "Printf.sprintf"
+        push(literals, fragments(file.path, n.value, is_format))
+      end
+    end
+  end
+  return literals
+end
+
+-- Whether every literal's fragments appear in the text in order.
+function holds_literals(text, literals)
+  for frags in literals do
+    local from = 1
+    for f in frags do
+      if f ~= "" then
+        local at = find(text, f, from)
+        if at == nil then return false end
+        from = at + #f
+      end
+    end
+  end
+  return true
+end
+
+-- Each constructor of the type whose text, by the function of cases, is in
+-- none of the oracle texts, as "path: type Constructor", but those
+-- untested names, each of which must be a constructor no oracle holds.
+function unexercised(file, type_name, text_name, oracles, untested)
+  local cases = function_cases(file, text_name)
+  local constructors = type_constructors(file, type_name)
+  for ctor in keys(untested) do
+    if not has_item(constructors, ctor) then gate_fail(ctor .. " is untested by name, but " .. file.path .. "'s " .. type_name .. " has no such constructor") end
+  end
+  local missing = {}
+  for ctor in constructors do
+    if not has_key(cases, ctor) then gate_fail(file.path .. "'s " .. text_name .. " has no case for " .. ctor) end
+    local literals = case_literals(file, cases[ctor])
+    if #literals == 0 then gate_fail(file.path .. "'s " .. text_name .. " gives " .. ctor .. " no text of its own to look for") end
+    local seen = false
+    for o in oracles do
+      if not seen and holds_literals(o, literals) then seen = true end
+    end
+    if seen and has_key(untested, ctor) then gate_fail(ctor .. " is untested by name, but some oracle holds its text: drop it from the untested") end
+    if not seen and not has_key(untested, ctor) then push(missing, file.path .. ": " .. type_name .. " " .. ctor) end
+  end
+  return missing
+end
+
+function oracle_texts(ext)
+  local texts = {}
+  for p in glob("kava_programs/*/*" .. ext) do push(texts, read(p)) end
+  if #texts == 0 then gate_fail("kava_programs/*/*" .. ext .. " matches no file; the check would check nothing") end
+  return texts
+end
+
+function none_missing(missing, what)
+  for m in missing do print("missing: " .. m) end
+  if #missing > 0 then gate_fail(what .. ": " .. join(missing, ", ")) end
+  return nil
+end
+
+function ocaml_file(path)
+  local f = ocaml_tree({path})[1]
+  if f.err ~= "" then gate_fail(path .. ": ocaml-ast read no tree: " .. f.err) end
+  return {path = path, nodes = f.nodes, items = top_items(f.nodes)}
+end
+
+-- A trap no program can be the test of, and why.
+const UNTESTED_TRAPS = {
+  Out_of_memory = "a program reaches it only by filling the machine's memory (wasm's 4 GiB, x86's brk, the VM's OCaml heap), which no fast gate can do and which differs by machine",
+}
+
+function refusals_and_traps_unexercised()
+  local refused_texts = oracle_texts(".refused")
+  local missing = {}
+  for path in {"compiler_layers/lex/lex.ml", "compiler_layers/parse/parse.ml", "compiler_layers/check/check.ml"} do
+    local file = ocaml_file(path)
+    for m in unexercised(file, "refusal", "refusal_text", refused_texts, {}) do push(missing, m) end
+    if path == "compiler_layers/check/check.ml" then
+      none_missing(missing, "refusals no .refused holds")
+      ok("every refusal in some .refused")
+      none_missing(unexercised(file, "trap", "trap_text", oracle_texts(".trap"), UNTESTED_TRAPS), "traps no .trap holds")
+      ok("every trap in some .trap")
+    end
+  end
+  return nil
+end
+
+-- vm.ml's opcodes, in order, and the opcode of each byte as opcode_byte
+-- writes it, '\NNN', by the byte's decimal value.
+function vm_opcodes()
+  local file = ocaml_file("compiler_layers/vm/vm.ml")
+  local source_lines = split(read(file.path), "\n")
+  local byte_cases = function_cases(file, "opcode_byte")
+  local opcodes = type_constructors(file, "opcode")
+  local of_byte = {}
+  for o in opcodes do
+    if not has_key(byte_cases, o) or #byte_cases[o] ~= 1 then gate_fail(file.path .. "'s opcode_byte has no one case for " .. o) end
+    local n = file.nodes[byte_cases[o][1]]
+    local written = sub(source_lines[n.line], n.column, n.end_column - 1)
+    local m = re_find(written, "^'\\\\([0-9][0-9][0-9])'$")
+    if n.kind ~= "Pexp_constant" or m == nil then gate_fail(file.path .. ":" .. n.line .. ": opcode_byte gives " .. o .. " " .. written .. ", not a '\\NNN' the gate reads") end
+    of_byte[tostring(tonumber(m.group))] = o
+  end
+  return {opcodes = opcodes, of_byte = of_byte}
+end
+
+
+const KVM = arg("kvm", "")
+if KVM == "" then gate_fail("kvm= names the VM code the gate wrote, comma-separated") end
+refusals_and_traps_unexercised()
+local vm_ops = vm_opcodes()
+local opcode_argv = {"_build/default/command_line_tools/kava_vm.exe", "opcodes"}
+for p in split(KVM, ",") do push(opcode_argv, p) end
+local listed = run(opcode_argv, {timeout_ms = 60000, whole = 4000, want = "cases_exercised: the kava VM the build just made, listing the opcodes its code holds"})
+if listed.ended ~= "exit" or listed.code ~= 0 then gate_fail("kava_vm opcodes: " .. listed.out) end
+local held_opcodes = {}
+for line in lines(listed.out) do
+  if not has_key(vm_ops.of_byte, line) then gate_fail("kava_vm opcodes printed " .. line .. ", the byte of no opcode in compiler_layers/vm/vm.ml") end
+  held_opcodes[vm_ops.of_byte[line]] = true
+end
+local missing_opcodes = {}
+for o in vm_ops.opcodes do
+  if not has_key(held_opcodes, o) then push(missing_opcodes, "compiler_layers/vm/vm.ml: opcode " .. o) end
+end
+none_missing(missing_opcodes, "opcodes no program's VM code holds")
+ok("every VM opcode in some program's VM code")

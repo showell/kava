@@ -329,6 +329,23 @@ let opcode_after = function
 let opcodes = Check.listed opcode_after Op_constant
 let byte_opcode byte = List.find_opt (fun o -> opcode_byte o = byte) opcodes
 
+let rec held_opcodes ops =
+  List.concat_map
+    (fun op ->
+      opcode op
+      ::
+      (match op with
+      | Choose { number = _; relation = _; chosen; otherwise } -> held_opcodes chosen @ held_opcodes otherwise
+      | While { number = _; relation = _; test; body } -> held_opcodes test @ held_opcodes body
+      | Constant _ | Load _ | Store _ | Load_global _ | Store_global _ | New_array _ | Index_array | Store_index | Array_length
+      | Push_array | Add _ | Subtract _ | Multiply _ | Divide _ | Remainder _ | Sqrt | To_f64 _ | Round_to_i64 | Negate _
+      | Print _ | Line | Call _ | Return | Leave | Expect _ ->
+          []))
+    ops
+
+let code_opcodes { functions; main; globals = _; arrays = _ } =
+  List.concat_map (fun { arguments = _; leaves = _; slots = _; ops } -> held_opcodes ops) (functions @ [ main ])
+
 let u32 bytes n = Buffer.add_int32_le bytes (Int32.of_int n)
 
 let rec encode_ops bytes ops =
