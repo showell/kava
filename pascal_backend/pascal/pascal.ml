@@ -1,7 +1,7 @@
-type lacking = Arrays | Range_loops | F64_values | Lines
+type lacking = F64_values | Lines
 
 let lacking_text lacking =
-  let feature = match lacking with Arrays -> "arrays" | Range_loops -> "range loops" | F64_values -> "f64 values" | Lines -> "line" in
+  let feature = match lacking with F64_values -> "f64 values" | Lines -> "line" in
   "kava_pascal: the program uses " ^ feature ^ ", which Pascal's backend lacks\n"
 
 exception Lacks of lacking
@@ -16,6 +16,8 @@ type computed =
   | Divide of { integer : Check.integer; left : value; right : value }
   | Remainder of { integer : Check.integer; left : value; right : value }
   | Call of { func : int; arguments : value list }
+  | Index of { reference : value; index : value }
+  | Length of value
 
 type condition = { integer : Check.integer; relation : Check.relation; left : value; right : value }
 
@@ -26,6 +28,9 @@ type statement =
   | Print of { integer : Check.integer; ending : Check.ending; value : value }
   | Fail_unless of { at : Check.position; condition : condition }
   | Run of { func : int; arguments : value list }
+  | Make_array of { global : int; elements : value list }
+  | Assign_index of { reference : value; index : value; value : value }
+  | Push of { reference : value; value : value }
   | Give of value
   | Leave
 
@@ -38,6 +43,7 @@ type program = {
   functions : kava_function list;
   main_locals : int;
   main_temporaries : int;
+  arrays : int;
   main : statement list;
 }
 
@@ -65,6 +71,17 @@ let into counter before computed =
   let slot = temporary counter in
   (before @ [ Set { slot; computed } ], Slot slot)
 
+let left_to_right lower items =
+  List.fold_left
+    (fun (before, values) item ->
+      let more, value = lower item in
+      (before @ more, values @ [ value ]))
+    ([], []) items
+
+let reference = function
+  | Check.Local_held local -> Slot (Local (Check.Array_local.index local))
+  | Check.Global_held global -> Bits (Int64.of_int (Check.Array_global.index global))
+
 let rec operand : type k. temporaries -> k Check.operand -> statement list * value =
  fun counter -> function
   | Check.Constant value -> ([], Bits (Check.value_bits value))
@@ -74,7 +91,12 @@ let rec operand : type k. temporaries -> k Check.operand -> statement list * val
   | Check.Call { func; arguments } ->
       let before, values = argument_values counter arguments in
       into counter before (Call { func = Check.Func.index func; arguments = values })
-  | Check.Index _ | Check.Index_proved _ | Check.Length _ -> raise (Lacks Arrays)
+  | Check.Index { held; index } ->
+      let before, i = arithmetic counter index in
+      into counter before (Index { reference = reference held; index = i })
+  | Check.Index_proved proof ->
+      into counter [] (Index { reference = reference (Check.Proof.held proof); index = Slot (Local (Check.Local.index (Check.Proof.counter proof))) })
+  | Check.Length held -> into counter [] (Length (reference held))
   | Check.Widened { argument; wider = _ } -> expr counter argument
   | Check.Negate negated ->
       let before, value = arithmetic counter negated in
@@ -83,14 +105,15 @@ let rec operand : type k. temporaries -> k Check.operand -> statement list * val
   | Check.Chosen { condition; chosen; otherwise } -> expr counter (Check.Choose { condition; chosen; otherwise })
 
 and argument_values counter arguments =
-  List.fold_left
-    (fun (before, values) argument ->
-      match argument with
-      | Check.Scalar_argument e ->
-          let more, value = expr counter e in
-          (before @ more, values @ [ value ])
-      | Check.Array_argument _ -> raise (Lacks Arrays))
-    ([], []) arguments
+  left_to_right
+    (function Check.Scalar_argument e -> expr counter e | Check.Array_argument chosen -> array_expr counter chosen)
+    arguments
+
+and array_expr : type k. temporaries -> k Check.array_expr -> statement list * value =
+ fun counter -> function
+  | Check.Held held -> ([], reference held)
+  | Check.Choose_held { condition; chosen; otherwise } ->
+      choice counter condition (fun () -> array_expr counter chosen) (fun () -> array_expr counter otherwise)
 
 and arithmetic : type k. temporaries -> k Check.arithmetic -> statement list * value =
  fun counter -> function
@@ -104,18 +127,21 @@ and expr : type k. temporaries -> k Check.expr -> statement list * value =
  fun counter -> function
   | Check.Arithmetic a -> arithmetic counter a
   | Check.Choose { condition; chosen; otherwise } ->
-      let before, condition = comparison counter condition in
-      let slot = temporary counter in
-      let before_chosen, c = expr counter chosen in
-      let before_otherwise, o = expr counter otherwise in
-      ( before
-        @ [ If
-              {
-                condition;
-                chosen = before_chosen @ [ Set { slot; computed = Copy c } ];
-                otherwise = before_otherwise @ [ Set { slot; computed = Copy o } ];
-              } ],
-        Slot slot )
+      choice counter condition (fun () -> expr counter chosen) (fun () -> expr counter otherwise)
+
+and choice counter condition chosen otherwise =
+  let before, condition = comparison counter condition in
+  let slot = temporary counter in
+  let before_chosen, c = chosen () in
+  let before_otherwise, o = otherwise () in
+  ( before
+    @ [ If
+          {
+            condition;
+            chosen = before_chosen @ [ Set { slot; computed = Copy c } ];
+            otherwise = before_otherwise @ [ Set { slot; computed = Copy o } ];
+          } ],
+    Slot slot )
 
 and comparison counter = function
   | Check.Compare (relation, left, right) ->
@@ -135,7 +161,22 @@ let rec step counter returning = function
       before @ [ Print { integer; ending; value = v } ]
   | Check.Draw_line _ -> raise (Lacks Lines)
   | Check.Assign { local; value } -> assigned counter (Local (Check.Local.index local)) value
-  | Check.Assign_index _ | Check.Assign_proved _ | Check.Push _ -> raise (Lacks Arrays)
+  | Check.Assign_index { held; index; value } ->
+      let before_index, i = arithmetic counter index in
+      let before_value, v = expr counter value in
+      before_index @ before_value @ [ Assign_index { reference = reference held; index = i; value = v } ]
+  | Check.Assign_proved { proof; value } ->
+      let before, v = expr counter value in
+      before
+      @ [ Assign_index
+            {
+              reference = reference (Check.Proof.held proof);
+              index = Slot (Local (Check.Local.index (Check.Proof.counter proof)));
+              value = v;
+            } ]
+  | Check.Push { held; value } ->
+      let before, v = expr counter value in
+      before @ [ Push { reference = reference held; value = v } ]
   | Check.Expect { at; relation; actual; expected } ->
       let integer = integer_of (Check.arithmetic_scalar actual) in
       let before_actual, a = arithmetic counter actual in
@@ -165,20 +206,29 @@ let statement counter returning = function
   | Check.While { condition; body } ->
       let test, condition = comparison counter condition in
       [ While { test; condition; body = List.concat_map (looped counter returning) body } ]
-  | Check.Range _ -> raise (Lacks Range_loops)
+  | Check.Range { counter = c; limit; lo; hi; body; lengths = _; guard = _ } ->
+      let integer = integer_of (Check.arithmetic_scalar lo) in
+      let c = Local (Check.Local.index c) in
+      let limit = Local (Check.Local.index limit) in
+      let before_lo, l = arithmetic counter lo in
+      let before_hi, h = arithmetic counter hi in
+      let body = List.concat_map (looped counter returning) body in
+      let step = Set { slot = c; computed = Trapping { operation = Add; integer; left = Slot c; right = Bits 1L } } in
+      before_lo @ [ Set { slot = c; computed = Copy l } ] @ before_hi @ [ Set { slot = limit; computed = Copy h } ]
+      @ [ While { test = []; condition = { integer; relation = Check.Less; left = Slot c; right = Slot limit }; body = body @ [ step ] } ]
 
 let never (n : Check.nothing) = match n with _ -> .
 
 let top counter = function
   | Check.Set_global { global; init } -> assigned counter (Global (Check.Global.index global)) init
-  | Check.Set_array_global _ -> raise (Lacks Arrays)
+  | Check.Set_array_global { global; elements } ->
+      let before, values = left_to_right (expr counter) elements in
+      before @ [ Make_array { global = Check.Array_global.index global; elements = values } ]
   | Check.Statement s -> statement counter never s
 
 let kava_function f =
   let counter = { next = 0 } in
-  let parameters = Check.function_parameters f in
-  List.iter (function Check.Scalar_parameter _ -> () | Check.Array_parameter _ -> raise (Lacks Arrays)) parameters;
-  let parameters = List.length parameters in
+  let parameters = List.length (Check.function_parameters f) in
   let gives, body =
     match f with
     | Check.Valued { id = _; body } ->
@@ -195,7 +245,10 @@ let lower ({ Check.functions; main } as checked) =
   let functions = List.map kava_function functions in
   let counter = { next = 0 } in
   let main = List.concat_map (top counter) main in
-  { globals = Check.main_globals checked; functions; main_locals = Check.main_locals checked; main_temporaries = counter.next; main }
+  { globals = Check.main_globals checked; functions; main_locals = Check.main_locals checked; main_temporaries = counter.next;
+    arrays = List.length (Check.main_arrays checked);
+    main;
+  }
 
 let text s =
   if s = "" then "''"
@@ -252,6 +305,8 @@ let computed_text = function
   | Remainder { integer; left; right } ->
       call ("Remainder_" ^ signedness_name integer) ([ value_text left; value_text right ] @ trap_arguments Check.Division_by_zero)
   | Call { func; arguments } -> call (func_name func) (List.map value_text arguments)
+  | Index { reference; index } -> call "Index" ([ value_text reference; value_text index ] @ trap_arguments Check.Index_out_of_bounds)
+  | Length reference -> call "Length" [ value_text reference ]
 
 let relation_text = function
   | Check.Less -> "<"
@@ -290,6 +345,14 @@ let rec statement_lines indent s =
       @ line ("  " ^ call "Diagnostic_end" [ string_of_int Check.failure_status ] ^ ";")
       @ line "end;"
   | Run { func; arguments } -> line (call (func_name func) (List.map value_text arguments) ^ ";")
+  | Make_array { global; elements } ->
+      line
+        (call "Make_array"
+           ([ string_of_int global; "[" ^ String.concat ", " (List.map value_text elements) ^ "]" ] @ trap_arguments Check.Out_of_memory)
+        ^ ";")
+  | Assign_index { reference; index; value } ->
+      line (call "Assign_index" ([ value_text reference; value_text index; value_text value ] @ trap_arguments Check.Index_out_of_bounds) ^ ";")
+  | Push { reference; value } -> line (call "Push" ([ value_text reference; value_text value ] @ trap_arguments Check.Out_of_memory) ^ ";")
   | Give v -> line "Leave_call;" @ line ("Result := " ^ value_text v ^ ";") @ line "Exit;"
   | Leave -> line "Leave_call;" @ line "Exit;"
 
@@ -304,7 +367,7 @@ let heading { index; parameters; locals = _; temporaries = _; gives; body = _ } 
   | Gives_value -> "function " ^ func_name index ^ parameters ^ ": Int64;"
   | Gives_nothing -> "procedure " ^ func_name index ^ parameters ^ ";"
 
-let encode { globals; functions; main_locals; main_temporaries; main } =
+let encode { globals; functions; main_locals; main_temporaries; arrays; main } =
   let definition f =
     [ heading f ]
     @ declarations (names "l" f.parameters f.locals @ names "t" 0 f.temporaries)
@@ -312,15 +375,14 @@ let encode { globals; functions; main_locals; main_temporaries; main } =
     @ List.concat_map (statement_lines "  ") f.body
     @ [ "end;"; "" ]
   in
-  String.concat "
-"
+  String.concat "\n"
     ([ "program kava_program;"; "{$mode objfpc}{$H+}{$Q-}{$R-}"; "uses kava_runtime;"; "" ]
     @ declarations (names "g" 0 globals)
     @ List.map (fun f -> heading f ^ " forward;") functions
     @ [ "" ]
     @ List.concat_map definition functions
     @ declarations (names "l" 0 main_locals @ names "t" 0 main_temporaries)
-    @ [ "begin" ]
+    @ [ "begin"; "  " ^ call "Size_array_table" [ string_of_int arrays ] ^ ";" ]
     @ List.concat_map (statement_lines "  ") main
     @ [ "end."; "" ])
 

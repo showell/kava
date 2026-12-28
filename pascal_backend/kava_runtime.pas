@@ -29,11 +29,27 @@ procedure Print_signed(value: Int64);
 procedure Print_signed_newline(value: Int64);
 procedure Print_unsigned(value: Int64);
 procedure Print_unsigned_newline(value: Int64);
+procedure Size_array_table(count: Int64);
+procedure Make_array(reference: Int64; const items: array of Int64; const text: AnsiString; status: LongInt);
+function Index(reference, at: Int64; const text: AnsiString; status: LongInt): Int64;
+procedure Assign_index(reference, at, value: Int64; const text: AnsiString; status: LongInt);
+procedure Push(reference, value: Int64; const text: AnsiString; status: LongInt);
+function Length(reference: Int64): Int64;
 
 implementation
 
+type
+  Elements = record
+    length: Int64;
+    items: array of Int64;
+  end;
+
 var
   depth: Int64;
+  arrays: array of Elements;
+
+const
+  capacity = High(SizeInt) div (2 * SizeOf(Int64));
 
 procedure Diagnostic_text(const text: AnsiString);
 begin
@@ -200,6 +216,57 @@ end;
 procedure Print_unsigned_newline(value: Int64);
 begin
   WriteLn(Output, QWord(value));
+end;
+
+procedure Size_array_table(count: Int64);
+begin
+  SetLength(arrays, count);
+end;
+
+procedure Make_array(reference: Int64; const items: array of Int64; const text: AnsiString; status: LongInt);
+var
+  k: Int64;
+begin
+  if System.Length(items) > capacity then Trap(text, status);
+  arrays[reference].length := System.Length(items);
+  SetLength(arrays[reference].items, System.Length(items));
+  for k := 0 to System.Length(items) - 1 do arrays[reference].items[k] := items[k];
+end;
+
+procedure Within(reference, at: Int64; const text: AnsiString; status: LongInt);
+begin
+  if QWord(at) >= QWord(arrays[reference].length) then Trap(text, status);
+end;
+
+function Index(reference, at: Int64; const text: AnsiString; status: LongInt): Int64;
+begin
+  Within(reference, at, text, status);
+  Result := arrays[reference].items[at];
+end;
+
+procedure Assign_index(reference, at, value: Int64; const text: AnsiString; status: LongInt);
+begin
+  Within(reference, at, text, status);
+  arrays[reference].items[at] := value;
+end;
+
+procedure Push(reference, value: Int64; const text: AnsiString; status: LongInt);
+var
+  held: Int64;
+begin
+  held := System.Length(arrays[reference].items);
+  if arrays[reference].length = held then begin
+    if held > capacity div 2 then Trap(text, status);
+    if held = 0 then SetLength(arrays[reference].items, 1)
+    else SetLength(arrays[reference].items, 2 * held);
+  end;
+  arrays[reference].items[arrays[reference].length] := value;
+  Inc(arrays[reference].length);
+end;
+
+function Length(reference: Int64): Int64;
+begin
+  Result := arrays[reference].length;
 end;
 
 end.
