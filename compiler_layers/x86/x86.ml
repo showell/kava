@@ -1,3 +1,21 @@
+module Imm32 : sig
+  type t
+
+  val of_int : int -> t
+  val of_bits : Int64.t -> t option
+  val to_int32 : t -> Int32.t
+  val to_int64 : t -> Int64.t
+end = struct
+  type t = Int32.t
+
+  let of_bits bits = if Int64.compare bits (-2147483648L) >= 0 && Int64.compare bits 2147483647L <= 0 then Some (Int64.to_int32 bits) else None
+  let of_int n = match of_bits (Int64.of_int n) with Some n -> n | None -> invalid_arg "Imm32.of_int: not a 32-bit immediate"
+  let to_int32 n = n
+  let to_int64 = Int64.of_int32
+end
+
+let imm = Imm32.of_int
+
 type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi | R8 | R9 | R10 | R11 | R12 | R13 | R14 | R15
 type channel = Out of Check.ending | Diagnostic
 type stream = Stdout | Stderr
@@ -97,16 +115,16 @@ type instr =
   | Add of reg * reg
   | Sub of reg * reg
   | Imul of reg * reg
-  | Imul_imm of reg * int
+  | Imul_imm of reg * Imm32.t
   | Cmov of condition * reg * reg
   | Add32 of reg * reg
   | Sub32 of reg * reg
   | Mul32 of reg
-  | Add_imm of reg * int
-  | Sub_imm of reg * int
-  | And_imm of reg * int
+  | Add_imm of reg * Imm32.t
+  | Sub_imm of reg * Imm32.t
+  | And_imm of reg * Imm32.t
   | Cmp of reg * reg
-  | Cmp_imm of reg * int
+  | Cmp_imm of reg * Imm32.t
   | Test of reg * reg
   | Zero of reg
   | Inc of reg
@@ -152,7 +170,7 @@ type instr =
 
 type context = { hoisted : (Check.some_held * slot) list; live : xmm list; target : xmm; spare : xmm list }
 
-type right_side = Into_rcx of instr list | Immediate of int | Through_rax
+type right_side = Into_rcx of instr list | Immediate of Imm32.t | Through_rax
 
 type _ leaf =
   | Constant_leaf : Check.value -> Check.integer_valued leaf
@@ -235,10 +253,9 @@ let elements h held =
   | Some s -> ([], Hoisted s)
   | None -> ([ reference Rdx held ], Behind_header Rdx)
 
-let within_32_bits bits = if Int64.compare bits (-2147483648L) >= 0 && Int64.compare bits 2147483647L <= 0 then Some (Int64.to_int bits) else None
 
-let immediate_leaf : type k. k leaf -> int option = function
-  | Constant_leaf value -> within_32_bits (Check.value_bits value)
+let immediate_leaf : type k. k leaf -> Imm32.t option = function
+  | Constant_leaf value -> Imm32.of_bits (Check.value_bits value)
   | F64_constant_leaf _ -> None
   | Read_leaf _ -> None
   | Global_leaf _ -> None
@@ -289,7 +306,7 @@ let rec operand : type k. context -> int -> k Check.operand -> instr list * int 
       match Check.expr_scalar argument with
       | Check.Integer_scalar Check.U64 ->
           ( code
-            @ [ Test (Rax, Rax); Jump (Not_negative, Unhalved k); Mov (Rcx, Rax); Shr_imm (Rax, 1); And_imm (Rcx, 1); Or (Rax, Rcx);
+            @ [ Test (Rax, Rax); Jump (Not_negative, Unhalved k); Mov (Rcx, Rax); Shr_imm (Rax, 1); And_imm (Rcx, imm 1); Or (Rax, Rcx);
                 Cvtsi2sd (Xmm0, Rax); Addsd (Xmm0, Xmm0); Jump (Always, Converted k); Here (Unhalved k); Cvtsi2sd (Xmm0, Rax);
                 Here (Converted k); Movq_from_xmm (Rax, Xmm0) ],
             next )
@@ -336,13 +353,13 @@ and right_side : type k. context -> k Check.arithmetic -> right_side =
           in
           match right_side h index with
           | Into_rcx code -> loaded code
-          | Immediate n -> loaded [ Mov_imm (Rcx, Int64.of_int n) ]
+          | Immediate n -> loaded [ Mov_imm (Rcx, Imm32.to_int64 n) ]
           | Through_rax -> Through_rax))
 
 and pair next left side right =
   match side with
   | Into_rcx code -> (left @ code, next)
-  | Immediate n -> (left @ [ Mov_imm (Rcx, Int64.of_int n) ], next)
+  | Immediate n -> (left @ [ Mov_imm (Rcx, Imm32.to_int64 n) ], next)
   | Through_rax ->
       let code, next = right next in
       (left @ [ Push Rax ] @ code @ [ Mov (Rcx, Rax); Pop Rax ], next)
@@ -367,7 +384,7 @@ and invoke h next index arguments =
     (code @ more @ [ Push Rax ], next)
   in
   let code, next = List.fold_left pushed ([], next) arguments in
-  let popped = match arguments with [] -> [] | _ :: _ -> [ Add_imm (Rsp, 8 * List.length arguments) ] in
+  let popped = match arguments with [] -> [] | _ :: _ -> [ Add_imm (Rsp, imm (8 * List.length arguments)) ] in
   let saved = List.concat_map (fun x -> [ Movq_from_xmm (Rax, x); Push Rax ]) h.live in
   let restored = List.concat_map (fun x -> [ Pop Rcx; Movq_to_xmm (x, Rcx) ]) (List.rev h.live) in
   (saved @ code @ [ Call (Defined index) ] @ popped @ restored, next)
@@ -420,7 +437,7 @@ and f64_tree : context -> int -> Check.f64_valued Check.arithmetic -> instr list
 and index_into_rcx h next index =
   match right_side h index with
   | Into_rcx code -> (code, next)
-  | Immediate n -> ([ Mov_imm (Rcx, Int64.of_int n) ], next)
+  | Immediate n -> ([ Mov_imm (Rcx, Imm32.to_int64 n) ], next)
   | Through_rax ->
       let code, next = arithmetic h next index in
       (code @ [ Mov (Rcx, Rax) ], next)
@@ -455,11 +472,11 @@ and binary k integer operator =
     [ Mov_imm (Rdx, Check.value_bits (Check.largest integer)); Cmp (Rax, Rdx); Trap_if (Greater, overflow);
       Mov_imm (Rdx, Check.value_bits (Check.least integer)); Cmp (Rax, Rdx); Trap_if (Less, overflow) ]
   in
-  let unsigned_narrow = [ Cmp_imm (Rax, Int64.to_int (Check.value_bits (Check.largest integer))); Trap_if (Above, overflow) ] in
+  let unsigned_narrow () = [ Cmp_imm (Rax, imm (Int64.to_int (Check.value_bits (Check.largest integer)))); Trap_if (Above, overflow) ] in
   let nonzero = [ Test (Rcx, Rcx); Trap_if (Equal, Check.Division_by_zero) ] in
   let signed_divide by_minus_one machine =
     nonzero
-    @ [ Cmp_imm (Rcx, -1); Jump (Not_zero, Divides k) ]
+    @ [ Cmp_imm (Rcx, imm (-1)); Jump (Not_zero, Divides k) ]
     @ by_minus_one
     @ [ Jump (Always, Divided k); Here (Divides k); Cqo; Idiv Rcx ]
     @ machine
@@ -475,9 +492,9 @@ and binary k integer operator =
   | Check.I32, Check.Add -> Add (Rax, Rcx) :: narrow
   | Check.I32, Check.Subtract -> Sub (Rax, Rcx) :: narrow
   | Check.I32, Check.Multiply -> Imul (Rax, Rcx) :: narrow
-  | Check.U8, Check.Add -> Add (Rax, Rcx) :: unsigned_narrow
-  | Check.U8, Check.Subtract -> Sub (Rax, Rcx) :: unsigned_narrow
-  | Check.U8, Check.Multiply -> Imul (Rax, Rcx) :: unsigned_narrow
+  | Check.U8, Check.Add -> Add (Rax, Rcx) :: unsigned_narrow ()
+  | Check.U8, Check.Subtract -> Sub (Rax, Rcx) :: unsigned_narrow ()
+  | Check.U8, Check.Multiply -> Imul (Rax, Rcx) :: unsigned_narrow ()
   | Check.U32, Check.Add -> [ Add32 (Rax, Rcx); Trap_if (Below, overflow) ]
   | Check.U32, Check.Subtract -> [ Sub32 (Rax, Rcx); Trap_if (Below, overflow) ]
   | Check.U32, Check.Multiply -> [ Mul32 Rcx; Trap_if (Overflow, overflow) ]
@@ -619,7 +636,7 @@ let rec step base returning h next = function
         @ between @ shown 16 Check.Same_line
         @ between @ shown 8 Check.Same_line
         @ between @ shown 0 Check.Newline
-        @ [ Add_imm (Rsp, 32) ],
+        @ [ Add_imm (Rsp, imm 32) ],
         next )
   | Check.Assign { local; value } -> store h next local value
   | Check.Assign_index { held; index; value } -> (
@@ -751,7 +768,7 @@ let top base next = function
           (List.mapi (fun j item -> (j, item)) items)
       in
       ( [ Lea_array (Rdx, k); Mov_imm (Rax, Int64.of_int length); Store_memory (Length_at Rdx, Rax);
-          Mov_imm (Rax, Int64.of_int (reserved length)); Store_memory (Capacity_at Rdx, Rax); Mov (Rax, Rdx); Add_imm (Rax, header_bytes); Store_memory (Elements_at Rdx, Rax) ]
+          Mov_imm (Rax, Int64.of_int (reserved length)); Store_memory (Capacity_at Rdx, Rax); Mov (Rax, Rdx); Add_imm (Rax, imm header_bytes); Store_memory (Elements_at Rdx, Rax) ]
         @ stored,
         next )
   | Check.Statement s -> statement base never (fresh []) next s
@@ -772,21 +789,21 @@ let digits (signedness, channel) =
     match signedness with
     | Check.Signed ->
         [ Here Digit_loop; Cqo; Idiv Rcx; Test (Rdx, Rdx); Jump (Not_negative, Digit_positive); Neg Rdx;
-          Here Digit_positive; Add_imm (Rdx, 48); Dec Rsi; Store_dl_at_rsi;
+          Here Digit_positive; Add_imm (Rdx, imm 48); Dec Rsi; Store_dl_at_rsi;
           Test (Rax, Rax); Jump (Not_zero, Digit_loop);
           Test (Rdi, Rdi); Jump (Not_negative, Positive);
           Dec Rsi; Mov_imm (Rdx, 45L); Store_dl_at_rsi; Here Positive ]
     | Check.Unsigned ->
-        [ Here Digit_loop; Zero Rdx; Div Rcx; Add_imm (Rdx, 48); Dec Rsi; Store_dl_at_rsi;
+        [ Here Digit_loop; Zero Rdx; Div Rcx; Add_imm (Rdx, imm 48); Dec Rsi; Store_dl_at_rsi;
           Test (Rax, Rax); Jump (Not_zero, Digit_loop) ]
   in
-  [ Sub_imm (Rsp, buffer_bytes); Lea_stack (Rsi, buffer_bytes) ]
+  [ Sub_imm (Rsp, imm buffer_bytes); Lea_stack (Rsi, buffer_bytes) ]
   @ start
   @ (match signedness with Check.Signed -> [ Mov (Rdi, Rax) ] | Check.Unsigned -> [])
   @ [ Mov_imm (Rcx, 10L) ]
   @ digit_loop
   @ [ Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
-      Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall; Add_imm (Rsp, buffer_bytes); Ret ]
+      Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall; Add_imm (Rsp, imm buffer_bytes); Ret ]
 
 
 let outputs =
@@ -809,7 +826,7 @@ let f64_text =
   let here label = Here (Printed label) in
   let put c = [ Mov_imm (Rdx, Int64.of_int (Char.code c)); Store_byte (Rsi, 0, Rdx); Inc Rsi ] in
   let put_text s = List.concat_map put (List.init (String.length s) (String.get s)) in
-  [ Sub_imm (Rsp, frame); Mov (Rdi, Rax) ]
+  [ Sub_imm (Rsp, imm frame); Mov (Rdi, Rax) ]
   @ [ Mov_imm (Rcx, 0x7FF0000000000000L); Mov (Rdx, Rdi); And (Rdx, Rcx); Cmp (Rdx, Rcx); go Not_zero Finite ]
   @ [ Mov_imm (Rcx, fraction_mask); Test (Rdi, Rcx); go Not_zero Not_a_number ]
   @ [ Test (Rdi, Rdi); go Not_negative Infinite ] @ put '-' @ [ here Infinite ] @ put_text "inf" @ [ go Always Finished ]
@@ -819,7 +836,7 @@ let f64_text =
   @ put_text "0.0000000000000000e+00" @ [ go Always Finished ]
   @ [ here Nonzero; Mov (Rax, Rdi); Shr_imm (Rax, 52); Mov_imm (Rcx, fraction_mask); And (Rdi, Rcx);
       Test (Rax, Rax); go Not_zero Normal; Mov_imm (Rax, -1074L); go Always Scaled;
-      here Normal; Mov_imm (Rcx, 0x10000000000000L); Or (Rdi, Rcx); Sub_imm (Rax, 1075);
+      here Normal; Mov_imm (Rcx, 0x10000000000000L); Or (Rdi, Rcx); Sub_imm (Rax, imm 1075);
       here Scaled; Test (Rax, Rax); go Not_negative Doubling;
       Neg Rax; Store_stack (count, Rax); Store_stack (shift, Rax); Mov_imm (Rcx, 5L); Store_stack (factor, Rcx); go Always Factor_chosen;
       here Doubling; Store_stack (count, Rax); Zero Rcx; Store_stack (shift, Rcx); Mov_imm (Rcx, 2L); Store_stack (factor, Rcx);
@@ -833,20 +850,20 @@ let f64_text =
       Store_limb (Rdi, Rdx); Mov (Rsi, Rax); Inc Rdi; go Always Limb_loop;
       here Limb_done; Test (Rsi, Rsi); go Equal Scale_loop; Store_limb (Rdi, Rsi); Inc Rdi; Store_stack (n, Rdi); go Always Scale_loop;
       here Scale_done; Lea_stack (Rsi, digits_at); Mov_imm (Rax, 48L); Store_byte (Rsi, 0, Rax); Inc Rsi; Load_stack (Rdi, n);
-      here Digit_limb; Test (Rdi, Rdi); go Equal Digits_done; Dec Rdi; Load_limb (Rax, Rdi); Store_stack (chunk, Rsi); Add_imm (Rsi, 9);
-      here Digit_byte; Dec Rsi; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rdx, 48); Store_byte (Rsi, 0, Rdx);
-      Load_stack (Rcx, chunk); Cmp (Rsi, Rcx); go Not_zero Digit_byte; Add_imm (Rsi, 9); go Always Digit_limb;
+      here Digit_limb; Test (Rdi, Rdi); go Equal Digits_done; Dec Rdi; Load_limb (Rax, Rdi); Store_stack (chunk, Rsi); Add_imm (Rsi, imm 9);
+      here Digit_byte; Dec Rsi; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rdx, imm 48); Store_byte (Rsi, 0, Rdx);
+      Load_stack (Rcx, chunk); Cmp (Rsi, Rcx); go Not_zero Digit_byte; Add_imm (Rsi, imm 9); go Always Digit_limb;
       here Digits_done; Store_stack (stop, Rsi); Mov_imm (Rcx, 20L); Mov_imm (Rax, 48L);
       here Padding; Store_byte (Rsi, 0, Rax); Inc Rsi; Dec Rcx; go Not_zero Padding;
       Lea_stack (Rsi, digits_at + 1);
-      here Leading; Load_byte (Rax, Rsi, 0); Cmp_imm (Rax, 48); go Not_zero Led; Inc Rsi; go Always Leading;
-      here Led; Load_byte (Rax, Rsi, 17); Cmp_imm (Rax, 53); go Below Rounded; go Above Round_up;
-      Load_byte (Rdi, Rsi, 16); And_imm (Rdi, 1); Mov (Rcx, Rsi); Add_imm (Rcx, 18); Load_stack (Rdx, stop);
-      here Sticky; Cmp (Rcx, Rdx); go Above_or_equal Sticky_done; Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, 48); go Not_zero Round_up;
+      here Leading; Load_byte (Rax, Rsi, 0); Cmp_imm (Rax, imm 48); go Not_zero Led; Inc Rsi; go Always Leading;
+      here Led; Load_byte (Rax, Rsi, 17); Cmp_imm (Rax, imm 53); go Below Rounded; go Above Round_up;
+      Load_byte (Rdi, Rsi, 16); And_imm (Rdi, imm 1); Mov (Rcx, Rsi); Add_imm (Rcx, imm 18); Load_stack (Rdx, stop);
+      here Sticky; Cmp (Rcx, Rdx); go Above_or_equal Sticky_done; Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, imm 48); go Not_zero Round_up;
       Inc Rcx; go Always Sticky;
       here Sticky_done; Test (Rdi, Rdi); go Equal Rounded;
-      here Round_up; Mov (Rcx, Rsi); Add_imm (Rcx, 16);
-      here Carry; Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, 57); go Not_zero Carried; Mov_imm (Rax, 48L); Store_byte (Rcx, 0, Rax);
+      here Round_up; Mov (Rcx, Rsi); Add_imm (Rcx, imm 16);
+      here Carry; Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, imm 57); go Not_zero Carried; Mov_imm (Rax, 48L); Store_byte (Rcx, 0, Rax);
       Dec Rcx; go Always Carry;
       here Carried; Inc Rax; Store_byte (Rcx, 0, Rax); Cmp (Rcx, Rsi); go Above_or_equal Rounded; Mov (Rsi, Rcx);
       here Rounded; Load_stack (Rax, stop); Sub (Rax, Rsi); Dec Rax; Load_stack (Rcx, shift); Sub (Rax, Rcx);
@@ -860,11 +877,11 @@ let f64_text =
   @ put '-'
   @ [ go Always Exponent_signed; here Exponent_positive ]
   @ put '+'
-  @ [ here Exponent_signed; Cmp_imm (Rax, 100); go Below Small_exponent;
-      Zero Rdx; Mov_imm (Rcx, 100L); Div Rcx; Add_imm (Rax, 48); Store_byte (Rsi, 0, Rax); Inc Rsi; Mov (Rax, Rdx);
-      here Small_exponent; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rax, 48); Store_byte (Rsi, 0, Rax); Inc Rsi;
-      Add_imm (Rdx, 48); Store_byte (Rsi, 0, Rdx); Inc Rsi;
-      here Finished; Add_imm (Rsp, frame); Ret ]
+  @ [ here Exponent_signed; Cmp_imm (Rax, imm 100); go Below Small_exponent;
+      Zero Rdx; Mov_imm (Rcx, 100L); Div Rcx; Add_imm (Rax, imm 48); Store_byte (Rsi, 0, Rax); Inc Rsi; Mov (Rax, Rdx);
+      here Small_exponent; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rax, imm 48); Store_byte (Rsi, 0, Rax); Inc Rsi;
+      Add_imm (Rdx, imm 48); Store_byte (Rsi, 0, Rdx); Inc Rsi;
+      here Finished; Add_imm (Rsp, imm frame); Ret ]
 
 let print_f64 channel =
   let ending =
@@ -872,15 +889,15 @@ let print_f64 channel =
     | Out Check.Newline -> [ Mov_imm (Rdx, 10L); Store_byte (Rsi, 0, Rdx); Inc Rsi ]
     | Out Check.Same_line | Diagnostic -> []
   in
-  [ Sub_imm (Rsp, text_bytes_of_any_f64); Lea_stack (Rsi, 0); Call (Routine F64_text) ]
+  [ Sub_imm (Rsp, imm text_bytes_of_any_f64); Lea_stack (Rsi, 0); Call (Routine F64_text) ]
   @ ending
   @ [ Mov (Rdx, Rsi); Lea_stack (Rsi, 0); Sub (Rdx, Rsi); Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall;
-      Add_imm (Rsp, text_bytes_of_any_f64); Ret ]
+      Add_imm (Rsp, imm text_bytes_of_any_f64); Ret ]
 
 let push_routine w =
   [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);
     Mov_imm (Rax, brk); Zero Rdi; Syscall; Mov (Rsi, Rax);
-    Load_memory (Rdi, Capacity_at Rdx); Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx); Add_imm (Rdi, 7); And_imm (Rdi, -8); Add (Rdi, Rsi);
+    Load_memory (Rdi, Capacity_at Rdx); Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx); Add_imm (Rdi, imm 7); And_imm (Rdi, imm (-8)); Add (Rdi, Rsi);
     Mov_imm (Rax, brk); Syscall; Cmp (Rax, Rdi); Trap_if (Below, Check.Out_of_memory);
     Copy_elements { header = Rdx; block = Rsi; pointer = Rdi; counter = Rcx; value = Rax; width = w };
     Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax);
@@ -1244,9 +1261,9 @@ let kava_function f =
   let saved =
     List.mapi (fun j home -> (Slot (base + hoisted + j), home)) (List.filter (fun home -> List.exists (fun (_, h) -> h = home) held) pool)
   in
-  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * (base + hoisted + List.length saved)) ]
+  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, imm (8 * (base + hoisted + List.length saved))) ]
   @ List.map (fun (s, home) -> Store (s, home)) saved
-  @ [ Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep) ]
+  @ [ Inc Rbx; Cmp_imm (Rbx, imm Check.depth_limit); Trap_if (Greater, Check.Call_too_deep) ]
   @ code
   @ [ Here Epilogue; Dec Rbx ]
   @ List.map (fun (s, home) -> Load (home, s)) saved
@@ -1259,10 +1276,7 @@ let lower inlined =
     blocks =
       [ ( Main,
           [ Mov (Rbp, Rsp);
-            Sub_imm
-              ( Rsp,
-                8
-                * (Check.main_locals checked + Check.main_most_indexed checked) );
+            Sub_imm (Rsp, imm (8 * (Check.main_locals checked + Check.main_most_indexed checked)));
             Zero Rbx ]
           @ snd (registers (fst (in_order (top (Check.main_locals checked)) 0 main)))
           @ exit_with 0 );
@@ -1322,7 +1336,7 @@ let rec instruction i =
   in
   let immediate extension reg n =
     extended 0x81 extension reg;
-    int32 n
+    Buffer.add_int32_le b (Imm32.to_int32 n)
   in
   let frame_operand op reg (Slot s) =
     wide ~r:(high reg) ~x:0 ~base:0;
@@ -1361,6 +1375,11 @@ let rec instruction i =
     byte (0x44 lor (low field lsl 3));
     byte ((scale w lsl 6) lor (low index lsl 3) lor low base);
     byte 0
+  in
+  let displaced field base disp =
+    byte (0x80 lor (low field lsl 3) lor low base);
+    if low base = low Rsp then byte 0x24;
+    int32 disp
   in
   let encoded i = Buffer.add_string b (fst (instruction i)) in
   let based pointer elements =
@@ -1503,7 +1522,7 @@ let rec instruction i =
         wide ~r:(high reg) ~x:0 ~base:(high reg);
         byte 0x69;
         byte (0xc0 lor (low reg lsl 3) lor low reg);
-        int32 n;
+        Buffer.add_int32_le b (Imm32.to_int32 n);
         None
     | Add_imm (reg, n) ->
         immediate 0 reg n;
@@ -1686,14 +1705,12 @@ let rec instruction i =
         wide ~r:(high reg) ~x:0 ~base:(high base);
         byte 0x0f;
         byte 0xb6;
-        byte (0x80 lor (low reg lsl 3) lor low base);
-        int32 disp;
+        displaced reg base disp;
         None
     | Store_byte (base, disp, reg) ->
         byte (rex ~w:0 ~r:(high reg) ~x:0 ~base:(high base));
         byte 0x88;
-        byte (0x80 lor (low reg lsl 3) lor low base);
-        int32 disp;
+        displaced reg base disp;
         None
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
