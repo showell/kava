@@ -1,18 +1,21 @@
 -- budget: steps=400000000 arena_bytes=268435456
 -- benchmark_tools/hot_code.shale: a library, the hot code of a contestant of
--- the fib race, counted exactly. use("./contestants.shale") and then
+-- a race, the fib race's or the rocco race's, counted exactly. use("./contestants.shale") and then
 -- use("./hot_code.shale"), from the repository's root; hot_loop.shale prints it and loop_cycles.shale models
--- its loop.
+-- its loop, and routine_costs.shale sums it by routine and kind of work.
 --
 -- hot_code(chosen, n, share) runs the contestant, chosen by
--- fib_contestant(n, HOT_DIR, who), under valgrind's callgrind
+-- race_contestant(program, n, HOT_DIR, who), under valgrind's callgrind
 -- (--dump-instr=yes --branch-sim=yes) and returns {who, n, share, total,
 -- hottest, count, sums, ranges}: total and sums are {instructions, branches,
 -- mispredicts}, over the whole run and over the hot code, the instructions
 -- run at least 1/share as often as the hottest, whose count is the hot loop's
 -- passes. ranges are the hot code's runs of nearby instructions, each
 -- {symbol, instructions, after}: instructions as objdump reads them, each
--- {at, ir, bcm, text}, at its address as the run saw it, and after and
+-- {at, ir, bcm, text, routine}, at its address as the run saw it, routine
+-- the symbol it lies in, or, in an image with none (kava's x86), the
+-- function callgrind saw called at the nearest entry at or before it, named
+-- "routine at 0x<its address in the image>", and after and
 -- after_ir the address and count of the instruction just past the range. A jump's target in text is
 -- the image's address; to_run turns it into the run's.
 --
@@ -23,6 +26,8 @@
 -- callgrind's unnamed function entries on the .cwasm's symbols. An
 -- executable's offset is its entry's. Either way the totals include
 -- wasmtime's own start, so the hot loop's share says how much is the race.
+-- The hot code is taken from the image's own code alone (its executable
+-- segments, or a .cwasm's .text), never from a host's or a library's.
 --
 -- kava-wasm-v8 runs under node with V8's
 -- --print-wasm-code, which prints each function's machine code as V8
@@ -76,8 +81,9 @@ end
 
 -- callgrind's per-instruction self costs: {addresses, cost, entry, entries},
 -- cost[a] = {ir, bc, bcm} keyed by the address as a string, entries the
--- unnamed functions' first addresses, entry the program's, callgrind's fn=(0)
--- (the file lists functions in no fixed order). A line after calls= is a call's
+-- unnamed functions' first addresses, each named once, on the first fn= or
+-- cfn= line that gives its id, entry the program's, callgrind's fn=(0) (the
+-- file lists functions in no fixed order). A line after calls= is a call's
 -- inclusive cost, not the instruction's own. A profile of wasmtime holds
 -- about 130,000 lines, so each is told apart by sub and split; only fn= lines
 -- take a pattern.
@@ -100,7 +106,12 @@ function self_costs(path)
         end
       end
     elseif first == "c" then
-      if sub(l, 1, 6) == "calls=" then after_call = true end
+      if sub(l, 1, 6) == "calls=" then
+        after_call = true
+      elseif sub(l, 1, 4) == "cfn=" then
+        local f = re_find(l, "^cfn=\\(\\d+\\) (0x[0-9a-f]+)$")
+        if f ~= nil then push(entries, hex_value(f.groups[1])) end
+      end
     elseif first == "0" or first == "+" or first == "-" or first == "*" then
       local fields = split(l, " ")
       local p = fields[1]
@@ -210,6 +221,55 @@ function load_address(path)
   return hex_value(m.groups[1])
 end
 
+-- The image's code as spans {start, stop}, addresses as the image gives them:
+-- a .cwasm's .text section (an object file has no segments), any other
+-- image's executable LOAD segments.
+function code_spans(image, listing)
+  local spans = {}
+  if listing == "cwasm" then
+    local r = run({"readelf", "-SW", image}, {timeout_ms = 10000, whole = 200000})
+    local m = re_find(r.out, "\\s\\.text\\s+PROGBITS\\s+([0-9a-f]+)\\s+[0-9a-f]+\\s+([0-9a-f]+)\\s")
+    if m == nil then hot_fail("readelf names no .text for " .. image) end
+    local start = hex_value(m.groups[1])
+    push(spans, {start = start, stop = start + hex_value(m.groups[2])})
+  else
+    local r = run({"readelf", "-lW", image}, {timeout_ms = 10000, whole = 20000})
+    for l in lines(r.out) do
+      local m = re_find(l, "^\\s*LOAD\\s+0x[0-9a-f]+\\s+0x([0-9a-f]+)\\s+0x[0-9a-f]+\\s+0x[0-9a-f]+\\s+0x([0-9a-f]+)\\s+([RWE ]+)\\s+0x")
+      if m ~= nil and find(m.groups[3], "E") ~= nil then
+        local start = hex_value(m.groups[1])
+        push(spans, {start = start, stop = start + hex_value(m.groups[2])})
+      end
+    end
+  end
+  if #spans == 0 then hot_fail("readelf names no code in " .. image) end
+  return spans
+end
+
+function in_spans(spans, at)
+  for s in spans do
+    if s.start <= at and at < s.stop then return true end
+  end
+  return false
+end
+
+-- The routine an instruction at the image's address at lies in: the symbol's
+-- name, or with no symbols, the entry at or before it among entries, the
+-- image's addresses of the functions callgrind saw called, sorted.
+function routine_at(symbols, entries, at)
+  local name = "code with no symbol"
+  if #symbols > 0 then
+    for s in symbols do
+      if s.at <= at then name = s.name end
+    end
+  else
+    for e in entries do
+      if e.at <= at then name = "routine at 0x" .. hex_text(e.at) end
+    end
+  end
+  return name
+end
+
 function symbol_at(symbols, at)
   local name = "code with no symbol"
   for s in symbols do
@@ -265,7 +325,9 @@ function hot_code(chosen, n, share)
   local run_argv = chosen.argv
   if chosen.listing == "raw" then objdump_flags = {"-b", "binary", "-m", "i386:x86-64", "--adjust-vma=0x" .. hex_text(load_address(image))} end
   if chosen.listing == "cwasm" then
-    image = HOT_DIR .. "/fibonacci_bignum.cwasm"
+    local stem = re_find(chosen.image, "([^/]+)\\.wasm$")
+    if stem == nil then hot_fail(chosen.image .. " is not a .wasm") end
+    image = HOT_DIR .. "/" .. stem.groups[1] .. ".cwasm"
     local wc = run({"wasmtime", "compile", "-o", image, chosen.image}, {timeout_ms = 60000, tail = 20})
     if wc.code ~= 0 then hot_fail("wasmtime compile: " .. wc.out) end
     run_argv = {"wasmtime", "run", "--allow-precompiled", image}
@@ -296,25 +358,33 @@ function hot_code(chosen, n, share)
     symbols = image_symbols(image)
     if by_symbols then bias = symbol_bias(costs.entries, symbols) else bias = costs.entry - elf_entry(image) end
   end
+  local code = {}
+  if not jit then code = code_spans(image, chosen.listing) end
+  local entries = {}
+  for e in costs.entries do
+    if jit or in_spans(code, e - bias) then push(entries, {at = e - bias}) end
+  end
+  sort(entries, "at")
   local total = {0, 0, 0}
   local hottest = 0
   local candidates = {}
   for a in costs.addresses do
     local c = costs.cost[a.key]
     for i = 1, 3 do total[i] = total[i] + c[i] end
-    local in_wasm = true
+    local in_code = false
     if jit then
-      in_wasm = false
       for ch in chunks do
-        if ch.at <= a.at and a.at < ch.stop then in_wasm = true end
+        if ch.at <= a.at and a.at < ch.stop then in_code = true end
       end
+    else
+      in_code = in_spans(code, a.at - bias)
     end
-    if in_wasm then
+    if in_code then
       push(candidates, a)
       if c[1] > hottest then hottest = c[1] end
     end
   end
-  if hottest == 0 then hot_fail("callgrind counted none of the code V8 listed") end
+  if hottest == 0 then hot_fail("callgrind counted none of the image's code") end
   local hot = {}
   local sums = {0, 0, 0}
   local count = 0
@@ -364,7 +434,7 @@ function hot_code(chosen, n, share)
         else
           local c = {0, 0, 0}
           if has_key(costs.cost, "" .. at) then c = costs.cost["" .. at] end
-          push(listed, {at = at, ir = c[1], bcm = c[3], text = m.groups[2]})
+          push(listed, {at = at, ir = c[1], bcm = c[3], text = m.groups[2], routine = routine_at(symbols, entries, at - bias)})
         end
       end
     end

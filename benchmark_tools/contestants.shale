@@ -4,10 +4,11 @@
 -- size by replacing its one line that holds it; kava_compiled and wasm_argv
 -- compile a kava program and say how a .wasm runs on each host;
 -- kava_contestants are one kava program's builds on each engine;
--- fib_contestants adds Roc's to fib's for an N, which run_fib_race.shale,
--- hot_loop.shale and loop_cycles.shale race and measure; and
--- rocco_contestants adds Roc's to rocco's for a number of rounds, which
--- run_rocco_race.shale races; timed_runs times contestants and gives each
+-- fib_contestants adds Roc's to fib's for an N, which run_fib_race.shale
+-- races; rocco_contestants adds Roc's to rocco's for a number of rounds,
+-- which run_rocco_race.shale races; race_contestant picks one contestant of
+-- either race, which hot_loop.shale, loop_cycles.shale and
+-- routine_costs.shale measure; timed_runs times contestants and gives each
 -- one's median, which both races record with perf_record; and perf_median is
 -- the median of a list of times.
 --
@@ -115,15 +116,6 @@ function fib_contestants(n, dir)
   return all
 end
 
--- The contestant named who, built for F(n) in dir.
-function fib_contestant(n, dir, who)
-  local names = ""
-  for c in fib_contestants(n, dir) do
-    if c.name == who then return c end
-    names = names .. " " .. c.name
-  end
-  contestants_fail("who=" .. who .. ": one of" .. names)
-end
 
 -- rocco's const of this name, the one line that holds it.
 function rocco_const(text, name)
@@ -147,6 +139,31 @@ function rocco_contestants(rounds, dir)
   local all = kava_contestants(x86, wasm)
   push(all, {name = "roc", argv = {roc, "" .. rounds, rocco_const(text, "NODES"), rocco_const(text, "POINTS")}, want = "race: Roc's contestant", image = roc, listing = "elf"})
   return all
+end
+
+-- The contestant named who of program's race, fib's or rocco's, built in dir
+-- for size n: F(n) for fib, n rounds for rocco.
+function race_contestant(program, n, dir, who)
+  local all = nil
+  if program == "fib" then
+    all = fib_contestants(n, dir)
+  elseif program == "rocco" then
+    all = rocco_contestants(n, dir)
+  else
+    contestants_fail("program=" .. program .. ": one of fib and rocco")
+  end
+  local names = ""
+  for c in all do
+    if c.name == who then return c end
+    names = names .. " " .. c.name
+  end
+  contestants_fail("who=" .. who .. ": one of" .. names)
+end
+
+-- A size as the races say it: F(n) for fib, n rounds for rocco.
+function race_size(program, n)
+  if program == "fib" then return "F(" .. n .. ")" end
+  return n .. " rounds"
 end
 
 function perf_median(xs)

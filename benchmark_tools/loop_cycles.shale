@@ -7,6 +7,10 @@
 --   shale benchmark_tools/loop_cycles.shale who=kava-wasm-v8 -- V8's TurboFan code
 --   shale benchmark_tools/loop_cycles.shale who=roc
 --
+-- program=rocco (its n the rounds) picks the rocco race's contestant, but
+-- its hottest code is a straight routine that returns, not a loop, so the
+-- pass runs out of the hot code and the tool says so.
+--
 -- It takes hot_code.shale's hot code and lays the loop out as one straight
 -- block, as uiCA models one: from the loop's top, the hottest instruction
 -- first in memory, it follows the code as a pass runs it. A conditional jump
@@ -77,9 +81,11 @@ function target_of(hot, text)
   return to_run(hot, hex_value(m.groups[2]))
 end
 
+local SIZES = {fib = 5000, rocco = 3000}
+local program = arg("program", "fib")
 local who = arg("who", "kava-x86")
-local n = arg("n", 5000)
-local hot = hot_code(fib_contestant(n, HOT_DIR, who), n, 2)
+local n = arg("n", SIZES[program])
+local hot = hot_code(race_contestant(program, n, HOT_DIR, who), n, 2)
 
 local by_at = {}
 local start = nil
@@ -163,7 +169,7 @@ local o = run({"objcopy", "-O", "binary", "-j", ".text", base .. ".o", base .. "
 if o.code ~= 0 then cycles_fail("objcopy: " .. o.out) end
 local bin = real("repos:kava") .. "/" .. base .. ".bin"
 
-print(who .. " at F(" .. n .. "): the hot loop as one straight block, " .. #block .. " instructions (" .. base .. ".s)")
+print(who .. " at " .. race_size(program, n) .. ": the hot loop as one straight block, " .. #block .. " instructions (" .. base .. ".s)")
 for s in shown do print("  " .. s) end
 print("taken jumps a pass that the block leaves out: " .. taken .. " (each costs the front end a redirect that uiCA doesn't see, so the model flatters code with many)")
 local report = run({"python3", "uiCA.py", "-raw", "-arch", "CLX", bin}, {cwd = UICA, timeout_ms = 300000, whole = 400000, want = "loop_cycles: uiCA models the block on Cascade Lake"})
@@ -189,7 +195,9 @@ for j = 0, 15 do
 end
 print("uiCA's cycles a pass at the alignments 0, 4, ..., 60: " .. decimal(lowest) .. " to " .. decimal(highest))
 print(row)
-perf_record("loop_cycles", who, n, {
+local tool = "loop_cycles"
+if program ~= "fib" then tool = "loop_cycles_" .. program end
+perf_record(tool, who, n, {
   {name = "uica_cycles_lowest", value = decimal(lowest)},
   {name = "uica_cycles_highest", value = decimal(highest)},
   {name = "taken_jumps_left_out", value = "" .. taken},

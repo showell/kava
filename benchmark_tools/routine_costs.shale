@@ -1,0 +1,236 @@
+-- budget: steps=2000000000 arena_bytes=1073741824 output_bytes=4194304
+-- benchmark_tools/routine_costs.shale: where every instruction of a
+-- contestant's own code goes, by routine and by kind of work, counted exactly.
+-- From the repository's root:
+--
+--   shale benchmark_tools/routine_costs.shale                  -- the rocco race's kava-x86, 3000 rounds
+--   shale benchmark_tools/routine_costs.shale who=roc          -- Roc's
+--   shale benchmark_tools/routine_costs.shale who=kava-wasm    -- Cranelift's code, by wasm function
+--   shale benchmark_tools/routine_costs.shale program=fib n=20000
+--   shale benchmark_tools/routine_costs.shale show=0x402725    -- and the routines named with 0x402725 listed, each instruction's count and kind beside it
+--
+-- It takes hot_code.shale's count with every instruction of the image's own
+-- code that ran as its hot code (share EVERY), and sums them by routine
+-- (hot_code's: the symbol, or in kava's x86, which has none, the function
+-- called at the nearest entry, by its address in the image) and by kind, the
+-- first of these that fits an instruction as objdump prints it:
+--
+--   calls and returns: call, ret, leave, push rbp, pop rbp, and rsp or rbp
+--     moved (mov rbp,rsp, mov rsp,rbp, and add, sub or lea of rsp);
+--   depth checks: a check (below) whose compare is with 0x3e8, kava's call
+--     depth limit, and inc rbx and dec rbx in a routine that has one (kava's
+--     x86 keeps the depth in rbx; its wasm's load, add and store of the depth
+--     count as loads and stores and arithmetic);
+--   overflow checks: a jo or jno to code that never ran, or a check whose
+--     test follows an and (kava's wasm: the xor, xor and and before it count
+--     as arithmetic);
+--   bounds and other checks: any other conditional jump to code that never
+--     ran, with the integer cmp or test it reads (just before it, or past
+--     one mov);
+--   sqrt: sqrtsd and sqrtpd;
+--   f64 arithmetic: scalar and packed arithmetic, fused multiply-adds,
+--     compares, conversions and bit operations on xmm registers;
+--   stack loads and stores: any other push or pop (arguments, saved
+--     registers, temporaries), and an operand in memory at rbp or rsp;
+--   other loads and stores: any other operand in memory: arrays, globals;
+--   f64 moved between registers: movq, movd, movsd, movapd, movaps and the
+--     like, with no operand in memory;
+--   (an AVX form, its v before the name, is its SSE form's kind)
+--   integer moves between registers: mov, movzx, movsx, xchg;
+--   constants: movabs;
+--   integer arithmetic: add, sub, imul, div, inc, lea, the bit operations,
+--     shifts, setcc and cmov;
+--   compares and jumps: any other cmp or test, and any other jump;
+--   everything else.
+--
+-- A check is read from the run: a conditional jump that never jumped, to code
+-- that never ran. A branch the run merely never took counts too when an
+-- integer compare sets it; one after a float compare never does. callgrind's
+-- total includes a host's start (wasmtime's, the C library's); the figures
+-- are the image's own code, whose share of the total is printed, and each is
+-- also given per n (a round for rocco, a step for fib), setup included.
+
+use("./contestants.shale")
+use("./hot_code.shale")
+
+const WHO_COSTS = "routine_costs.shale"
+const EVERY = 1000000000
+const KINDS = {"calls and returns", "depth checks", "overflow checks", "bounds and other checks", "sqrt", "f64 arithmetic", "stack loads and stores", "other loads and stores", "f64 moved between registers", "integer moves between registers", "constants", "integer arithmetic", "compares and jumps", "everything else"}
+const PREFIX_WORDS = {data16 = true, cs = true, ds = true, notrack = true, bnd = true, lock = true, rep = true, repz = true, repnz = true, repe = true, repne = true}
+const CALL_OPS = {call = true, ret = true, leave = true}
+const F64_OPS = {addsd = true, subsd = true, mulsd = true, divsd = true, minsd = true, maxsd = true, addpd = true, subpd = true, mulpd = true, divpd = true, minpd = true, maxpd = true, ucomisd = true, comisd = true, cmpsd = true, cmppd = true, cvtsi2sd = true, cvttsd2si = true, cvtsd2si = true, cvtsi2sdq = true, roundsd = true, addsubpd = true, andpd = true, andnpd = true, orpd = true, xorpd = true, andps = true, andnps = true, orps = true, xorps = true, pxor = true, pand = true, pandn = true, por = true, haddpd = true}
+const INTEGER_MOVES = {mov = true, movzx = true, movsx = true, movsxd = true, xchg = true}
+const INTEGER_OPS = {add = true, sub = true, imul = true, mul = true, div = true, idiv = true, inc = true, dec = true, neg = true, ["and"] = true, ["or"] = true, xor = true, ["not"] = true, shl = true, shr = true, sar = true, cqo = true, cdq = true, lea = true, adc = true, sbb = true}
+const F64_MOVES = {movq = true, movd = true, movsd = true, movapd = true, movaps = true, movupd = true, movups = true, movhlps = true, movlhps = true, movddup = true, unpcklpd = true, unpckhpd = true, shufpd = true, shufps = true, pshufd = true, blendpd = true, movmskpd = true, permpd = true, permilpd = true, perm2f128 = true, insertf128 = true, extractf128 = true, broadcastsd = true}
+
+function costs_fail(what)
+  fail(WHO_COSTS .. ": " .. what)
+end
+
+function prefix_word(w)
+  return starts_with(w, "rex") or has_key(PREFIX_WORDS, w)
+end
+
+-- An instruction's text as {op, operands}: prefixes, a # comment and a
+-- <symbol> left out.
+function parsed(text)
+  local t = text
+  local hash = find(t, "#")
+  if hash ~= nil then t = sub(t, 1, hash - 1) end
+  local angle = find(t, "<")
+  if angle ~= nil then t = sub(t, 1, angle - 1) end
+  local words = {}
+  for w in split(t, " ") do
+    if w ~= "" then push(words, w) end
+  end
+  local k = 1
+  while k <= #words and prefix_word(words[k]) do k = k + 1 end
+  if k > #words then return {op = "", operands = ""} end
+  local rest = {}
+  for j = k + 1, #words do push(rest, words[j]) end
+  return {op = words[k], operands = join(rest, " ")}
+end
+
+function conditional(op)
+  return sub(op, 1, 1) == "j" and op ~= "jmp"
+end
+
+-- A direct jump's target as the run saw it, or nil.
+function jump_target(hot, operands)
+  local m = re_find(operands, "^(0x)?([0-9a-f]+)$")
+  if m == nil then return nil end
+  return to_run(hot, hex_value(m.groups[2]))
+end
+
+function kind_of(i, depth_routines)
+  local op = i.op
+  local o = i.operands
+  if has_key(CALL_OPS, op) then return "calls and returns" end
+  if op == "mov" and (o == "rbp,rsp" or o == "rsp,rbp") then return "calls and returns" end
+  if (op == "push" or op == "pop") and o == "rbp" then return "calls and returns" end
+  if op == "push" or op == "pop" then return "stack loads and stores" end
+  if (op == "add" or op == "sub" or op == "lea") and starts_with(o, "rsp,") then return "calls and returns" end
+  if (op == "inc" or op == "dec") and o == "rbx" and has_key(depth_routines, i.routine) then return "depth checks" end
+  local base = op
+  if sub(op, 1, 1) == "v" then base = sub(op, 2, #op) end
+  if starts_with(base, "sqrt") then return "sqrt" end
+  if has_key(F64_OPS, base) or starts_with(base, "fmadd") or starts_with(base, "fmsub") or starts_with(base, "fnmadd") or starts_with(base, "fnmsub") then return "f64 arithmetic" end
+  if find(o, "[") ~= nil and op ~= "lea" and op ~= "nop" then
+    if find(o, "[rbp") ~= nil or find(o, "[rsp") ~= nil then return "stack loads and stores" end
+    return "other loads and stores"
+  end
+  if has_key(F64_MOVES, base) then return "f64 moved between registers" end
+  if has_key(INTEGER_MOVES, op) then return "integer moves between registers" end
+  if op == "movabs" then return "constants" end
+  if has_key(INTEGER_OPS, op) or starts_with(op, "set") or starts_with(op, "cmov") then return "integer arithmetic" end
+  if sub(op, 1, 1) == "j" or op == "cmp" or op == "test" then return "compares and jumps" end
+  return "everything else"
+end
+
+function share_of(part, whole)
+  return left_pad(tenths(part * 100, whole), 5) .. "%"
+end
+
+local SIZES = {fib = 20000, rocco = 3000}
+local program = arg("program", "rocco")
+local who = arg("who", "kava-x86")
+local n = arg("n", SIZES[program])
+local show = arg("show", "")
+local hot = hot_code(race_contestant(program, n, HOT_DIR, who), n, EVERY)
+if hot.hottest > EVERY then costs_fail("the hottest instruction ran " .. hot.hottest .. " times, more than EVERY, so code that ran once may be left out") end
+
+local all = {}
+local ran = {}
+for r in hot.ranges do
+  for i in r.instructions do
+    local p = parsed(i.text)
+    push(all, {at = i.at, ir = i.ir, text = i.text, op = p.op, operands = p.operands, routine = i.routine, kind = ""})
+    ran["" .. i.at] = i.ir
+  end
+end
+
+-- The integer cmp or test a conditional jump at k reads: the nearest before
+-- it, past at most one mov, or 0.
+function compare_before(all, k)
+  local j = k - 1
+  if j > 1 and all[j].op == "mov" then j = j - 1 end
+  if j >= 1 and (all[j].op == "cmp" or all[j].op == "test") then return j end
+  return 0
+end
+
+local depth_routines = {}
+for k = 1, #all do
+  local i = all[k]
+  if conditional(i.op) and i.ir > 0 then
+    local target = jump_target(hot, i.operands)
+    if target ~= nil and (not has_key(ran, "" .. target) or ran["" .. target] == 0) then
+      local c = compare_before(all, k)
+      if i.op == "jo" or i.op == "jno" then
+        i.kind = "overflow checks"
+      elseif c > 0 then
+        local kind = "bounds and other checks"
+        if ends_with(all[c].operands, ",0x3e8") then
+          kind = "depth checks"
+          depth_routines[i.routine] = true
+        elseif all[c].op == "test" and c > 1 and all[c - 1].op == "and" then
+          kind = "overflow checks"
+        end
+        i.kind = kind
+        all[c].kind = kind
+      end
+    end
+  end
+end
+
+local image = 0
+local by_kind = {}
+for kd in KINDS do by_kind[kd] = 0 end
+local by_routine = {}
+local routines = {}
+for i in all do
+  if i.kind == "" then i.kind = kind_of(i, depth_routines) end
+  image = image + i.ir
+  by_kind[i.kind] = by_kind[i.kind] + i.ir
+  if not has_key(by_routine, i.routine) then
+    local kinds = {}
+    for kd in KINDS do kinds[kd] = 0 end
+    by_routine[i.routine] = {name = i.routine, ir = 0, kinds = kinds}
+    push(routines, by_routine[i.routine])
+  end
+  local r = by_routine[i.routine]
+  r.ir = r.ir + i.ir
+  r.kinds[i.kind] = r.kinds[i.kind] + i.ir
+end
+if image == 0 then costs_fail("no instruction of the image's code ran") end
+
+print(hot.who .. " at " .. race_size(program, n) .. ": " .. hot.total[1] .. " instructions in all, " .. image .. " (" .. trim(share_of(image, hot.total[1])) .. ") in the image's own code, " .. tenths(image, n) .. " per n")
+print("")
+print("by kind, of the image's code (share, instructions, per n):")
+for kd in KINDS do
+  if by_kind[kd] > 0 then print("  " .. share_of(by_kind[kd], image) .. left_pad("" .. by_kind[kd], 13) .. left_pad(tenths(by_kind[kd], n), 12) .. "  " .. kd) end
+end
+print("")
+print("by routine, of the image's code (share, instructions, per n), each with its kinds' shares of it:")
+for r in routines do r.order = 0 - r.ir end
+sort(routines, "order")
+for r in routines do
+  if r.ir > 0 then
+    local parts = {}
+    for kd in KINDS do
+      if r.kinds[kd] > 0 then push(parts, kd .. " " .. trim(share_of(r.kinds[kd], r.ir))) end
+    end
+    print("  " .. share_of(r.ir, image) .. left_pad("" .. r.ir, 13) .. left_pad(tenths(r.ir, n), 12) .. "  " .. r.name)
+    print("        " .. join(parts, ", "))
+  end
+end
+if show ~= "" then
+  for r in routines do
+    if find(r.name, show) ~= nil then
+      print("")
+      print("in " .. r.name)
+      for i in all do
+        if i.routine == r.name then print(left_pad("" .. i.ir, 12) .. "  " .. hex_text(i.at) .. ":  " .. i.text .. "    [" .. i.kind .. "]") end
+      end
+    end
+  end
+end

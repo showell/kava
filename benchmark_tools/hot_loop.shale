@@ -1,30 +1,35 @@
 -- budget: steps=1000000000 arena_bytes=1073741824
--- benchmark_tools/hot_loop.shale: where a contestant of the fib race spends
--- its instructions, exactly. From the repository's root:
+-- benchmark_tools/hot_loop.shale: where a contestant of a race spends its
+-- instructions, exactly. From the repository's root:
 --
 --   shale benchmark_tools/hot_loop.shale                 -- kava-x86 at F(20000)
 --   shale benchmark_tools/hot_loop.shale who=roc         -- Roc's
 --   shale benchmark_tools/hot_loop.shale who=kava-wasm   -- kava's wasm, as Cranelift compiles it
 --   shale benchmark_tools/hot_loop.shale who=kava-wasm-v8   -- kava's wasm, as V8's TurboFan compiles it
 --   shale benchmark_tools/hot_loop.shale n=5000 share=10 -- a smaller F(N); instructions run at least a tenth as often as the hottest
+--   shale benchmark_tools/hot_loop.shale program=rocco   -- the rocco race's kava-x86, 3000 rounds
 --
 -- It prints hot_code.shale's count of the contestant under valgrind's
 -- callgrind: its totals, then the hot code disassembled by objdump with each
 -- instruction's count beside it and its simulated mispredicts after an M. The
 -- hot loop's passes are the hottest count; per pass figures are the hot
 -- code's sums over it. The hot loop's counts are exact and repeat run to run;
--- mispredicts are valgrind's model of a predictor, not this CPU's.
+-- mispredicts are valgrind's model of a predictor, not this CPU's. program
+-- is fib (the default) or rocco, whose n is its rounds; rocco's figures go in
+-- the bar as hot_loop_rocco's.
 
 use("./contestants.shale")
 use("./hot_code.shale")
 use("./perf_record.shale")
 
-local n = arg("n", 20000)
-local hot = hot_code(fib_contestant(n, HOT_DIR, arg("who", "kava-x86")), n, arg("share", 2))
+local SIZES = {fib = 20000, rocco = 3000}
+local program = arg("program", "fib")
+local n = arg("n", SIZES[program])
+local hot = hot_code(race_contestant(program, n, HOT_DIR, arg("who", "kava-x86")), n, arg("share", 2))
 local total = hot.total
 local sums = hot.sums
 local hottest = hot.hottest
-print(hot.who .. " at F(" .. hot.n .. "): " .. total[1] .. " instructions, " .. total[2] .. " conditional branches, " .. total[3] .. " mispredicted")
+print(hot.who .. " at " .. race_size(program, hot.n) .. ": " .. total[1] .. " instructions, " .. total[2] .. " conditional branches, " .. total[3] .. " mispredicted")
 print("hot code (run at least 1/" .. hot.share .. " as often as the hottest): " .. hot.count .. " instructions, " .. tenths(sums[1], hottest) .. " a pass over " .. hottest .. " passes, " .. tenths(sums[2], hottest) .. " branches a pass, " .. tenths(sums[3] * 100, hottest) .. " mispredicts per 100 passes; " .. tenths(sums[1] * 100, total[1]) .. "% of all instructions")
 for r in hot.ranges do
   print("")
@@ -36,7 +41,9 @@ for r in hot.ranges do
   end
 end
 print("")
-perf_record("hot_loop", hot.who, hot.n, {
+local tool = "hot_loop"
+if program ~= "fib" then tool = "hot_loop_" .. program end
+perf_record(tool, hot.who, hot.n, {
   {name = "instructions_a_pass", value = tenths(sums[1], hottest)},
   {name = "branches_a_pass", value = tenths(sums[2], hottest)},
   {name = "mispredicts_per_100_passes", value = tenths(sums[3] * 100, hottest)},

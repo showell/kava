@@ -57,7 +57,8 @@ all the caveats."
 - **`hot_loop.shale`**, where the instructions go: a contestant under
   callgrind, its totals, its instructions a pass of the hot loop, and the hot
   code disassembled with each instruction's count and simulated
-  mispredicts. Run it as `shale benchmark_tools/hot_loop.shale who=kava-x86|kava-wasm|kava-wasm-v8|roc n=5000`.
+  mispredicts. Run it as `shale benchmark_tools/hot_loop.shale who=kava-x86|kava-wasm|kava-wasm-v8|roc n=5000`;
+  `program=rocco` counts the rocco race's contestant instead, n its rounds.
   kava-wasm runs from Cranelift's code compiled ahead, so the counted code
   is the code it prints, by wasm function. Its totals include wasmtime's own
   start, which varies a little run to run (about 0.05% at F(5000)), and its
@@ -86,8 +87,15 @@ all the caveats."
   0, 4, ..., 60. The block leaves the taken jumps out, and uiCA can't see what
   they cost, so it prints how many there are: the model flatters code with
   many, as Cranelift's has.
-- **`hot_code.shale`**, the library hot_loop.shale and loop_cycles.shale use:
-  the counting under callgrind.
+- **`routine_costs.shale`**, where all of a contestant's own instructions go,
+  by routine and by kind of work (calls, checks, loads and stores, f64
+  arithmetic, moves, ...): `shale benchmark_tools/routine_costs.shale who=kava-x86|kava-wasm|roc n=3000`
+  for rocco (the default), `program=fib` for fib, `show=<part of a routine's name>`
+  to list those routines with each instruction's count and kind. Its header
+  gives each kind's rule. kava's x86 has no symbols, so its routines are
+  named by their address in the image.
+- **`hot_code.shale`**, the library hot_loop.shale, loop_cycles.shale and
+  routine_costs.shale use: the counting under callgrind.
 - **The bar**, `perf_bar.tsv`: each figure the tools above measure, one
   line per tool, contestant, N and figure, replaced in place by
   `perf_record.shale` with the commit and whether the tree had changes. A
