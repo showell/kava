@@ -21,9 +21,9 @@ let checked source =
           | Error (Check.Program_refused r) -> Error (Check.refusal_text r)
           | Error (Check.Library_refused r) -> Error (library_refused (Check.library_refusal_text r))))
 
-type shown = { printed : string; diagnostic : string; status : int }
+type shown = { pieces : Vm.piece list; diagnostic : string; status : int }
 
 let shown = function
-  | Vm.Finished printed -> { printed; diagnostic = ""; status = 0 }
-  | Vm.Trapped (printed, trap) -> { printed; diagnostic = Check.trap_text trap; status = Check.trap_status trap }
-  | Vm.Failed (printed, message) -> { printed; diagnostic = message; status = Check.failure_status }
+  | Vm.Finished pieces -> { pieces; diagnostic = ""; status = 0 }
+  | Vm.Trapped (pieces, trap) -> { pieces; diagnostic = Check.trap_text trap; status = Check.trap_status trap }
+  | Vm.Failed (pieces, message) -> { pieces; diagnostic = message; status = Check.failure_status }

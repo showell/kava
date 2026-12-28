@@ -21,6 +21,7 @@ type op =
   | Round_to_i64
   | Negate of number
   | Print of { number : number; ending : Check.ending }
+  | Line
   | Call of int
   | Return
   | Leave
@@ -32,7 +33,12 @@ type leaves = Leaves_value | Leaves_nothing
 type body = { arguments : int; leaves : leaves; slots : int; ops : op list }
 type code = { functions : body list; main : body; globals : int; arrays : int }
 type undecodable = { at_byte : int }
-type outcome = Finished of string | Trapped of string * Check.trap | Failed of string * string
+type piece = Printed of string | Drew of { x1 : Int64.t; y1 : Int64.t; x2 : Int64.t; y2 : Int64.t }
+type outcome = Finished of piece list | Trapped of piece list * Check.trap | Failed of piece list * string
+
+let piece_text = function
+  | Printed text -> text
+  | Drew { x1; y1; x2; y2 } -> Check.line_start ^ String.concat Check.line_between (List.map Check.f64_text [ x1; y1; x2; y2 ]) ^ "\n"
 
 let slot local = Check.Local.index local
 
@@ -131,6 +137,7 @@ let rec step returning = function
             } ]
   | Check.Print { ending; value } -> (
       expr value @ [ Print { number = number_of (Check.expr_scalar value); ending } ])
+  | Check.Draw_line { x1; y1; x2; y2 } -> expr x1 @ expr y1 @ expr x2 @ expr y2 @ [ Line ]
   | Check.Assign { local; value } -> store local value
   | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
   | Check.Assign_proved { proof; value } ->
@@ -224,6 +231,7 @@ type opcode =
   | Op_round_to_i64
   | Op_negate
   | Op_print
+  | Op_line
   | Op_call
   | Op_return
   | Op_leave
@@ -252,6 +260,7 @@ let opcode = function
   | Round_to_i64 -> Op_round_to_i64
   | Negate _ -> Op_negate
   | Print _ -> Op_print
+  | Line -> Op_line
   | Call _ -> Op_call
   | Return -> Op_return
   | Leave -> Op_leave
@@ -280,6 +289,7 @@ let opcode_byte = function
   | Op_round_to_i64 -> '\025'
   | Op_negate -> '\026'
   | Op_print -> '\005'
+  | Op_line -> '\027'
   | Op_call -> '\007'
   | Op_return -> '\014'
   | Op_leave -> '\015'
@@ -307,7 +317,8 @@ let opcode_after = function
   | Op_to_f64 -> Some Op_round_to_i64
   | Op_round_to_i64 -> Some Op_negate
   | Op_negate -> Some Op_print
-  | Op_print -> Some Op_call
+  | Op_print -> Some Op_line
+  | Op_line -> Some Op_call
   | Op_call -> Some Op_return
   | Op_return -> Some Op_leave
   | Op_leave -> Some Op_choose
@@ -331,7 +342,7 @@ let rec encode_ops bytes ops =
       | New_array { index; count } ->
           u32 bytes index;
           u32 bytes count
-      | Index_array | Store_index | Array_length | Push_array | Return | Leave -> ()
+      | Index_array | Store_index | Array_length | Push_array | Line | Return | Leave -> ()
       | Add n | Subtract n | Multiply n | Divide n | Negate n -> Buffer.add_char bytes (number_byte n)
       | Remainder w | To_f64 w -> Buffer.add_char bytes (type_byte w)
       | Sqrt | Round_to_i64 -> ()
@@ -459,6 +470,7 @@ let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
               ending = Check.Newline | Check.Same_line;
             } ->
             if depth >= 1 then Some (Falls (depth - 1)) else None
+        | Line -> if depth >= 4 then Some (Falls (depth - 4)) else None
         | Call f ->
             if f < Array.length arities && depth >= arities.(f) then Some (Falls (depth - arities.(f) + results.(f)))
             else None
@@ -545,6 +557,7 @@ let read bytes =
       | Some Op_divide -> numbered (fun n -> Divide n)
       | Some Op_remainder -> sized (fun w -> Remainder w)
       | Some Op_sqrt -> ops (i + 1) stop (Sqrt :: acc)
+      | Some Op_line -> ops (i + 1) stop (Line :: acc)
       | Some Op_round_to_i64 -> ops (i + 1) stop (Round_to_i64 :: acc)
       | Some Op_negate -> numbered (fun n -> Negate n)
       | Some Op_to_f64 -> sized (fun w -> To_f64 w)
@@ -747,6 +760,16 @@ let execute { functions; main; globals; arrays } =
   let globals = Array.make globals 0L in
   let heap = Array.make arrays None in
   let printed = Buffer.create 64 in
+  let drawn = ref [] in
+  let flushed () =
+    if Buffer.length printed > 0 then (
+      drawn := Printed (Buffer.contents printed) :: !drawn;
+      Buffer.clear printed)
+  in
+  let pieces () =
+    flushed ();
+    List.rev !drawn
+  in
   let stuck () = failwith "kava_vm: an op found too few values on the stack" in
   let entry reference =
     let made =
@@ -824,6 +847,13 @@ let execute { functions; main; globals; arrays } =
             (match ending with Check.Newline -> Buffer.add_char printed '\n' | Check.Same_line -> ());
             stack
         | [] -> stuck ())
+    | Line -> (
+        match stack with
+        | y2 :: x2 :: y1 :: x1 :: stack ->
+            flushed ();
+            drawn := Drew { x1; y1; x2; y2 } :: !drawn;
+            stack
+        | [ _; _; _ ] | [ _; _ ] | [ _ ] | [] -> stuck ())
     | Call f -> (
         if depth >= Check.depth_limit then raise (Trap Check.Call_too_deep)
         else
@@ -870,6 +900,6 @@ let execute { functions; main; globals; arrays } =
     match stack with b :: a :: stack -> operation a b :: stack | [ _ ] | [] -> stuck ()
   in
   match run 0 (Array.make main.slots 0L) [] main.ops with
-  | _ -> Finished (Buffer.contents printed)
-  | exception Trap trap -> Trapped (Buffer.contents printed, trap)
-  | exception Expect_failure message -> Failed (Buffer.contents printed, message)
+  | _ -> Finished (pieces ())
+  | exception Trap trap -> Trapped (pieces (), trap)
+  | exception Expect_failure message -> Failed (pieces (), message)

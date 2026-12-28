@@ -363,6 +363,7 @@ let endings = listed (function Newline -> Some Same_line | Same_line -> None) Ne
 
 type 'returns step =
   | Print : { ending : ending; value : 'k expr } -> 'returns step
+  | Draw_line : { x1 : f64_valued expr; y1 : f64_valued expr; x2 : f64_valued expr; y2 : f64_valued expr } -> 'returns step
   | Assign : { local : 'k Local.t; value : 'k expr } -> 'returns step
   | Assign_index : { held : 'k held; index : integer_valued arithmetic; value : 'k expr } -> 'returns step
   | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
@@ -608,8 +609,12 @@ let refusal_text = function
       let counted n = Printf.sprintf "%d argument%s" n (if n = 1 then "" else "s") in
       Parse.refused_at (Printf.sprintf "`%s` takes %s; this call passes %s" name.Parse.spelling (counted wanted) (counted found)) name.Parse.at
 
-module Walk_program_to_collect_the_text_of_every_expect_message = struct
+let line_start = "line "
+let line_between = " "
+
+module Walk_program_to_collect_the_text_of_every_message_it_writes = struct
   let rec step = function
+    | Draw_line { x1 = _; y1 = _; x2 = _; y2 = _ } -> [ line_start; line_between ]
     | Expect { at; relation; actual = _; expected = _ } ->
         List.filter_map
           (function Text text -> Some text | Got | Expected -> None)
@@ -639,7 +644,7 @@ module Walk_program_to_collect_the_text_of_every_expect_message = struct
         functions
 end
 
-let texts = Walk_program_to_collect_the_text_of_every_expect_message.walk
+let texts = Walk_program_to_collect_the_text_of_every_message_it_writes.walk
 
 let looped_binds body =
   List.fold_left (fun count item -> match item with Bind_each _ -> count + 1 | Each _ -> count) 0 body
@@ -706,6 +711,7 @@ type binding =
   | Bound_function : 'k scalar Func.t -> binding
   | Bound_void : unit Func.t -> binding
   | Bound_print : ending -> binding
+  | Bound_line : binding
   | Bound_builtin : builtin -> binding
 
 and builtin = Takes_sqrt | Converts_to_f64 | Widens_to of integer | Rounds_to_i64
@@ -737,7 +743,7 @@ let rec operand_type scope = function
       | Some (Bound_const local) -> Some (Some_scalar (Local.scalar local))
       | Some (Bound_counter counter) -> Some (Some_scalar (Local.scalar (counter_local counter)))
       | Some (Bound_global global) -> Some (Some_scalar (Global.scalar global))
-      | Some (Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _) | None -> None)
+      | Some (Bound_array_global _ | Bound_array_parameter _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_line | Bound_builtin _) | None -> None)
   | Parse.Call { callee; arguments = _ } -> (
       match lookup scope callee with
       | Some (Bound_function func) -> Some (Some_scalar (Func.gives func))
@@ -745,14 +751,14 @@ let rec operand_type scope = function
       | Some (Bound_void _) -> None
       | Some
           ( Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _
-          | Bound_print _ )
+          | Bound_print _ | Bound_line )
       | None ->
           None)
   | Parse.Index { array; index = _ } -> (
       match lookup scope array with
       | Some (Bound_array_global global) -> Some (Some_scalar (Array_global.scalar global))
       | Some (Bound_array_parameter local) -> Some (Some_scalar (Array_local.scalar local))
-      | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _)
+      | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_line | Bound_builtin _)
       | None ->
           None)
   | Parse.Length _ -> Some (Some_scalar i64_scalar)
@@ -855,7 +861,7 @@ let held scope name =
   | Some (Bound_counter counter) ->
       Error (Scalar_where_array { at = name.Parse.at; found = Some_scalar (Local.scalar (counter_local counter)) })
   | Some (Bound_global global) -> Error (Scalar_where_array { at = name.Parse.at; found = Some_scalar (Global.scalar global) })
-  | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _) -> Error (Not_a_value name)
+  | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_line | Bound_builtin _) -> Error (Not_a_value name)
   | None -> Error (Unknown_name name)
 
 let gives : type h k. h held -> Parse.name -> k scalar -> ((h, k) same, refusal) result =
@@ -899,7 +905,7 @@ let proved : type k. (string * binding) list -> k held -> Parse.arithmetic -> k 
           | Some (Bound_counter (Unproved _))
           | Some
               ( Bound_let _ | Bound_const _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _ | Bound_function _
-              | Bound_void _ | Bound_print _ | Bound_builtin _ )
+              | Bound_void _ | Bound_print _ | Bound_line | Bound_builtin _ )
           | None ->
               None)
       | Parse.Integer _ | Parse.F64_literal _ | Parse.Negated _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> None)
@@ -953,7 +959,7 @@ let rec operand : type k. (string * binding) list -> k scalar -> Parse.operand -
           | Some Same -> Ok (Operand (Read_global global))
           | None -> Error (Type_mismatch { at = name; wanted = Some_scalar want; found = Some_scalar found }))
       | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Array_where_scalar { at = name.Parse.at; wanted = Some_scalar want })
-      | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _) -> Error (Not_a_value name)
+      | Some (Bound_function _ | Bound_void _ | Bound_print _ | Bound_line | Bound_builtin _) -> Error (Not_a_value name)
       | None -> Error (Unknown_name name))
   | Parse.Call { callee; arguments } -> (
       match lookup scope callee with
@@ -967,7 +973,7 @@ let rec operand : type k. (string * binding) list -> k scalar -> Parse.operand -
       | Some (Bound_builtin builtin) ->
           let* found = builtin_call scope want callee arguments builtin in
           Ok (Operand found)
-      | Some (Bound_print _ | Bound_void _) -> Error (No_value callee)
+      | Some (Bound_print _ | Bound_line | Bound_void _) -> Error (No_value callee)
       | Some (Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_array_global _ | Bound_array_parameter _)
       | None ->
           Error (Unknown_function callee))
@@ -1231,7 +1237,7 @@ let printed scope ending e =
 let rec step_returns = function
   | Return _ -> true
   | If { condition = _; chosen; otherwise } -> list_returns chosen && list_returns otherwise
-  | Print _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ -> false
+  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ -> false
 
 and list_returns steps = latest_step_returns (List.rev steps)
 
@@ -1286,6 +1292,16 @@ let rec step scope returning = function
           match arguments with
           | [ argument ] -> printed scope ending argument
           | [] | _ :: _ :: _ -> Error (Argument_count { at = callee; wanted = 1; found = List.length arguments }))
+      | Some Bound_line -> (
+          match arguments with
+          | [ x1; y1; x2; y2 ] ->
+              let* x1 = declared scope F64_scalar x1 in
+              let* y1 = declared scope F64_scalar y1 in
+              let* x2 = declared scope F64_scalar x2 in
+              let* y2 = declared scope F64_scalar y2 in
+              Ok (Draw_line { x1; y1; x2; y2 })
+          | [] | [ _ ] | [ _; _ ] | [ _; _; _ ] | _ :: _ :: _ :: _ :: _ :: _ ->
+              Error (Argument_count { at = callee; wanted = 4; found = List.length arguments }))
       | Some (Bound_function _ | Bound_builtin _) -> Error (Value_dropped callee)
       | Some (Bound_void func) ->
           let* arguments = passed scope callee (Func.parameters func) arguments in
@@ -1308,7 +1324,7 @@ let rec step scope returning = function
           let* value = declared scope (Local.scalar local) value in
           Ok (Assign { local; value })
       | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Array_assigned target)
-      | Some (Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _) ->
+      | Some (Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_line | Bound_builtin _) ->
           Error (Not_assignable target)
       | None -> Error (Unknown_name target))
   | Parse.Assign_index { array; index; value } -> (
@@ -1342,7 +1358,7 @@ module Walk_block_to_list_every_local_it_assigns = struct
   let rec step found = function
     | Assign { local; value = _ } -> Some_local local :: found
     | If { condition = _; chosen; otherwise } -> List.fold_left step (List.fold_left step found chosen) otherwise
-    | Print _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> found
+    | Print _ | Draw_line _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> found
 
   let looped found = function Bind_each _ -> found | Each s -> step found s
 
@@ -1436,6 +1452,7 @@ module Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length
 
   let rec step values = function
     | Print { ending = _; value } -> expr value
+    | Draw_line { x1; y1; x2; y2 } -> expr x1 @ expr y1 @ expr x2 @ expr y2
     | Assign { local = _; value } -> expr value
     | Assign_index { held; index; value } -> (Indexes (Some_held held) :: arithmetic index) @ expr value
     | Assign_proved { proof; value } -> Indexes (Some_held (Proof.held proof)) :: expr value
@@ -1500,6 +1517,7 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
 
   let rec step counter = function
     | Print { ending = _; value } -> expr counter value
+    | Draw_line { x1; y1; x2; y2 } -> expr counter x1 @ expr counter y1 @ expr counter x2 @ expr counter y2
     | Assign { local = _; value } -> expr counter value
     | Push { held = _; value } -> expr counter value
     | Assign_index { held; index; value } ->
@@ -1586,6 +1604,14 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
 
   let rec step counter guarded = function
     | Print { ending; value } -> Print { ending; value = expr counter guarded value }
+    | Draw_line { x1; y1; x2; y2 } ->
+        Draw_line
+          {
+            x1 = expr counter guarded x1;
+            y1 = expr counter guarded y1;
+            x2 = expr counter guarded x2;
+            y2 = expr counter guarded y2;
+          }
     | Assign { local; value } -> Assign { local; value = expr counter guarded value }
     | Push { held; value } -> Push { held; value = expr counter guarded value }
     | Assign_index { held; index; value } -> (
@@ -1687,7 +1713,7 @@ let outside =
 
 let callable (_, binding) =
   match binding with
-  | Bound_function _ | Bound_void _ | Bound_print _ | Bound_builtin _ | Bound_global _ | Bound_array_global _ -> true
+  | Bound_function _ | Bound_void _ | Bound_print _ | Bound_line | Bound_builtin _ | Bound_global _ | Bound_array_global _ -> true
   | Bound_let _ | Bound_const _ | Bound_counter _ | Bound_array_parameter _ -> false
 
 let rec bound_parameters scope = function
@@ -1845,7 +1871,7 @@ let rec checked_items ({ scope; local; global; array; func; functions; main; let
       checked_items { checking with scope; local; main = Statement found :: main; lets = Option.to_list bound @ lets } rest
 
 let builtins =
-  [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line); ("sqrt", Bound_builtin Takes_sqrt); ("to_f64", Bound_builtin Converts_to_f64);
+  [ ("print_line", Bound_print Newline); ("print", Bound_print Same_line); ("line", Bound_line); ("sqrt", Bound_builtin Takes_sqrt); ("to_f64", Bound_builtin Converts_to_f64);
     ("to_u32", Bound_builtin (Widens_to U32)); ("to_u64", Bound_builtin (Widens_to U64)); ("to_i32", Bound_builtin (Widens_to I32));
     ("to_i64", Bound_builtin (Widens_to I64)); ("round_to_i64", Bound_builtin Rounds_to_i64) ]
 

@@ -10,8 +10,8 @@ while (!globalThis.kavaPlayground) {
   await new Promise((ready) => setTimeout(ready, 10));
 }
 for (const program of programs) {
-  const { text, status } = globalThis.kavaPlayground.run(readFileSync(program, "utf8"));
+  const { pieces, status } = globalThis.kavaPlayground.run(readFileSync(program, "utf8"));
   const name = basename(program, ".kava");
-  writeFileSync(join(out, `${name}.page`), text);
+  writeFileSync(join(out, `${name}.page`), pieces.map((piece) => piece.text).join(""));
   writeFileSync(join(out, `${name}.page_status`), String(status));
 }

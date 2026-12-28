@@ -148,6 +148,7 @@ val endings : ending list
 
 type 'returns step =
   | Print : { ending : ending; value : 'k expr } -> 'returns step
+  | Draw_line : { x1 : f64_valued expr; y1 : f64_valued expr; x2 : f64_valued expr; y2 : f64_valued expr } -> 'returns step
   | Assign : { local : 'k Local.t; value : 'k expr } -> 'returns step
   | Assign_index : { held : 'k held; index : integer_valued arithmetic; value : 'k expr } -> 'returns step
   | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
@@ -241,6 +242,8 @@ type refusal =
 
 val refusal_text : refusal -> string
 
+val line_start : string
+val line_between : string
 val texts : checked -> string list
 val main_locals : checked -> int
 val main_most_indexed : checked -> int

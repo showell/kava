@@ -1,0 +1,1 @@
+kava: refused: `n` has type i64 where f64 is wanted (line 3, column 16)

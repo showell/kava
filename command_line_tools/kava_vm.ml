@@ -6,8 +6,8 @@ let () =
           Printf.eprintf "kava_vm: %s is not VM code (byte %d)\n" path at_byte;
           exit Driver.undecodable_status
       | Ok code ->
-          let { Driver.printed; diagnostic; status } = Driver.shown (Vm.execute code) in
-          print_string printed;
+          let { Driver.pieces; diagnostic; status } = Driver.shown (Vm.execute code) in
+          List.iter (fun piece -> print_string (Vm.piece_text piece)) pieces;
           flush stdout;
           prerr_string diagnostic;
           exit status)

@@ -513,7 +513,7 @@ let store h next local value =
   (code @ [ Store (slot local, Rax) ], next)
 
 let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
-let write_text text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, 2L); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
+let write_text fd text = [ Mov_imm (Rax, 1L); Mov_imm (Rdi, fd); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
 
 let rec step returning h next = function
   | Check.If { condition; chosen; otherwise } ->
@@ -527,6 +527,19 @@ let rec step returning h next = function
   | Check.Print { ending; value } ->
       let code, next = expr h next value in
       (code @ [ Call (Routine (printer (Check.expr_scalar value) (Out ending))) ], next)
+  | Check.Draw_line { x1; y1; x2; y2 } ->
+      let pushed = in_order (fun next value -> let code, next = expr h next value in (code @ [ Push Rax ], next)) in
+      let code, next = pushed next [ x1; y1; x2; y2 ] in
+      let shown offset ending = [ Load_stack (Rax, offset); Call (Routine (Print_f64 (Out ending))) ] in
+      let between = write_text 1L Check.line_between in
+      ( code
+        @ write_text 1L Check.line_start
+        @ shown 24 Check.Same_line
+        @ between @ shown 16 Check.Same_line
+        @ between @ shown 8 Check.Same_line
+        @ between @ shown 0 Check.Newline
+        @ [ Add_imm (Rsp, 32) ],
+        next )
   | Check.Assign { local; value } -> store h next local value
   | Check.Assign_index { held; index; value } ->
       let index, next = arithmetic h next index in
@@ -553,7 +566,7 @@ let rec step returning h next = function
       let actual, next = arithmetic h (next + 1) actual in
       let code, next = pair next actual (right_side h expected) (fun next -> arithmetic h next expected) in
       let shown offset = [ Load_stack (Rax, offset); Call (Routine (printer scalar Diagnostic)) ] in
-      let piece = function Check.Text text -> write_text text | Check.Got -> shown 0 | Check.Expected -> shown 8 in
+      let piece = function Check.Text text -> write_text 2L text | Check.Got -> shown 0 | Check.Expected -> shown 8 in
       let passed =
         match scalar with
         | Check.Integer_scalar integer -> [ Cmp (Rax, Rcx); Jump (holding integer relation, Passed k) ]
@@ -779,7 +792,7 @@ let push_routine w =
     Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax;
     Store_element { elements = Behind_header Rdx; pointer = Rdi; index = Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
 
-let trap_routine trap = write_text (Check.trap_text trap) @ exit_with (Check.trap_status trap)
+let trap_routine trap = write_text 2L (Check.trap_text trap) @ exit_with (Check.trap_status trap)
 
 let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
 

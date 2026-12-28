@@ -4,6 +4,8 @@ const source = document.getElementById("source");
 const run = document.getElementById("run");
 const output = document.getElementById("output");
 const ending = document.getElementById("ending");
+const canvas = document.getElementById("canvas");
+const pen = canvas.getContext("2d");
 
 function compiler() {
   const deadline = Date.now() + LOAD_TIMEOUT_MS;
@@ -24,15 +26,29 @@ try {
     source.value = PROGRAMS[Number(programs.value)].source;
     output.textContent = "";
     ending.textContent = "";
+    pen.clearRect(0, 0, canvas.width, canvas.height);
   };
   programs.addEventListener("change", choose);
   choose();
   const kava = await compiler();
   const go = () => {
     output.textContent = "";
+    pen.clearRect(0, 0, canvas.width, canvas.height);
     ending.textContent = "running…";
     try {
-      const { text, status } = kava.run(source.value);
+      const { pieces, status } = kava.run(source.value);
+      let text = "";
+      pen.strokeStyle = "black";
+      pen.lineWidth = 1;
+      for (const piece of pieces) {
+        if (piece.line) {
+          const [x1, y1, x2, y2] = piece.line;
+          pen.beginPath();
+          pen.moveTo(x1, y1);
+          pen.lineTo(x2, y2);
+          pen.stroke();
+        } else text += piece.text;
+      }
       output.textContent = text;
       ending.textContent = `exit status ${status}`;
     } catch (e) {

@@ -7,16 +7,29 @@ let run source =
   | Error text -> Refused text
   | Ok checked -> ( match Vm.read (Vm.run checked) with Error { Vm.at_byte } -> Undecodable at_byte | Ok code -> Ran (Vm.execute code))
 
+let text_piece text = Js.Unsafe.obj [| ("text", Js.Unsafe.inject (Js.string text)) |]
+
+let piece = function
+  | Vm.Printed text -> text_piece text
+  | Vm.Drew { x1; y1; x2; y2 } as drew ->
+      let numbers = Array.map (fun bits -> Js.number_of_float (Int64.float_of_bits bits)) [| x1; y1; x2; y2 |] in
+      Js.Unsafe.obj
+        [| ("text", Js.Unsafe.inject (Js.string (Vm.piece_text drew))); ("line", Js.Unsafe.inject (Js.array numbers)) |]
+
+let diagnosed pieces diagnostic = List.map piece pieces @ if String.equal diagnostic "" then [] else [ text_piece diagnostic ]
+
 let shown = function
-  | Refused text -> (text, Driver.refused_status)
-  | Undecodable at_byte -> (Printf.sprintf "kava: the compiled program is not VM code (byte %d)\n" at_byte, Driver.undecodable_status)
+  | Refused text -> ([ text_piece text ], Driver.refused_status)
+  | Undecodable at_byte ->
+      ([ text_piece (Printf.sprintf "kava: the compiled program is not VM code (byte %d)\n" at_byte) ], Driver.undecodable_status)
   | Ran outcome ->
-      let { Driver.printed; diagnostic; status } = Driver.shown outcome in
-      (printed ^ diagnostic, status)
+      let { Driver.pieces; diagnostic; status } = Driver.shown outcome in
+      (diagnosed pieces diagnostic, status)
 
 let answer source =
-  let text, status = shown (run source) in
-  Js.Unsafe.obj [| ("text", Js.Unsafe.inject (Js.string text)); ("status", Js.Unsafe.inject status) |]
+  let pieces, status = shown (run source) in
+  Js.Unsafe.obj
+    [| ("pieces", Js.Unsafe.inject (Js.array (Array.of_list pieces))); ("status", Js.Unsafe.inject status) |]
 
 let () =
   Js.export "kavaPlayground"

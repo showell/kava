@@ -364,6 +364,18 @@ let rec step returning messages h a = function
   | Check.Run { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
   | Check.Return r -> returning h a r
   | Check.Print { ending; value } -> expr h a value @ [ Call (Own (printer (Check.expr_scalar value) (Out ending))) ]
+  | Check.Draw_line { x1; y1; x2; y2 } ->
+      let shown ending = [ Call (Own (Print_f64 (Out ending))) ] in
+      let next local = write_text messages 1l Check.line_between @ [ Local_get local ] @ shown Check.Same_line in
+      expr h a x1 @ expr h a y1 @ expr h a x2 @ expr h a y2
+      @ [ Local_set (a + 2); Local_set (a + 1); Local_set a ]
+      @ write_text messages 1l Check.line_start
+      @ shown Check.Same_line
+      @ next a
+      @ next (a + 1)
+      @ write_text messages 1l Check.line_between
+      @ [ Local_get (a + 2) ]
+      @ shown Check.Newline
   | Check.Assign { local; value } -> store h a local value
   | Check.Assign_index { held; index; value } ->
       arithmetic h a index @ expr h a value

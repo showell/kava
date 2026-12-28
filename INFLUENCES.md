@@ -85,6 +85,8 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   instead of inferring it.
 - **`print` beside `print_line`**: Rust's `print!` and `println!`, the
   newline in the name.
+- **`line(x1, y1, x2, y2)`**: p5.js's `line`, as kava's earlier playground had it; the canvas's
+  coordinates, origin top left, y down.
 - **`a.push(v)`**: Rust's `Vec::push` (Steve 12-26: "we basically went with
   Rust as the influence"), a void statement that grows the array in place,
   not JavaScript's push, which gives the new length. Running out of memory
