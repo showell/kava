@@ -50,7 +50,10 @@ the three (`pascal_backend/`).
   `brief.shale`, which assembles a delegated agent's brief from WORKING.md's
   implementer and review sections. And `differential_programs.shale`, run by
   hand, never by the gate: it generates well-typed programs from a seed and
-  holds the VM, wasm and x86 to each other on every one.
+  holds the VM, wasm and x86 to each other on every one. And
+  `mutations_killed.shale`, run by hand too: it makes each of its one-edit
+  mutations of the compiler in turn, runs the gates on it, puts the file back
+  byte for byte, and names each mutation no gate fails.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.

@@ -1,0 +1,358 @@
+-- budget: programs=1000 steps=200000000
+-- quality_assurance/mutations_killed.shale: how strong the gates are, by
+-- mutation (q427). Steve 12-28: "You can be liberal with clock time tonight
+-- and conservative with changes." Each mutation below is one exact edit of
+-- one compiler source, the kind of slip a real bug could be (an off-by-one
+-- bound, a relation swapped, a printer's rounding digit, a trap's status, two
+-- operands evaluated in the other order, a loop's step, a growth factor, a
+-- sign mask), with its reason. One at a time, the script makes the edit, runs
+-- the one gate (and, for a mutation under pascal_backend/, Pascal's gate too),
+-- records whether a gate failed and the line it stopped on, then puts the
+-- file back byte for byte and checks it. A mutation no gate fails survives:
+-- a finding, either a gap in the tests (some program would tell the mutant
+-- apart) or an equivalent mutation (no program could).
+--
+-- It is run by hand, never by the gate, from the repository's root:
+--
+--   shale --undo-on-stop quality_assurance/mutations_killed.shale
+--   shale --undo-on-stop quality_assurance/mutations_killed.shale only=vm_index_bound,x86_range_exit
+--
+-- A mutation of wasm or x86 that reaches a benchmark's code is killed by the
+-- benchmark's frozen code before any oracle is read. refreeze=1 judges each
+-- mutation by the programs' oracles alone: every gate run of a mutant
+-- refreezes every benchmark, and each benchmark's frozen files are put back
+-- after it, byte for byte, and checked:
+--
+--   shale --undo-on-stop quality_assurance/mutations_killed.shale refreeze=1
+--
+-- --undo-on-stop puts a mutated file back if the run itself stops. It refuses
+-- to start unless git sees no change under compiler_layers/, pascal_backend/,
+-- compiler_driver/ and kava_programs/benchmarks/ and both gates pass as the
+-- tree stands, and it ends by
+-- running the one gate on the restored tree and checking git sees no change
+-- there again. Each gate takes the box's CPUs: never run it beside a build, a
+-- gate or a timing. A mutation whose old text isn't in its file exactly once,
+-- or whose new text is the old, is refused before any file is touched.
+
+const WHO = "mutations_killed.shale"
+const WATCHED = {"compiler_layers/", "pascal_backend/", "compiler_driver/", "kava_programs/benchmarks/"}
+const GATE = "quality_assurance/gate.shale"
+const PASCAL_GATE = "pascal_backend/gate.shale"
+const GATE_TIMEOUT_MS = 600000
+
+const MUTATIONS = {
+  {name = "vm_narrow_largest", file = "compiler_layers/vm/vm.ml",
+   old = [=[Int64.compare result (Check.value_bits (Check.largest integer)) > 0]=],
+   new = [=[Int64.compare result (Check.value_bits (Check.largest integer)) >= 0]=],
+   why = "the VM's u8, u32 and i32 overflow check traps on the largest value itself, an off-by-one bound"},
+  {name = "vm_unsigned_compare_signed", file = "compiler_layers/vm/vm.ml",
+   old = [=[| Check.Unsigned -> Int64.unsigned_compare a b]=],
+   new = [=[| Check.Unsigned -> Int64.compare a b]=],
+   why = "the VM compares unsigned integers as signed, so a u64 at or past 2^63 orders below 0"},
+  {name = "vm_index_bound", file = "compiler_layers/vm/vm.ml",
+   old = [=[Int64.unsigned_compare index (Int64.of_int grown.length) >= 0]=],
+   new = [=[Int64.unsigned_compare index (Int64.of_int grown.length) > 0]=],
+   why = "the VM's bounds check lets the index equal to the length through, reading past the last element"},
+  {name = "vm_push_growth", file = "compiler_layers/vm/vm.ml",
+   old = [=[Array.make (2 * capacity) 0L]=],
+   new = [=[Array.make (capacity + 1) 0L]=],
+   why = "the VM's push grows its block by one slot instead of doubling it"},
+  {name = "vm_range_step", file = "compiler_layers/vm/vm.ml",
+   old = [=[[ Load (slot counter); Constant 1L; Add number; Store (slot counter) ]]=],
+   new = [=[[ Load (slot counter); Constant 2L; Add number; Store (slot counter) ]]=],
+   why = "the VM's range loop counts by two"},
+  {name = "vm_round_ties_odd", file = "compiler_layers/vm/vm.ml",
+   old = [=[if Float.rem below 2.0 = 0.0 then below else below +. 1.0]=],
+   new = [=[if Float.rem below 2.0 = 0.0 then below +. 1.0 else below]=],
+   why = "the VM's round_to_i64 rounds a tie to odd instead of even"},
+  {name = "vm_u64_to_f64_sticky", file = "compiler_layers/vm/vm.ml",
+   old = [=[Int64.logor (Int64.shift_right_logical value 1) (Int64.logand value 1L)]=],
+   new = [=[Int64.shift_right_logical value 1]=],
+   why = "the VM's to_f64 of a u64 at or past 2^63 drops the sticky bit before halving, so it rounds twice"},
+  {name = "vm_call_depth", file = "compiler_layers/vm/vm.ml",
+   old = [=[if depth >= Check.depth_limit then raise]=],
+   new = [=[if depth > Check.depth_limit then raise]=],
+   why = "the VM lets one call more than the depth limit through"},
+  {name = "check_depth_limit", file = "compiler_layers/check/check.ml",
+   old = [=[let depth_limit = 1000]=],
+   new = [=[let depth_limit = 999]=],
+   why = "the language's call depth limit is 999, not 1000"},
+  {name = "check_line_separator", file = "compiler_layers/check/check.ml",
+   old = [=[let line_between = " "]=],
+   new = [=[let line_between = ", "]=],
+   why = "the line row's separator between coordinates is a comma and a space"},
+  {name = "check_f64_text_sticky", file = "compiler_layers/check/check.ml",
+   old = [=[(sticky 18 || digit 16 mod 2 = 1)]=],
+   new = [=[(sticky 19 || digit 16 mod 2 = 1)]=],
+   why = "the f64 printer's sticky test skips the 19th digit, so a tie decided there rounds to even"},
+  {name = "check_widens_least", file = "compiler_layers/check/check.ml",
+   old = [=[Int64.compare (value_bits (least wider)) (value_bits (least narrower)) <= 0]=],
+   new = [=[Int64.compare (value_bits (least wider)) (value_bits (least narrower)) < 0]=],
+   why = "widening is refused between two types of the same least value (u8 to u32)"},
+  {name = "check_least_literal", file = "compiler_layers/check/check.ml",
+   old = [=[if Int64.unsigned_compare bits (Int64.neg (value_bits (least integer))) > 0 then]=],
+   new = [=[if Int64.unsigned_compare bits (Int64.neg (value_bits (least integer))) >= 0 then]=],
+   why = "a negated literal of the least i32 or i64 is refused as too small"},
+  {name = "check_guard_inverted", file = "compiler_layers/check/check.ml",
+   old = [=[Compare (Greater_equal, Operand (Length held), Operand (Read limit))]=],
+   new = [=[Compare (Less_equal, Operand (Length held), Operand (Read limit))]=],
+   why = "a range loop's guard takes its unchecked fast path when the other array is shorter than the limit"},
+  {name = "check_failure_status", file = "compiler_layers/check/check.ml",
+   old = [=[let failure_status = 1]=],
+   new = [=[let failure_status = 3]=],
+   why = "a trap and a failed expect exit 3, not 1"},
+  {name = "wasm_narrow_largest", file = "compiler_layers/wasm/wasm.ml",
+   old = [=[I64_const (Check.value_bits (Check.largest integer)); I64_gt_s; I32_or; overflow]=],
+   new = [=[I64_const (Check.value_bits (Check.largest integer)); I64_ge_s; I32_or; overflow]=],
+   why = "wasm's i32 overflow check traps on i32's largest value itself"},
+  {name = "wasm_index_bound", file = "compiler_layers/wasm/wasm.ml",
+   old = [=[[ I64_load length_at; I64_ge_u; Trap_if Check.Index_out_of_bounds ]]=],
+   new = [=[[ I64_load length_at; I64_gt_u; Trap_if Check.Index_out_of_bounds ]]=],
+   why = "wasm's bounds check lets the index equal to the length through"},
+  {name = "wasm_round_to_i64_upper", file = "compiler_layers/wasm/wasm.ml",
+   old = [=[@ nearest @ f64 0x43E0000000000000L @ [ F64_lt;]=],
+   new = [=[@ nearest @ f64 0x43E0000000000000L @ [ F64_le;]=],
+   why = "wasm's round_to_i64 accepts 2^63, which i64.trunc_f64_s then traps on with wasm's own trap"},
+  {name = "wasm_f64_text_round_digit", file = "compiler_layers/wasm/wasm.ml",
+   old = [=[byte_at p 17 @ [ I32_const 53l; I32_gt_u; Local_set up ]]=],
+   new = [=[byte_at p 17 @ [ I32_const 53l; I32_ge_u; Local_set up ]]=],
+   why = "wasm's f64 printer rounds up whenever the 18th digit is 5, never to even"},
+  {name = "wasm_trap_status", file = "compiler_layers/wasm/wasm.ml",
+   old = [=[@ [ I32_const (Int32.of_int (Check.trap_status trap)); Call (Host Proc_exit) ]]=],
+   new = [=[@ [ I32_const (Int32.of_int (Check.trap_status trap + 1)); Call (Host Proc_exit) ]]=],
+   why = "wasm's trap exits with the language's status plus one"},
+  {name = "wasm_push_allocation", file = "compiler_layers/wasm/wasm.ml",
+   old = [=[[ Local_get capacity; I64_const (Int64.of_int (2 * element_bytes)); I64_mul;]=],
+   new = [=[[ Local_get capacity; I64_const (Int64.of_int element_bytes); I64_mul;]=],
+   why = "wasm's push allocates half the block its new capacity claims"},
+  {name = "wasm_assign_index_order", file = "compiler_layers/wasm/wasm.ml",
+   old = [=[arithmetic h a index @ expr h a value
+      @ [ Local_set (a + 1); Local_set a ]]=],
+   new = [=[expr h a value @ arithmetic h a index
+      @ [ Local_set a; Local_set (a + 1) ]]=],
+   why = "wasm evaluates an indexed assignment's value before its index"},
+  {name = "x86_index_bound", file = "compiler_layers/x86/x86.ml",
+   old = [=[Trap_if (Above_or_equal, Check.Index_out_of_bounds)]=],
+   new = [=[Trap_if (Above, Check.Index_out_of_bounds)]=],
+   why = "x86's bounds check lets the index equal to the length through"},
+  {name = "x86_f64_negate_mask", file = "compiler_layers/x86/x86.ml",
+   old = [=[Mov_imm (Rcx, Int64.min_int); Xor (Rax, Rcx)]=],
+   new = [=[Mov_imm (Rcx, Int64.max_int); Xor (Rax, Rcx)]=],
+   why = "x86 negates an f64 by flipping every bit but the sign"},
+  {name = "x86_u32_add_flag", file = "compiler_layers/x86/x86.ml",
+   old = [=[| Check.U32, Check.Add -> [ Add32 (Rax, Rcx); Trap_if (Below, overflow) ]]=],
+   new = [=[| Check.U32, Check.Add -> [ Add32 (Rax, Rcx); Trap_if (Overflow, overflow) ]]=],
+   why = "x86's u32 add traps on the signed overflow flag instead of the carry"},
+  {name = "x86_unsigned_less_signed", file = "compiler_layers/x86/x86.ml",
+   old = [=[| Check.Unsigned, Check.Less -> Below]=],
+   new = [=[| Check.Unsigned, Check.Less -> Less]=],
+   why = "x86 compares unsigned integers with a signed less-than"},
+  {name = "x86_range_exit", file = "compiler_layers/x86/x86.ml",
+   old = [=[Jump (holding integer Check.Greater_equal, Loop_exit k)]=],
+   new = [=[Jump (holding integer Check.Greater, Loop_exit k)]=],
+   why = "x86's range loop runs once more, through the limit itself"},
+  {name = "x86_f64_text_round_digit", file = "compiler_layers/x86/x86.ml",
+   old = [=[Cmp_imm (Rax, 53); go Below Rounded; go Above Round_up;]=],
+   new = [=[Cmp_imm (Rax, 53); go Below Rounded; go Above_or_equal Round_up;]=],
+   why = "x86's f64 printer rounds up whenever the 18th digit is 5, never to even"},
+  {name = "x86_call_depth", file = "compiler_layers/x86/x86.ml",
+   old = [=[Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep)]=],
+   new = [=[Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater_or_equal, Check.Call_too_deep)]=],
+   why = "x86 traps one call before the depth limit"},
+  {name = "x86_push_allocation", file = "compiler_layers/x86/x86.ml",
+   old = [=[Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx);]=],
+   new = [=[Mov_imm (Rcx, Int64.of_int (width_bytes w)); Imul (Rdi, Rcx);]=],
+   why = "x86's push asks brk for half the block its new capacity claims"},
+  {name = "pascal_assign_index_order", file = "pascal_backend/pascal/pascal.ml",
+   old = [=[before_index @ before_value @ [ Assign_index]=],
+   new = [=[before_value @ before_index @ [ Assign_index]=],
+   why = "Pascal evaluates an indexed assignment's value before its index"},
+  {name = "pascal_range_relation", file = "pascal_backend/pascal/pascal.ml",
+   old = [=[relation = Check.Less; left = Slot c; right = Slot limit]=],
+   new = [=[relation = Check.Less_equal; left = Slot c; right = Slot limit]=],
+   why = "Pascal's range loop runs once more, through the limit itself"},
+  {name = "pascal_line_order", file = "pascal_backend/pascal/pascal.ml",
+   old = [=[@ print "Print_f64" x1 @ between @ print "Print_f64" y1 @ between]=],
+   new = [=[@ print "Print_f64" y1 @ between @ print "Print_f64" x1 @ between]=],
+   why = "Pascal prints a line's y1 before its x1"},
+  {name = "pascal_runtime_index_bound", file = "pascal_backend/kava_runtime.pas",
+   old = [=[if QWord(at) >= QWord(arrays[reference].length) then Trap]=],
+   new = [=[if QWord(at) > QWord(arrays[reference].length) then Trap]=],
+   why = "Pascal's runtime lets the index equal to the length through"},
+  {name = "pascal_runtime_round_ties", file = "pascal_backend/kava_runtime.pas",
+   old = [=[((part = half) and ((whole and 1) <> 0))]=],
+   new = [=[((part = half) and ((whole and 1) = 0))]=],
+   why = "Pascal's runtime rounds a tie in round_to_i64 to odd"},
+}
+
+function names_given(text)
+  local names = {}
+  for name in split(text, ",") do
+    if trim(name) ~= "" then names[trim(name)] = true end
+  end
+  return names
+end
+
+const ONLY = names_given(arg("only", ""))
+const REFREEZE = arg("refreeze", 0) == 1
+
+-- Every benchmark's frozen code, as {names, files}: the names refreeze= takes,
+-- and each frozen file's path and text.
+function frozen_code()
+  local names = {}
+  local files = {}
+  for p in glob("kava_programs/benchmarks/*.wasm.code") do push(names, re_find(p, "([^/]+)\\.wasm\\.code$").groups[1]) end
+  for p in glob("kava_programs/benchmarks/*.code") do push(files, {path = p, text = read(p)}) end
+  return {names = names, files = files}
+end
+
+-- What git sees changed under the watched folders, one line each.
+function watched_changes()
+  local changed = {}
+  for s in git_status(".") do
+    for w in WATCHED do
+      if starts_with(s.path, w) then push(changed, s.code .. " " .. s.path) end
+    end
+  end
+  return changed
+end
+
+-- The line a gate stopped on (its fail's message), with a build's first
+-- error and a laggard's first line when there are any.
+function stopped_line(out)
+  local stop = ""
+  local build_error = ""
+  local lag = ""
+  for line in lines(out) do
+    if stop == "" and starts_with(line, "── stopped") then stop = line end
+    if build_error == "" and starts_with(trim(line), "Error") then build_error = trim(line) end
+    if lag == "" and starts_with(line, "lags ") then lag = line end
+  end
+  local at = find(stop, "fail: ")
+  if at ~= nil then stop = sub(stop, at + 6) end
+  stop = re_replace(stop, " \\(\\d+ steps\\)$", "")
+  local parts = {}
+  for p in {stop, build_error, lag} do
+    if p ~= "" then push(parts, p) end
+  end
+  if #parts == 0 then return trim(get(last(lines(out), 1), 1, "")) end
+  return join(parts, " | ")
+end
+
+-- One gate's run, with its arguments: {passed, ms, line}.
+function gate_run(script, args)
+  local argv = {"shale", script}
+  for a in args do push(argv, a) end
+  local r = run(argv, {timeout_ms = GATE_TIMEOUT_MS, tail = 80})
+  local passed = r.ended == "exit" and r.code == 0
+  local line = ""
+  if not passed then line = r.ended .. " " .. tostring(r.code) .. ": " .. stopped_line(r.out) end
+  return {passed = passed, ms = r.ms, line = line}
+end
+
+-- The gates a mutation of path answers to.
+function gates_for(path)
+  if starts_with(path, "pascal_backend/") then return {GATE, PASCAL_GATE} end
+  return {GATE}
+end
+
+function judged(m, refrozen)
+  local found = {}
+  for script in gates_for(m.file) do
+    local args = {}
+    if script == GATE and refrozen ~= "" then args = {"refreeze=" .. refrozen} end
+    local g = gate_run(script, args)
+    g.script = script
+    push(found, g)
+  end
+  return found
+end
+
+local changed = watched_changes()
+if #changed > 0 then fail(WHO .. ": git sees changes under the watched folders; refusing to mutate them:\n" .. join(changed, "\n")) end
+
+local chosen = {}
+local refused = {}
+for m in MUTATIONS do
+  if #keys(ONLY) == 0 or has_key(ONLY, m.name) then
+    local text = read(m.file)
+    local count = #find_all(text, m.old)
+    if count ~= 1 then
+      push(refused, m.name .. ": its old text is in " .. m.file .. " " .. count .. " times, not once")
+    elseif m.old == m.new then
+      push(refused, m.name .. ": its new text is its old")
+    else
+      push(chosen, m)
+    end
+  end
+end
+for name in keys(ONLY) do
+  local known = false
+  for m in MUTATIONS do
+    if m.name == name then known = true end
+  end
+  if not known then fail(WHO .. ": only=" .. name .. ": no mutation of that name") end
+end
+for line in refused do print("refused " .. line) end
+
+local total_ms = 0
+for script in {GATE, PASCAL_GATE} do
+  local g = gate_run(script, {})
+  total_ms = total_ms + g.ms
+  if not g.passed then fail(WHO .. ": " .. script .. " fails on the unmutated tree, so no mutation could be judged: " .. g.line) end
+  print("ok   " .. script .. " passes unmutated (" .. g.ms .. " ms)")
+end
+
+local frozen = frozen_code()
+local refrozen = ""
+if REFREEZE then refrozen = join(frozen.names, ",") end
+
+local results = {}
+for m in chosen do
+  local original = read(m.file)
+  local at = find(original, m.old)
+  replace(m.file, sub(original, 1, at - 1) .. m.new .. sub(original, at + #m.old))
+  local attempted = attempt(judged, m, refrozen)
+  replace(m.file, original)
+  if read(m.file) ~= original then fail(WHO .. ": " .. m.file .. " is not back byte for byte after " .. m.name) end
+  for f in frozen.files do
+    if read(f.path) ~= f.text then replace(f.path, f.text) end
+    if read(f.path) ~= f.text then fail(WHO .. ": " .. f.path .. " is not back byte for byte after " .. m.name) end
+  end
+  if #watched_changes() > 0 then fail(WHO .. ": git still sees a change after restoring " .. m.name .. ":\n" .. join(watched_changes(), "\n")) end
+  if not attempted.ok then fail(WHO .. ": " .. m.name .. ": judging it stopped (" .. m.file .. " is restored): " .. attempted.error) end
+  local killed_by = {}
+  local ms = 0
+  for g in attempted.value do
+    ms = ms + g.ms
+    if not g.passed then push(killed_by, g.script .. ": " .. g.line) end
+  end
+  total_ms = total_ms + ms
+  local verdict = "survived"
+  if #killed_by > 0 then verdict = "killed" end
+  push(results, {m = m, verdict = verdict, killed_by = killed_by})
+  print(pad(verdict, 9) .. m.name .. " (" .. ms .. " ms)")
+  for line in killed_by do print("         " .. line) end
+  yield()
+end
+
+local final = gate_run(GATE, {})
+total_ms = total_ms + final.ms
+if not final.passed then fail(WHO .. ": the one gate fails on the restored tree: " .. final.line) end
+local left = watched_changes()
+local diff = git_diff(".", {paths = WATCHED})
+if #left > 0 or diff ~= "" then fail(WHO .. ": the tree is not as it was:\n" .. join(left, "\n") .. "\n" .. diff) end
+print("ok   the restored tree passes the one gate and git sees no change under " .. join(WATCHED, ", ") .. " (" .. final.ms .. " ms)")
+
+local killed = 0
+local survivors = {}
+for r in results do
+  if r.verdict == "killed" then killed = killed + 1 else push(survivors, r.m) end
+end
+print("")
+local judged_by = "every check"
+if REFREEZE then judged_by = "the programs' oracles alone, every benchmark refrozen" end
+print(#results .. " mutations judged by " .. judged_by .. ", in " .. (total_ms // 1000) .. " s of gate runs: " .. killed .. " killed, " .. #survivors .. " survived, " .. #refused .. " refused")
+for m in survivors do
+  print("survived " .. m.name .. " (" .. m.file .. "): " .. m.why)
+end
