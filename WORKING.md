@@ -26,24 +26,29 @@ one day reach the GPU. Shale, its complement, is for one-off programs and
 short scripts in the Linux shell, so it favors convenience (Steve 12-26: "I
 also want Shale and Kava to be somewhat complementary.").
 
-**Programs drive everything.** Every feature exists because a program needs
-it: a test program, a playground program or a benchmark, all named in
-GOALS.md. A column (section 4) is named for the program that motivates it
-and builds only what that program needs. A feature no program motivates is
-refused (Steve 12-15: "If none of our benchmark programs or playground
-programs ... motivate the need for a JS feature, we should be highly
-skeptical of it and just refuse it for now."). The aim stays broad (Steve
-12-18: "Kava must solve every problem JS solves, just not in every way JS
-solves it.").
+**Programs set the priorities; every column leaves a coherent language.**
+kava is informed by real-world programs: the test programs, playground
+programs and benchmarks GOALS.md names. They decide which column comes next,
+and each column is named for the program that motivates it. But a column
+isn't done when its program runs: the language it leaves behind is a
+coherent language in its own right, so whatever the column adds goes
+everywhere its kind goes (section 3, "No holes"). kava on 12-28 is an
+example: a coherent language for mathematical work. At this stage a hole is
+far worse than a premature feature (Steve 12-28: "We are at the stage of the
+compiler where the no-holes pitfall is far worse than the pitfall of
+premature features."). What no program's column brings in, a whole new
+family of features, is refused (Steve 12-15: "we should be highly skeptical
+of it and just refuse it for now."). The aim stays broad (Steve 12-18: "Kava
+must solve every problem JS solves, just not in every way JS solves it.").
 
-**Build only what a program needs, and nothing waits.** Nothing is built
-early, carelessly or on speculation: no type, field, layer, document or test
-ahead of the program that needs it, and nothing shaped "for later". Nothing
-is pending or half-retired either: no test of a gap, no folder of tests
-waiting on a column, no count of tests passing. Cruft is paid for again on
-every later change, so it costs far more than building when the need comes
-(Steve 12-26: "You vastly underestimate how much more costly cruft is
-versus building.").
+**Nothing speculative, and nothing waits.** Nothing is built ahead of the
+column that needs it, or shaped "for later": no type, field, layer, document
+or test for a column not yet begun. Making the current column coherent is
+not speculation. Nothing is pending or half-retired either: no test of a
+gap, no folder of tests waiting on a column, no count of tests passing.
+Cruft is paid for again on every later change, so it costs far more than
+building when the need comes (Steve 12-26: "You vastly underestimate how
+much more costly cruft is versus building.").
 
 **Refuse what makes no sense.** When kava could give a doubtful program a
 meaning or refuse it, it refuses: a doubtful acceptance opens pitfalls that
@@ -207,9 +212,9 @@ drift or wasting resources").
 
 ## 3. The language's rules
 
-**No holes: a type fits everywhere its kind fits.** A program motivates a
-type; the type then goes everywhere its kind goes before anything is built
-on it. f64 goes wherever the integer types go: `let` and `const`, globals,
+**No holes: a type fits everywhere its kind fits.** This is section 1's
+coherence, for types. A program motivates a type; the type then goes
+everywhere its kind goes before anything is built on it. f64 goes wherever the integer types go: `let` and `const`, globals,
 parameters and returns, arrays (their literals, elements, pushes and array
 parameters), assignment, comparison, `expect`, `?:` and printing. What
 counts or measures stays integer: an index, a length, a range's bounds. A
@@ -258,7 +263,8 @@ one is part of what kava is. When it isn't clear which, ask (Steve 12-26:
 
 **A column is one feature, built end to end.** It is motivated by one
 program and built through every layer, on wasm, x86 and the VM, before the
-next column starts: the opposite of finishing one layer first. Each column
+next column starts: the opposite of finishing one layer first. It ends with
+the language coherent (section 1). Each column
 also brings a playground program. In order:
 
 1. **The program.** Before Steve sees a proposed program, the session
