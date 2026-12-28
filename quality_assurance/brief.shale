@@ -56,12 +56,12 @@ if slots ~= "" and not exists(slots) then brief_fail("slots= " .. slots .. " doe
 local kava = real(".")
 local parts = {}
 push(parts, "# Brief: " .. column .. ", " .. role .. "\n")
-push(parts, "You are working on kava, a small compiler in OCaml at " .. kava .. ". Read " .. kava .. "/WORKING.md first, then " .. kava .. "/README.md and " .. kava .. "/INFLUENCES.md. All shell work on this box goes through Shale (a hook refuses anything else): read " .. real("repos:shale/README.md") .. " and " .. real("repos:shale/docs/SHALE-AGENTS.md") .. " before your first command, and prefer the Read and Grep tools for reading code. The gate's header, " .. kava .. "/quality_assurance/gate.shale, says how kava is built and checked.\n")
+push(parts, "You are working on kava, a small compiler in OCaml at " .. kava .. ". Read " .. kava .. "/WORKING.md first, then " .. kava .. "/README.md. All shell work on this box goes through Shale (a hook refuses anything else): read " .. real("repos:shale/README.md") .. " and " .. real("repos:shale/docs/SHALE-AGENTS.md") .. " before your first command, and prefer the Read and Grep tools for reading code. The gate's header, " .. kava .. "/quality_assurance/gate.shale, says how kava is built and checked.\n")
 push(parts, "Two habits, learned from earlier briefs: before naming a new file, read the naming rules and lints of the repo it goes in (its README or WORKING.md says where they are); and run every command you hand back exactly as you write it, so the reader can paste it.\n")
 if role == "task" then
   push(parts, read(task))
 elseif role == "implementer" then
-  push(parts, "Your contract is the types note: " .. real(note) .. ". What it doesn't name isn't built. The worked pattern to read first is commit " .. pattern .. " (git show " .. pattern .. ", through Shale).\n")
+  push(parts, "Your contract is the types note: " .. real(note) .. ". What it doesn't name isn't built. A feature that lands gains its line in " .. kava .. "/INFLUENCES.md. The worked pattern to read first is commit " .. pattern .. " (git show " .. pattern .. ", through Shale).\n")
 elseif role == "types_review" then
   push(parts, "This is the types review. Its input is the types note: " .. real(note) .. ". Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program.\n")
 else

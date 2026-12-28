@@ -4,7 +4,7 @@ Where kava's built features come from, so an agent can guess how a new one
 should behave. A line lands with its feature, never ahead of it; the
 decisions themselves live in WORKING.md. One of them shapes every line here:
 kava's subset has no holes, so a type goes everywhere its kind goes
-(WORKING.md, the standing call "No holes").
+(WORKING.md, the rule "No holes").
 
 - **Syntax: semicolons, braces, `function`, `while`, `if`/`else`, the
   ternary, `==` and `!=`**: JavaScript and C, for familiarity. A kava
