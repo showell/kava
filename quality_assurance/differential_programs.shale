@@ -55,6 +55,15 @@ const TARGETS = targets(PASCAL)
 const PASCAL_UNITS = OUT .. "/pascal_units"
 const EXTENSIONS = {vm = "kvm", wasm = "wasm", x86 = "x86"}
 const RUN_TIMEOUT_MS = 10000
+-- Every target runs under prlimit's address-space limit, so a program that
+-- fills memory meets kava's out-of-memory trap on each, where each can be
+-- compared, and never the kernel's killer on this 8 GB box with no swap.
+-- 512 MiB lets the slowest target, the VM, reach the trap in about 3 s where
+-- 2 GiB took it past RUN_TIMEOUT_MS (seed 104's program 398). wasmtime
+-- reserves 4 GiB and its guard pages for a linear memory before a program
+-- starts; reserving none, it maps what the memory grows to.
+const ADDRESS_SPACE = "536870912"
+const WASMTIME_RESERVES_NOTHING = {"-O", "memory-reservation=0", "-O", "memory-guard-size=0", "-O", "memory-reservation-for-growth=0"}
 const KEPT_LINES = 20000
 const MOST_REDUCTION_TRIALS = 3000
 
@@ -608,15 +617,22 @@ function case_compile(source, dir)
   return found
 end
 
+function case_limited_run(argv)
+  local limited = {"prlimit", "--as=" .. ADDRESS_SPACE, "--"}
+  for a in argv do push(limited, a) end
+  return run(limited, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: prlimit holds a generated program to 512 MiB of address space"})
+end
+
 function case_run(dir)
   local outcomes = {}
-  local vm = run({KAVA_VM, dir .. "/program.kvm"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: the kava VM the build made"})
-  local wasm = run({"wasmtime", dir .. "/program.wasm"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES})
-  local x86 = run({"./" .. dir .. "/program.x86"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: the x86 executable kava just wrote"})
+  local vm = case_limited_run({KAVA_VM, dir .. "/program.kvm"})
+  local wasm_argv = {"wasmtime"}
+  for o in WASMTIME_RESERVES_NOTHING do push(wasm_argv, o) end
+  push(wasm_argv, dir .. "/program.wasm")
+  local wasm = case_limited_run(wasm_argv)
+  local x86 = case_limited_run({"./" .. dir .. "/program.x86"})
   local runs = {{"vm", vm}, {"wasm", wasm}, {"x86", x86}}
-  if PASCAL then
-    push(runs, {"pascal", run({"./" .. dir .. "/program"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: the executable Free Pascal just wrote"})})
-  end
+  if PASCAL then push(runs, {"pascal", case_limited_run({"./" .. dir .. "/program"})}) end
   outcomes.agree = true
   outcomes.all_stopped = true
   for pair in runs do

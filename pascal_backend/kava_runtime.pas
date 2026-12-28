@@ -66,15 +66,19 @@ procedure Diagnostic_f64(value: Int64);
 implementation
 
 type
+  Int64s = array of Int64;
   Elements = record
     length: Int64;
-    items: array of Int64;
+    items: Int64s;
   end;
 
 var
   depth: Int64;
   arrays: array of Elements;
   limbs: array of LongInt;
+  growing: Boolean;
+  growing_text: AnsiString;
+  growing_status: LongInt;
 
 const
   capacity = High(SizeInt) div (2 * SizeOf(Int64));
@@ -108,6 +112,20 @@ procedure Trap(const text: AnsiString; status: LongInt);
 begin
   Diagnostic_text(text);
   Diagnostic_end(status);
+end;
+
+procedure Grow(var items: Int64s; count: Int64; const text: AnsiString; status: LongInt);
+begin
+  growing_text := text;
+  growing_status := status;
+  growing := True;
+  SetLength(items, count);
+  growing := False;
+end;
+
+procedure Heap_exhausted(number: LongInt; address: CodePointer; frame: Pointer);
+begin
+  if growing and (number = 203) then Trap(growing_text, growing_status);
 end;
 
 procedure Enter_call(limit: Int64; const text: AnsiString; status: LongInt);
@@ -253,7 +271,7 @@ var
 begin
   if System.Length(items) > capacity then Trap(text, status);
   arrays[reference].length := System.Length(items);
-  SetLength(arrays[reference].items, System.Length(items));
+  Grow(arrays[reference].items, System.Length(items), text, status);
   for k := 0 to System.Length(items) - 1 do arrays[reference].items[k] := items[k];
 end;
 
@@ -281,8 +299,8 @@ begin
   held := System.Length(arrays[reference].items);
   if arrays[reference].length = held then begin
     if held > capacity div 2 then Trap(text, status);
-    if held = 0 then SetLength(arrays[reference].items, 1)
-    else SetLength(arrays[reference].items, 2 * held);
+    if held = 0 then Grow(arrays[reference].items, 1, text, status)
+    else Grow(arrays[reference].items, 2 * held, text, status);
   end;
   arrays[reference].items[arrays[reference].length] := value;
   Inc(arrays[reference].length);
@@ -557,6 +575,7 @@ begin
 end;
 
 initialization
+  ErrorProc := @Heap_exhausted;
   SetMXCSR(GetMXCSR or $1F80);
   Set8087CW(Get8087CW or $3F);
 end.
