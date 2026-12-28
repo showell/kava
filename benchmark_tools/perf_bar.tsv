@@ -37,7 +37,7 @@ b476c90	changed	range_loop_two_arrays	kava-x86	1000	median_wall_ms_3_rounds	523
 b476c90	changed	range_loop_two_arrays	kava-wasm	1000000	median_wall_ms_3_rounds	893
 b476c90	changed	range_loop_two_arrays	kava-wasm-v8	1000000	median_wall_ms_3_rounds	793
 b476c90	changed	range_loop_two_arrays	kava-x86	1000000	median_wall_ms_3_rounds	805
-4972e59	changed	run_fib_race	kava-x86	740000	median_wall_ms_1_rounds	29509
+22b7a04	clean	run_fib_race	kava-x86	740000	median_wall_ms_1_rounds	27003
 4972e59	changed	run_fib_race	kava-wasm	740000	median_wall_ms_1_rounds	27895
 4972e59	changed	run_fib_race	kava-wasm-v8	740000	median_wall_ms_1_rounds	17085
 4972e59	changed	run_fib_race	kava-wasm-v8-defaults	740000	median_wall_ms_1_rounds	16621
