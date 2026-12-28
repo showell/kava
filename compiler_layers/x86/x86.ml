@@ -1,5 +1,4 @@
-type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi
-type home_register = R8 | R9 | R10 | R12 | R13 | R14 | R15
+type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi | R8 | R9 | R10 | R11 | R12 | R13 | R14 | R15
 type channel = Out of Check.ending | Diagnostic
 type stream = Stdout | Stderr
 type width = One | Four | Eight
@@ -76,7 +75,7 @@ type load = Zero_extended_byte | Zero_extended_four | Sign_extended_four | Eight
 type slot = Slot of int
 type global_slot = Global of int
 type memory = Length_at of reg | Capacity_at of reg | Elements_at of reg
-type elements = Hoisted of slot | Hoisted_home of home_register | Behind_header of reg
+type elements = Hoisted of slot | Hoisted_home of reg | Behind_header of reg
 
 type instr =
   | Mov_imm of reg * Int64.t
@@ -150,10 +149,6 @@ type instr =
   | Call of callee
   | Ret
   | Syscall
-  | Load_home of reg * home_register
-  | Store_home of home_register * reg
-  | Save_home of slot * home_register
-  | Restore_home of home_register * slot
 
 type context = { hoisted : (Check.some_held * slot) list; live : xmm list; target : xmm; spare : xmm list }
 
@@ -921,7 +916,7 @@ let homes code =
   | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Load_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Store_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
+  | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
   | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
         (span, heat, entered, found)
   in
@@ -952,8 +947,8 @@ let homes code =
 
 let homed held i =
   match i with
-  | Load (reg, s) -> ( match List.assoc_opt s held with Some home -> Load_home (reg, home) | None -> i)
-  | Store (s, reg) -> ( match List.assoc_opt s held with Some home -> Store_home (home, reg) | None -> i)
+  | Load (reg, s) -> ( match List.assoc_opt s held with Some home -> Mov (reg, home) | None -> i)
+  | Store (s, reg) -> ( match List.assoc_opt s held with Some home -> Mov (home, reg) | None -> i)
   | Load_element ({ elements = Hoisted s; _ } as l) -> (
       match List.assoc_opt s held with Some home -> Load_element { l with elements = Hoisted_home home } | None -> i)
   | Store_element ({ elements = Hoisted s; _ } as l) -> (
@@ -967,7 +962,7 @@ let homed held i =
   | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Load_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Store_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
+  | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
   | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       i
 
@@ -1003,11 +998,11 @@ let kava_function f =
     List.mapi (fun j home -> (Slot (base + hoisted + j), home)) (List.filter (fun home -> List.exists (fun (_, h) -> h = home) held) pool)
   in
   [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, 8 * (base + hoisted + List.length saved)) ]
-  @ List.map (fun (s, home) -> Save_home (s, home)) saved
+  @ List.map (fun (s, home) -> Store (s, home)) saved
   @ [ Inc Rbx; Cmp_imm (Rbx, Check.depth_limit); Trap_if (Greater, Check.Call_too_deep) ]
   @ code
   @ [ Here Epilogue; Dec Rbx ]
-  @ List.map (fun (s, home) -> Restore_home (home, s)) saved
+  @ List.map (fun (s, home) -> Load (home, s)) saved
   @ [ Mov (Rsp, Rbp); Pop Rbp; Ret ]
 
 let lower inlined =
@@ -1039,8 +1034,26 @@ let lower inlined =
         (Check.main_arrays checked);
   }
 
-let number = function Rax -> 0 | Rcx -> 1 | Rdx -> 2 | Rbx -> 3 | Rsp -> 4 | Rbp -> 5 | Rsi -> 6 | Rdi -> 7
-let home_number = function R8 -> 0 | R9 -> 1 | R10 -> 2 | R12 -> 4 | R13 -> 5 | R14 -> 6 | R15 -> 7
+let number = function
+  | Rax -> 0
+  | Rcx -> 1
+  | Rdx -> 2
+  | Rbx -> 3
+  | Rsp -> 4
+  | Rbp -> 5
+  | Rsi -> 6
+  | Rdi -> 7
+  | R8 -> 8
+  | R9 -> 9
+  | R10 -> 10
+  | R11 -> 11
+  | R12 -> 12
+  | R13 -> 13
+  | R14 -> 14
+  | R15 -> 15
+
+let low reg = number reg land 7
+let high reg = number reg lsr 3
 
 let condition_code = function
   | Always -> None
@@ -1060,42 +1073,56 @@ let condition_code = function
 
 let loaded pointer = function
   | Hoisted s -> Load (pointer, s)
-  | Hoisted_home home -> Load_home (pointer, home)
+  | Hoisted_home home -> Mov (pointer, home)
   | Behind_header header -> Load_memory (pointer, Elements_at header)
 
 let rec instruction i =
   let b = Buffer.create 16 in
   let byte n = Buffer.add_char b (Char.chr n) in
   let int32 n = Buffer.add_int32_le b (Int32.of_int n) in
-  let rex_w = 0x48 in
-  let rex_wr = 0x4c in
-  let rex_wb = 0x49 in
+  let rex ~w ~r ~x ~base = 0x40 lor (w lsl 3) lor (r lsl 2) lor (x lsl 1) lor base in
+  let wide ~r ~x ~base = byte (rex ~w:1 ~r ~x ~base) in
+  let narrow ~r ~x ~base = if r lor x lor base <> 0 then byte (rex ~w:0 ~r ~x ~base) in
   let register_pair op dst src =
-    byte rex_w;
+    wide ~r:(high src) ~x:0 ~base:(high dst);
     byte op;
-    byte (0xc0 lor (number src lsl 3) lor number dst)
+    byte (0xc0 lor (low src lsl 3) lor low dst)
   in
   let extended op extension reg =
-    byte rex_w;
+    wide ~r:0 ~x:0 ~base:(high reg);
     byte op;
-    byte (0xc0 lor (extension lsl 3) lor number reg)
+    byte (0xc0 lor (extension lsl 3) lor low reg)
   in
   let immediate extension reg n =
     extended 0x81 extension reg;
     int32 n
   in
-  let frame_operand rex op field (Slot s) =
-    byte rex;
+  let frame_operand op reg (Slot s) =
+    wide ~r:(high reg) ~x:0 ~base:0;
     byte op;
-    byte (0x85 lor (field lsl 3));
+    byte (0x85 lor (low reg lsl 3));
     int32 (-8 * (s + 1))
   in
-  let addressed op reg memory =
-    byte rex_w;
+  let rip_relative op reg place =
+    wide ~r:(high reg) ~x:0 ~base:0;
     byte op;
-    byte (0x44 lor (number reg lsl 3));
+    byte (0x05 lor (low reg lsl 3));
+    int32 0;
+    Some place
+  in
+  let stack_relative op reg disp =
+    wide ~r:(high reg) ~x:0 ~base:0;
+    byte op;
+    byte (0x84 lor (low reg lsl 3));
+    byte 0x24;
+    int32 disp
+  in
+  let addressed op reg memory =
     let header base displacement =
-      byte (0x20 lor number base);
+      wide ~r:(high reg) ~x:0 ~base:(high base);
+      byte op;
+      byte (0x44 lor (low reg lsl 3));
+      byte (0x20 lor low base);
       byte displacement
     in
     match memory with
@@ -1103,97 +1130,101 @@ let rec instruction i =
     | Capacity_at base -> header base capacity_at
     | Elements_at base -> header base elements_at
   in
-  let element_operand reg base index w =
-    byte (0x44 lor (number reg lsl 3));
-    byte ((scale w lsl 6) lor (number index lsl 3) lor number base);
+  let element_operand field base index w =
+    byte (0x44 lor (low field lsl 3));
+    byte ((scale w lsl 6) lor (low index lsl 3) lor low base);
     byte 0
   in
   let encoded i = Buffer.add_string b (fst (instruction i)) in
   let load_element into base index load =
+    let r = high into and x = high index and bb = high base in
     (match load with
     | Zero_extended_byte ->
-        byte rex_w;
+        wide ~r ~x ~base:bb;
         byte 0x0f;
         byte 0xb6
-    | Zero_extended_four -> byte 0x8b
+    | Zero_extended_four ->
+        narrow ~r ~x ~base:bb;
+        byte 0x8b
     | Sign_extended_four ->
-        byte rex_w;
+        wide ~r ~x ~base:bb;
         byte 0x63
     | Eight_bytes ->
-        byte rex_w;
+        wide ~r ~x ~base:bb;
         byte 0x8b);
     element_operand into base index (load_width load)
   in
   let store_element from base index w =
+    let r = high from and x = high index and bb = high base in
     (match w with
     | One ->
-        byte 0x40;
+        byte (rex ~w:0 ~r ~x ~base:bb);
         byte 0x88
-    | Four -> byte 0x89
+    | Four ->
+        narrow ~r ~x ~base:bb;
+        byte 0x89
     | Eight ->
-        byte rex_w;
+        wide ~r ~x ~base:bb;
         byte 0x89);
     element_operand from base index w
   in
-  let relative_to place =
-    int32 0;
-    Some place
-  in
   let xmm = function Xmm0 -> 0 | Xmm1 -> 1 | Xmm2 -> 2 | Xmm3 -> 3 | Xmm4 -> 4 | Xmm5 -> 5 | Xmm6 -> 6 | Xmm7 -> 7 in
-  let sse prefix rex op field rm =
+  let sse_pair prefix op a c =
     byte prefix;
-    if rex then byte rex_w;
+    byte 0x0f;
+    byte op;
+    byte (0xc0 lor (xmm a lsl 3) lor xmm c)
+  in
+  let sse_with_register prefix op ~field ~rm ~r ~rm_high =
+    byte prefix;
+    wide ~r ~x:0 ~base:rm_high;
     byte 0x0f;
     byte op;
     byte (0xc0 lor (field lsl 3) lor rm)
+  in
+  let f64_element op x elements pointer index =
+    encoded (loaded pointer elements);
+    byte 0xf2;
+    narrow ~r:0 ~x:(high index) ~base:(high pointer);
+    byte 0x0f;
+    byte op;
+    byte (0x44 lor (xmm x lsl 3));
+    byte ((scale Eight lsl 6) lor (low index lsl 3) lor low pointer);
+    byte 0
   in
   let short_code condition = match condition_code condition with Some code -> code - 0x10 | None -> 0xeb in
   let jump condition place =
     match condition_code condition with
     | None ->
         byte 0xe9;
-        relative_to place
+        int32 0;
+        Some place
     | Some code ->
         byte 0x0f;
         byte code;
-        relative_to place
+        int32 0;
+        Some place
   in
   let target =
     match i with
     | Mov_imm (reg, n) ->
-        byte rex_w;
-        byte (0xb8 lor number reg);
+        wide ~r:0 ~x:0 ~base:(high reg);
+        byte (0xb8 lor low reg);
         Buffer.add_int64_le b n;
         None
     | Mov (dst, src) ->
         register_pair 0x89 dst src;
         None
     | Load (reg, s) ->
-        frame_operand rex_w 0x8b (number reg) s;
+        frame_operand 0x8b reg s;
         None
     | Store (s, reg) ->
-        frame_operand rex_w 0x89 (number reg) s;
-        None
-    | Load_home (reg, home) ->
-        byte rex_wr;
-        byte 0x89;
-        byte (0xc0 lor (home_number home lsl 3) lor number reg);
-        None
-    | Store_home (home, reg) ->
-        byte rex_wb;
-        byte 0x89;
-        byte (0xc0 lor (number reg lsl 3) lor home_number home);
-        None
-    | Save_home (s, home) ->
-        frame_operand rex_wr 0x89 (home_number home) s;
-        None
-    | Restore_home (home, s) ->
-        frame_operand rex_wr 0x8b (home_number home) s;
+        frame_operand 0x89 reg s;
         None
     | Load_argument (reg, k) ->
-        byte rex_w;
+        wide ~r:(high reg) ~x:0 ~base:0;
         byte 0x8b;
-        byte (0x85 lor (number reg lsl 3));
+        byte (0x85 lor (low reg lsl 3));
         int32 (16 + (8 * k));
         None
     | Add (dst, src) ->
@@ -1203,22 +1234,25 @@ let rec instruction i =
         register_pair 0x29 dst src;
         None
     | Imul (dst, src) ->
-        byte rex_w;
+        wide ~r:(high dst) ~x:0 ~base:(high src);
         byte 0x0f;
         byte 0xaf;
-        byte (0xc0 lor (number dst lsl 3) lor number src);
+        byte (0xc0 lor (low dst lsl 3) lor low src);
         None
     | Add32 (dst, src) ->
+        narrow ~r:(high src) ~x:0 ~base:(high dst);
         byte 0x01;
-        byte (0xc0 lor (number src lsl 3) lor number dst);
+        byte (0xc0 lor (low src lsl 3) lor low dst);
         None
     | Sub32 (dst, src) ->
+        narrow ~r:(high src) ~x:0 ~base:(high dst);
         byte 0x29;
-        byte (0xc0 lor (number src lsl 3) lor number dst);
+        byte (0xc0 lor (low src lsl 3) lor low dst);
         None
     | Mul32 reg ->
+        narrow ~r:0 ~x:0 ~base:(high reg);
         byte 0xf7;
-        byte (0xc0 lor (4 lsl 3) lor number reg);
+        byte (0xc0 lor (4 lsl 3) lor low reg);
         None
     | Cmov (condition, dst, src) -> (
         match condition_code condition with
@@ -1226,15 +1260,15 @@ let rec instruction i =
             register_pair 0x89 dst src;
             None
         | Some code ->
-            byte rex_w;
+            wide ~r:(high dst) ~x:0 ~base:(high src);
             byte 0x0f;
             byte (code - 0x40);
-            byte (0xc0 lor (number dst lsl 3) lor number src);
+            byte (0xc0 lor (low dst lsl 3) lor low src);
             None)
     | Imul_imm (reg, n) ->
-        byte rex_w;
+        wide ~r:(high reg) ~x:0 ~base:(high reg);
         byte 0x69;
-        byte (0xc0 lor (number reg lsl 3) lor number reg);
+        byte (0xc0 lor (low reg lsl 3) lor low reg);
         int32 n;
         None
     | Add_imm (reg, n) ->
@@ -1256,8 +1290,9 @@ let rec instruction i =
         register_pair 0x85 x y;
         None
     | Zero reg ->
+        narrow ~r:(high reg) ~x:0 ~base:(high reg);
         byte 0x31;
-        byte (0xc0 lor (number reg lsl 3) lor number reg);
+        byte (0xc0 lor (low reg lsl 3) lor low reg);
         None
     | Inc reg ->
         extended 0xff 0 reg;
@@ -1269,7 +1304,7 @@ let rec instruction i =
         extended 0xf7 3 reg;
         None
     | Cqo ->
-        byte rex_w;
+        byte 0x48;
         byte 0x99;
         None
     | Idiv reg ->
@@ -1282,49 +1317,27 @@ let rec instruction i =
         extended 0xf7 6 reg;
         None
     | Push reg ->
-        byte (0x50 lor number reg);
+        narrow ~r:0 ~x:0 ~base:(high reg);
+        byte (0x50 lor low reg);
         None
     | Pop reg ->
-        byte (0x58 lor number reg);
+        narrow ~r:0 ~x:0 ~base:(high reg);
+        byte (0x58 lor low reg);
         None
     | Store_dl_at_rsi ->
         byte 0x88;
-        byte (0x10 lor number Rsi);
+        byte (0x10 lor low Rsi);
         None
     | Load_stack (reg, disp) ->
-        byte rex_w;
-        byte 0x8b;
-        byte (0x84 lor (number reg lsl 3));
-        byte 0x24;
-        int32 disp;
+        stack_relative 0x8b reg disp;
         None
     | Lea_stack (reg, disp) ->
-        byte rex_w;
-        byte 0x8d;
-        byte (0x84 lor (number reg lsl 3));
-        byte 0x24;
-        int32 disp;
+        stack_relative 0x8d reg disp;
         None
-    | Lea_message (reg, text) ->
-        byte rex_w;
-        byte 0x8d;
-        byte (0x05 lor (number reg lsl 3));
-        relative_to (Message text)
-    | Load_global (reg, g) ->
-        byte rex_w;
-        byte 0x8b;
-        byte (0x05 lor (number reg lsl 3));
-        relative_to (Global_slot g)
-    | Store_global (g, reg) ->
-        byte rex_w;
-        byte 0x89;
-        byte (0x05 lor (number reg lsl 3));
-        relative_to (Global_slot g)
-    | Lea_array (reg, k) ->
-        byte rex_w;
-        byte 0x8d;
-        byte (0x05 lor (number reg lsl 3));
-        relative_to (Array_place k)
+    | Lea_message (reg, text) -> rip_relative 0x8d reg (Message text)
+    | Load_global (reg, g) -> rip_relative 0x8b reg (Global_slot g)
+    | Store_global (g, reg) -> rip_relative 0x89 reg (Global_slot g)
+    | Lea_array (reg, k) -> rip_relative 0x8d reg (Array_place k)
     | Load_memory (reg, memory) ->
         addressed 0x8b reg memory;
         None
@@ -1343,22 +1356,10 @@ let rec instruction i =
         store_element from pointer index w;
         None
     | Load_f64_element { into; elements; pointer; index } ->
-        encoded (loaded pointer elements);
-        byte 0xf2;
-        byte 0x0f;
-        byte 0x10;
-        byte (0x44 lor (xmm into lsl 3));
-        byte ((scale Eight lsl 6) lor (number index lsl 3) lor number pointer);
-        byte 0;
+        f64_element 0x10 into elements pointer index;
         None
     | Store_f64_element { elements; pointer; index; from } ->
-        encoded (loaded pointer elements);
-        byte 0xf2;
-        byte 0x0f;
-        byte 0x11;
-        byte (0x44 lor (xmm from lsl 3));
-        byte ((scale Eight lsl 6) lor (number index lsl 3) lor number pointer);
-        byte 0;
+        f64_element 0x11 from elements pointer index;
         None
     | Copy_elements { header; block; pointer; counter; value; width = w } ->
         encoded (Load_memory (pointer, Elements_at header));
@@ -1384,42 +1385,42 @@ let rec instruction i =
         byte 0x05;
         jump Always (Inner label)
     | Movq_to_xmm (x, reg) ->
-        sse 0x66 true 0x6e (xmm x) (number reg);
+        sse_with_register 0x66 0x6e ~field:(xmm x) ~rm:(low reg) ~r:0 ~rm_high:(high reg);
         None
     | Movq_from_xmm (reg, x) ->
-        sse 0x66 true 0x7e (xmm x) (number reg);
+        sse_with_register 0x66 0x7e ~field:(xmm x) ~rm:(low reg) ~r:0 ~rm_high:(high reg);
         None
-    | Addsd (a, b) ->
-        sse 0xf2 false 0x58 (xmm a) (xmm b);
+    | Addsd (a, c) ->
+        sse_pair 0xf2 0x58 a c;
         None
-    | Subsd (a, b) ->
-        sse 0xf2 false 0x5c (xmm a) (xmm b);
+    | Subsd (a, c) ->
+        sse_pair 0xf2 0x5c a c;
         None
-    | Mulsd (a, b) ->
-        sse 0xf2 false 0x59 (xmm a) (xmm b);
+    | Mulsd (a, c) ->
+        sse_pair 0xf2 0x59 a c;
         None
-    | Divsd (a, b) ->
-        sse 0xf2 false 0x5e (xmm a) (xmm b);
+    | Divsd (a, c) ->
+        sse_pair 0xf2 0x5e a c;
         None
-    | Sqrtsd (a, b) ->
-        sse 0xf2 false 0x51 (xmm a) (xmm b);
+    | Sqrtsd (a, c) ->
+        sse_pair 0xf2 0x51 a c;
         None
-    | Ucomisd (a, b) ->
-        sse 0x66 false 0x2e (xmm a) (xmm b);
+    | Ucomisd (a, c) ->
+        sse_pair 0x66 0x2e a c;
         None
     | Cvtsi2sd (x, reg) ->
-        sse 0xf2 true 0x2a (xmm x) (number reg);
+        sse_with_register 0xf2 0x2a ~field:(xmm x) ~rm:(low reg) ~r:0 ~rm_high:(high reg);
         None
-    | Roundsd (a, b) ->
+    | Roundsd (a, c) ->
         byte 0x66;
         byte 0x0f;
         byte 0x3a;
         byte 0x0b;
-        byte (0xc0 lor (xmm a lsl 3) lor xmm b);
+        byte (0xc0 lor (xmm a lsl 3) lor xmm c);
         byte 0x00;
         None
     | Cvttsd2si (reg, x) ->
-        sse 0xf2 true 0x2c (number reg) (xmm x);
+        sse_with_register 0xf2 0x2c ~field:(low reg) ~rm:(xmm x) ~r:(high reg) ~rm_high:0;
         None
     | Shr_imm (reg, n) ->
         extended 0xc1 5 reg;
@@ -1435,41 +1436,38 @@ let rec instruction i =
         register_pair 0x21 dst src;
         None
     | Store_stack (disp, reg) ->
-        byte rex_w;
-        byte 0x89;
-        byte (0x84 lor (number reg lsl 3));
-        byte 0x24;
-        int32 disp;
+        stack_relative 0x89 reg disp;
         None
     | Load_limb (reg, index) ->
-        byte rex_w;
+        wide ~r:(high reg) ~x:(high index) ~base:0;
         byte 0x8b;
-        byte (0x04 lor (number reg lsl 3));
-        byte (0xc0 lor (number index lsl 3) lor number Rsp);
+        byte (0x04 lor (low reg lsl 3));
+        byte (0xc0 lor (low index lsl 3) lor low Rsp);
         None
     | Store_limb (index, reg) ->
-        byte rex_w;
+        wide ~r:(high reg) ~x:(high index) ~base:0;
         byte 0x89;
-        byte (0x04 lor (number reg lsl 3));
-        byte (0xc0 lor (number index lsl 3) lor number Rsp);
+        byte (0x04 lor (low reg lsl 3));
+        byte (0xc0 lor (low index lsl 3) lor low Rsp);
         None
     | Load_byte (reg, base, disp) ->
-        byte rex_w;
+        wide ~r:(high reg) ~x:0 ~base:(high base);
         byte 0x0f;
         byte 0xb6;
-        byte (0x80 lor (number reg lsl 3) lor number base);
+        byte (0x80 lor (low reg lsl 3) lor low base);
         int32 disp;
         None
     | Store_byte (base, disp, reg) ->
-        byte 0x40;
+        byte (rex ~w:0 ~r:(high reg) ~x:0 ~base:(high base));
         byte 0x88;
-        byte (0x80 lor (number reg lsl 3) lor number base);
+        byte (0x80 lor (low reg lsl 3) lor low base);
         int32 disp;
         None
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
         byte 0xe8;
-        relative_to (Callee callee)
+        int32 0;
+        Some (Callee callee)
     | Here _ -> None
     | Ret ->
         byte 0xc3;
@@ -1487,7 +1485,7 @@ let here = function
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
+  | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
   | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       None
 
