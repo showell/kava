@@ -2173,9 +2173,6 @@ let reached calls roots =
 
 let calls_itself calls index = List.mem index (List.nth calls.from_each_function index)
 
-let call_sites calls index =
-  List.length (List.filter (fun callee -> callee = index) (calls.from_main @ List.concat calls.from_each_function))
-
 let below_recursion calls = reached calls (List.filter (calls_itself calls) (List.init (List.length calls.from_each_function) Fun.id))
 
 module Walk_block_to_count_the_operations_it_does = struct
@@ -2485,8 +2482,7 @@ let with_callee_if_inlinable calls inlining f =
   match callee with
   | Some callee when not (List.exists (calls_itself calls) (reached calls [ index ])) ->
       if
-        call_sites calls index = 1
-        || Walk_block_to_count_the_operations_it_does.walk (callee_body (List.length (function_parameters f)) callee) <= most_operations_inlined
+        Walk_block_to_count_the_operations_it_does.walk (callee_body (List.length (function_parameters f)) callee) <= most_operations_inlined
       then { callees = (index, callee) :: inlining.callees }
       else inlining
   | Some _ | None -> inlining
