@@ -525,13 +525,19 @@ and expr_scalar : type k. k expr -> k scalar = function
   | Arithmetic s -> arithmetic_scalar s
   | Choose { condition = _; chosen; otherwise = _ } -> expr_scalar chosen
 
-let as_constant : type k. k expr -> Int64.t option = function
+let as_literal : type k. k expr -> k operand option = function
   | Choose _ | Arithmetic (Binary _) -> None
   | Arithmetic (Operand o) -> (
       match o with
-      | Constant value -> Some (value_bits value)
-      | F64_constant f -> Some (F64.bits f)
+      | Constant _ | F64_constant _ -> Some o
       | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _ | Negate _ | Chosen _ -> None)
+
+let literal_bits : type k. k operand -> Int64.t option = function
+  | Constant value -> Some (value_bits value)
+  | F64_constant f -> Some (F64.bits f)
+  | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _ | Negate _ | Chosen _ -> None
+
+let as_constant e = Option.bind (as_literal e) literal_bits
 
 type refusal =
   | Unknown_name of Parse.name
@@ -2713,6 +2719,108 @@ module Walk_program_to_keep_only_the_functions_it_is_given_and_number_them_dense
     }
 end
 
+module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = struct
+  type literal = Literal : 'k Global.t * 'k operand -> literal
+
+  let read_as_literal : type k. literal list -> k Global.t -> k operand -> k operand =
+   fun literals global o ->
+    match List.find_opt (fun (Literal (bound, _)) -> Global.index bound = Global.index global) literals with
+    | Some (Literal (bound, literal)) -> ( match same_scalar (Global.scalar bound) (Global.scalar global) with Some Same -> literal | None -> o)
+    | None -> o
+
+  let rec operand : type k. literal list -> k operand -> k operand =
+   fun literals o ->
+    match o with
+    | Constant _ | F64_constant _ | Read _ | Index_proved _ | Length _ -> o
+    | Read_global global -> read_as_literal literals global o
+    | Call { func; arguments } -> Call { func; arguments = List.map (argument literals) arguments }
+    | Index { held; index } -> Index { held; index = arithmetic literals index }
+    | Sqrt e -> Sqrt (expr literals e)
+    | To_f64 e -> To_f64 (expr literals e)
+    | Widened { argument; wider } -> Widened { argument = expr literals argument; wider }
+    | Rounded_to_i64 { argument; rounding } -> Rounded_to_i64 { argument = expr literals argument; rounding }
+    | Negate negated -> Negate (arithmetic literals negated)
+    | Chosen { condition; chosen; otherwise } ->
+        Chosen { condition = comparison literals condition; chosen = expr literals chosen; otherwise = expr literals otherwise }
+
+  and argument literals = function
+    | Scalar_argument { parameter; value } -> Scalar_argument { parameter; value = expr literals value }
+    | Array_argument { parameter; array } -> Array_argument { parameter; array = array_expr literals array }
+
+  and array_expr : type k. literal list -> k array_expr -> k array_expr =
+   fun literals -> function
+    | Held _ as held -> held
+    | Choose_held { condition; chosen; otherwise } ->
+        Choose_held { condition = comparison literals condition; chosen = array_expr literals chosen; otherwise = array_expr literals otherwise }
+
+  and arithmetic : type k. literal list -> k arithmetic -> k arithmetic =
+   fun literals -> function
+    | Operand o -> Operand (operand literals o)
+    | Binary (operator, left, right) -> Binary (operator, arithmetic literals left, arithmetic literals right)
+
+  and expr : type k. literal list -> k expr -> k expr =
+   fun literals -> function
+    | Arithmetic a -> Arithmetic (arithmetic literals a)
+    | Choose { condition; chosen; otherwise } ->
+        Choose { condition = comparison literals condition; chosen = expr literals chosen; otherwise = expr literals otherwise }
+
+  and comparison literals = function Compare (relation, left, right) -> Compare (relation, arithmetic literals left, arithmetic literals right)
+
+  let stored literals = function Store { local; init } -> Store { local; init = expr literals init }
+
+  let rec step : type r. literal list -> (r -> r) -> r step -> r step =
+   fun literals returned -> function
+    | Print { ending; value } -> Print { ending; value = expr literals value }
+    | Draw_line { x1; y1; x2; y2 } -> Draw_line { x1 = expr literals x1; y1 = expr literals y1; x2 = expr literals x2; y2 = expr literals y2 }
+    | Assign { local; value } -> Assign { local; value = expr literals value }
+    | Assign_index { held; index; value } -> Assign_index { held; index = arithmetic literals index; value = expr literals value }
+    | Assign_proved { proof; value } -> Assign_proved { proof; value = expr literals value }
+    | Push { held; value } -> Push { held; value = expr literals value }
+    | Expect { at; relation; actual; expected } -> Expect { at; relation; actual = arithmetic literals actual; expected = arithmetic literals expected }
+    | If { condition; chosen; otherwise } ->
+        If
+          {
+            condition = comparison literals condition;
+            chosen = List.map (statement literals returned) chosen;
+            otherwise = List.map (statement literals returned) otherwise;
+          }
+    | Run { func; arguments } -> Run { func; arguments = List.map (argument literals) arguments }
+    | Return r -> Return (returned r)
+    | Loop (While { condition; body }) -> Loop (While { condition = comparison literals condition; body = List.map (looped literals returned) body })
+    | Loop (Range { counter; limit; lo; hi; body; lengths; guard }) ->
+        Loop (Range { counter; limit; lo = arithmetic literals lo; hi = arithmetic literals hi; body = List.map (looped literals returned) body; lengths; guard })
+
+  and looped : type r. literal list -> (r -> r) -> r looped -> r looped =
+   fun literals returned -> function Bind_each store -> Bind_each (stored literals store) | Each s -> Each (step literals returned s)
+
+  and statement : type r. literal list -> (r -> r) -> r statement -> r statement =
+   fun literals returned -> function Bind store -> Bind (stored literals store) | Step s -> Step (step literals returned s)
+
+  let top literals = function
+    | Set_global { global; init } -> Set_global { global; init = expr literals init }
+    | Set_array_global { global; elements } -> Set_array_global { global; elements = List.map (expr literals) elements }
+    | Statement s -> Statement (statement literals never s)
+
+  let func literals = function
+    | Valued { id; body = Valued_returns_anywhere statements } ->
+        Valued { id; body = Valued_returns_anywhere (List.map (statement literals (expr literals)) statements) }
+    | Valued { id; body = Valued_returns_at_end { statements; gives } } ->
+        Valued { id; body = Valued_returns_at_end { statements = List.map (statement literals never) statements; gives = expr literals gives } }
+    | Void { id; body = Void_returns_anywhere statements } -> Void { id; body = Void_returns_anywhere (List.map (statement literals Fun.id) statements) }
+    | Void { id; body = Void_returns_at_end statements } -> Void { id; body = Void_returns_at_end (List.map (statement literals never) statements) }
+
+  let bound_in_order (literals, tops) found =
+    let found = top literals found in
+    match found with
+    | Set_global { global; init } -> (
+        match as_literal init with Some literal -> (Literal (global, literal) :: literals, tops @ [ found ]) | None -> (literals, tops @ [ found ]))
+    | Set_array_global _ | Statement _ -> (literals, tops @ [ found ])
+
+  let walk ({ functions; main } : checked) =
+    let literals, main = List.fold_left bound_in_order ([], []) main in
+    { functions = List.map (func literals) functions; main }
+end
+
 module Inlined : sig
   type t
 
@@ -2729,6 +2837,8 @@ let inlined checked =
   let program = Walk_program_to_inline_each_call_the_rules_allow.walk (Walk_program_to_list_the_functions_called_by_main_and_by_each_function.walk checked) checked in
   let calls = Walk_program_to_list_the_functions_called_by_main_and_by_each_function.walk program in
   let kept = List.sort compare (reached calls calls.from_main) in
-  Inlined.make
-    (if List.length kept = List.length program.functions then program
-     else Walk_program_to_keep_only_the_functions_it_is_given_and_number_them_densely.walk kept program)
+  let program =
+    if List.length kept = List.length program.functions then program
+    else Walk_program_to_keep_only_the_functions_it_is_given_and_number_them_densely.walk kept program
+  in
+  Inlined.make (Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal.walk program)

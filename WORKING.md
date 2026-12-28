@@ -346,7 +346,10 @@ reason by itself, a function holding a loop is never inlined (its call is
 paid once a loop, not once a pass), and nothing on a recursion's path is
 inlined, so the 1000-call depth limit stays exact. Check gives two types:
 the checked record, which the VM and Pascal take, and an Inlined record
-only check can make, which wasm and x86 take. Any function kava inlines
+only check can make, which wasm and x86 take. In it, besides the calls
+inlined, each const global bound to a literal is read as that literal, as
+Roc's twin does with its top-level constants (q467; Steve 12-28: "yes, go
+ahead with q467"). Any function kava inlines
 that Roc doesn't is named in a race report (Steve 12-28: "I'm generally
 skeptical of aggressive inlining... function calls should be cheap unless
 you're in a really hot loop").

@@ -131,13 +131,13 @@
      (local.get $6)
     )
     (local.set $0
-     (global.get $global$3)
+     (i64.const 1)
     )
     (loop $label
      (if
       (i64.lt_s
        (local.get $0)
-       (global.get $global$1)
+       (i64.const 1000)
       )
       (then
        (call $19
@@ -150,7 +150,7 @@
           (local.get $0)
          )
          (local.set $6
-          (global.get $global$3)
+          (i64.const 1)
          )
          (local.get $scratch)
         )
@@ -186,7 +186,7 @@
           (local.get $0)
          )
          (local.set $6
-          (global.get $global$3)
+          (i64.const 1)
          )
          (local.get $scratch_10)
         )
@@ -226,7 +226,7 @@
      (if
       (i64.lt_s
        (local.get $1)
-       (global.get $global$2)
+       (i64.const 3)
       )
       (then
        (call $20
@@ -239,7 +239,7 @@
           (local.get $1)
          )
          (local.set $6
-          (global.get $global$3)
+          (i64.const 1)
          )
          (local.get $scratch_11)
         )

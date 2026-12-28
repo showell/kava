@@ -2968,13 +2968,13 @@
        (local.get $84)
       )
       (local.set $0
-       (global.get $global$7)
+       (i64.const 20261128)
       )
       (local.set $1
        (i64.const 0)
       )
       (local.set $2
-       (global.get $global$2)
+       (i64.const 63)
       )
       (loop $label
        (if
@@ -2986,7 +2986,7 @@
          (local.set $0
           (call $25
            (local.get $0)
-           (global.get $global$11)
+           (i64.const 15)
           )
          )
          (local.set $10
@@ -3156,7 +3156,7 @@
           (i64.const 296)
          )
          (local.set $11
-          (global.get $global$12)
+          (i64.const 3)
          )
          (local.set $12
           (i64.const 0)
@@ -4133,7 +4133,7 @@
           )
          )
          (local.set $23
-          (global.get $global$13)
+          (i64.const 6)
          )
          (local.set $24
           (i64.const 0)
@@ -5517,7 +5517,7 @@
             (local.get $38)
            )
            (f64.reinterpret_i64
-            (global.get $global$18)
+            (i64.const 4517329193108106637)
            )
           )
           (then
@@ -5712,7 +5712,7 @@
             (local.get $42)
            )
            (local.set $84
-            (global.get $global$6)
+            (i64.const 3)
            )
            (local.get $scratch_141)
           )
@@ -5772,10 +5772,10 @@
           (i64.const 328)
          )
          (local.set $43
-          (global.get $global$14)
+          (i64.const 9)
          )
          (local.set $44
-          (global.get $global$17)
+          (i64.const 4587366580439587226)
          )
          (local.set $45
           (i64.const 0)
@@ -8058,7 +8058,7 @@
             (local.get $64)
            )
            (f64.reinterpret_i64
-            (global.get $global$18)
+            (i64.const 4517329193108106637)
            )
           )
           (then
@@ -8253,7 +8253,7 @@
             (local.get $68)
            )
            (local.set $84
-            (global.get $global$6)
+            (i64.const 3)
            )
            (local.get $scratch_193)
           )
@@ -8313,7 +8313,7 @@
           (i64.const 424)
          )
          (local.set $69
-          (global.get $global$15)
+          (i64.const 12)
          )
          (local.set $70
           (i64.const 0)
@@ -9469,7 +9469,7 @@
        (i64.const 0)
       )
       (local.set $4
-       (global.get $global$3)
+       (i64.const 1000)
       )
       (loop $label1
        (if
@@ -9481,7 +9481,7 @@
          (local.set $0
           (call $25
            (local.get $0)
-           (global.get $global$16)
+           (i64.const 3)
           )
          )
          (local.set $82
@@ -9664,7 +9664,7 @@
        (i64.const 0)
       )
       (local.set $6
-       (global.get $global$2)
+       (i64.const 63)
       )
       (loop $label2
        (if
@@ -9718,7 +9718,7 @@
        (i64.const 0)
       )
       (local.set $9
-       (global.get $global$1)
+       (i64.const 40)
       )
       (loop $label3
        (if
@@ -9756,7 +9756,7 @@
           (local.get $7)
          )
          (f64.reinterpret_i64
-          (global.get $global$20)
+          (i64.const 4696837146684686336)
          )
         )
        )
@@ -10987,7 +10987,7 @@
            (local.get $1)
           )
           (local.set $7
-           (global.get $global$6)
+           (i64.const 3)
           )
           (local.get $scratch)
          )
@@ -11150,7 +11150,7 @@
                             (local.get $3)
                            )
                            (local.set $7
-                            (global.get $global$6)
+                            (i64.const 3)
                            )
                            (local.get $scratch_11)
                           )
@@ -11580,7 +11580,7 @@
            (local.get $1)
           )
           (local.set $7
-           (global.get $global$6)
+           (i64.const 3)
           )
           (local.get $scratch_24)
          )
@@ -11920,7 +11920,7 @@
                        (local.get $3)
                       )
                       (local.set $7
-                       (global.get $global$6)
+                       (i64.const 3)
                       )
                       (local.get $scratch_31)
                      )
@@ -12173,7 +12173,7 @@
            (local.get $1)
           )
           (local.set $7
-           (global.get $global$6)
+           (i64.const 3)
           )
           (local.get $scratch_39)
          )
@@ -12626,7 +12626,7 @@
                   (local.get $3)
                  )
                  (local.set $7
-                  (global.get $global$6)
+                  (i64.const 3)
                  )
                  (local.get $scratch_49)
                 )
@@ -12729,7 +12729,7 @@
          (local.get $5)
         )
         (local.set $7
-         (global.get $global$6)
+         (i64.const 3)
         )
         (local.get $scratch_53)
        )
@@ -12766,7 +12766,7 @@
            (local.get $1)
           )
           (local.set $7
-           (global.get $global$6)
+           (i64.const 3)
           )
           (local.get $scratch_54)
          )
@@ -12851,7 +12851,7 @@
                               (local.get $3)
                              )
                              (local.set $7
-                              (global.get $global$6)
+                              (i64.const 3)
                              )
                              (local.get $scratch_55)
                             )
@@ -13487,7 +13487,7 @@
          (local.get $5)
         )
         (f64.reinterpret_i64
-         (global.get $global$19)
+         (i64.const 4606281698874543309)
         )
        )
        (then
@@ -15632,7 +15632,7 @@
          (local.get $3)
         )
         (local.set $22
-         (global.get $global$6)
+         (i64.const 3)
         )
         (local.get $scratch_73)
        )
@@ -17269,7 +17269,7 @@
          (local.get $6)
         )
         (local.set $13
-         (global.get $global$6)
+         (i64.const 3)
         )
         (local.get $scratch_47)
        )
@@ -18779,7 +18779,7 @@
          (local.get $3)
         )
         (local.set $25
-         (global.get $global$6)
+         (i64.const 3)
         )
         (local.get $scratch_56)
        )
@@ -21646,7 +21646,7 @@
                 (local.get $1)
                )
                (local.set $6
-                (global.get $global$6)
+                (i64.const 3)
                )
                (local.get $scratch_17)
               )
@@ -21718,7 +21718,7 @@
                    (local.get $1)
                   )
                   (local.set $6
-                   (global.get $global$6)
+                   (i64.const 3)
                   )
                   (local.get $scratch_18)
                  )
@@ -21984,7 +21984,7 @@
            (local.get $3)
           )
           (local.set $6
-           (global.get $global$6)
+           (i64.const 3)
           )
           (local.get $scratch_26)
          )
@@ -22416,7 +22416,7 @@
            (local.get $3)
           )
           (local.set $6
-           (global.get $global$6)
+           (i64.const 3)
           )
           (local.get $scratch_35)
          )
@@ -22453,7 +22453,7 @@
              (local.get $1)
             )
             (local.set $6
-             (global.get $global$6)
+             (i64.const 3)
             )
             (local.get $scratch_36)
            )
@@ -22639,7 +22639,7 @@
              (local.get $6)
             )
             (local.set $11
-             (global.get $global$8)
+             (i64.const 16807)
             )
             (local.get $scratch)
            )
@@ -22689,7 +22689,7 @@
              (local.get $12)
             )
             (local.set $11
-             (global.get $global$9)
+             (i64.const 2147483647)
             )
             (local.get $scratch_15)
            )
@@ -22739,7 +22739,7 @@
                  )
                 )
                 (f64.reinterpret_i64
-                 (global.get $global$10)
+                 (i64.const 4742290407616937984)
                 )
                )
               )
@@ -22990,7 +22990,7 @@
         (i64.const 0)
        )
        (local.set $1
-        (global.get $global$2)
+        (i64.const 63)
        )
        (loop $label
         (if
@@ -23010,7 +23010,7 @@
                (local.get $0)
               )
               (local.set $40
-               (global.get $global$5)
+               (i64.const 4)
               )
               (local.get $scratch)
              )
@@ -23067,7 +23067,7 @@
                (local.get $0)
               )
               (local.set $40
-               (global.get $global$5)
+               (i64.const 4)
               )
               (local.get $scratch_43)
              )
@@ -23130,7 +23130,7 @@
                (local.get $0)
               )
               (local.set $40
-               (global.get $global$5)
+               (i64.const 4)
               )
               (local.get $scratch_46)
              )
@@ -23599,10 +23599,10 @@
        (local.set $39
         (block (result i64)
          (local.set $scratch_54
-          (global.get $global$6)
+          (i64.const 3)
          )
          (local.set $39
-          (global.get $global$6)
+          (i64.const 3)
          )
          (br_if $block2
           (i64.ge_u
@@ -23668,7 +23668,7 @@
         (i64.const 1)
        )
        (local.set $3
-        (global.get $global$2)
+        (i64.const 63)
        )
        (loop $label1
         (if
@@ -23777,7 +23777,7 @@
                (local.get $12)
               )
               (local.set $40
-               (global.get $global$4)
+               (i64.const 3)
               )
               (local.get $scratch_57)
              )
@@ -23834,7 +23834,7 @@
                (local.get $11)
               )
               (local.set $40
-               (global.get $global$5)
+               (i64.const 4)
               )
               (local.get $scratch_58)
              )
@@ -23890,7 +23890,7 @@
              (local.get $11)
             )
             (local.set $40
-             (global.get $global$4)
+             (i64.const 3)
             )
             (local.get $scratch_61)
            )
@@ -23946,7 +23946,7 @@
              (local.get $13)
             )
             (local.set $40
-             (global.get $global$4)
+             (i64.const 3)
             )
             (local.get $scratch_62)
            )
@@ -24529,7 +24529,7 @@
                (local.get $11)
               )
               (local.set $40
-               (global.get $global$5)
+               (i64.const 4)
               )
               (local.get $scratch_75)
              )
@@ -24586,7 +24586,7 @@
                (local.get $12)
               )
               (local.set $40
-               (global.get $global$5)
+               (i64.const 4)
               )
               (local.get $scratch_76)
              )
@@ -24643,7 +24643,7 @@
                (local.get $13)
               )
               (local.set $40
-               (global.get $global$5)
+               (i64.const 4)
               )
               (local.get $scratch_77)
              )
@@ -24708,7 +24708,7 @@
         (i64.const 0)
        )
        (local.set $6
-        (global.get $global$2)
+        (i64.const 63)
        )
        (loop $label2
         (if
@@ -24723,7 +24723,7 @@
              (local.get $5)
             )
             (local.set $40
-             (global.get $global$4)
+             (i64.const 3)
             )
             (local.get $scratch_81)
            )
@@ -25755,7 +25755,7 @@
                (local.get $5)
               )
               (local.set $40
-               (global.get $global$4)
+               (i64.const 3)
               )
               (local.get $scratch_103)
              )
@@ -25812,7 +25812,7 @@
                (local.get $5)
               )
               (local.set $40
-               (global.get $global$5)
+               (i64.const 4)
               )
               (local.get $scratch_104)
              )
@@ -26270,7 +26270,7 @@
              (local.get $32)
             )
             (f64.reinterpret_i64
-             (global.get $global$18)
+             (i64.const 4517329193108106637)
             )
            )
            (then
@@ -26432,7 +26432,7 @@
                )
               )
               (local.set $39
-               (global.get $global$6)
+               (i64.const 3)
               )
               (br_if $block2
                (i64.ge_u
@@ -26482,7 +26482,7 @@
         (i64.const 0)
        )
        (local.set $8
-        (global.get $global$3)
+        (i64.const 1000)
        )
        (loop $label3
         (if
@@ -26497,7 +26497,7 @@
              (local.get $7)
             )
             (local.set $40
-             (global.get $global$2)
+             (i64.const 63)
             )
             (local.get $scratch_120)
            )
@@ -26538,7 +26538,7 @@
                (local.get $7)
               )
               (local.set $40
-               (global.get $global$4)
+               (i64.const 3)
               )
               (local.get $scratch_121)
              )
@@ -26595,7 +26595,7 @@
                (local.get $9)
               )
               (local.set $40
-               (global.get $global$5)
+               (i64.const 4)
               )
               (local.get $scratch_122)
              )
@@ -26651,7 +26651,7 @@
              (local.get $9)
             )
             (local.set $40
-             (global.get $global$4)
+             (i64.const 3)
             )
             (local.get $scratch_125)
            )
