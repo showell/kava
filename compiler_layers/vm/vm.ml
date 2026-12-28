@@ -99,7 +99,9 @@ let rec operand : type k. k Check.operand -> op list = function
   | Check.Length held -> reference held @ [ Array_length ]
   | Check.Chosen { condition; chosen; otherwise } -> expr (Check.Choose { condition; chosen; otherwise })
 
-and argument = function Check.Scalar_argument e -> expr e | Check.Array_argument chosen -> array_expr chosen
+and argument = function
+  | Check.Scalar_argument { parameter = _; value } -> expr value
+  | Check.Array_argument { parameter = _; array } -> array_expr array
 
 and array_expr : type k. k Check.array_expr -> op list = function
   | Check.Held held -> reference held
@@ -191,13 +193,11 @@ and statement base enclosing returning = function
 
 let returned value = expr value @ [ Return ]
 let left () = [ Leave ]
-let never (n : Check.nothing) = match n with _ -> .
-
 let top base = function
   | Check.Set_global { global; init } -> expr init @ [ Store_global (Check.Global.index global) ]
   | Check.Set_array_global { global; elements } ->
       List.concat_map expr elements @ [ New_array { index = Check.Array_global.index global; count = List.length elements } ]
-  | Check.Statement s -> statement base [] never s
+  | Check.Statement s -> statement base [] Check.never s
 
 let lower ({ Check.functions; main } as checked) =
   let frame f leaves ops =
@@ -212,8 +212,8 @@ let lower ({ Check.functions; main } as checked) =
               frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] returned) body)
           | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] left) body)
           | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
-              frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] never) body @ returned gives)
-          | Check.Void { id = _; body = Check.Void_returns_at_end body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] never) body))
+              frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] Check.never) body @ returned gives)
+          | Check.Void { id = _; body = Check.Void_returns_at_end body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] Check.never) body))
         functions;
     main =
       {

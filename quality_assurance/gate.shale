@@ -1,4 +1,4 @@
--- budget: arena_bytes=134217728 programs=2000 steps=10000000
+-- budget: arena_bytes=268435456 programs=2000 steps=10000000
 -- quality_assurance/gate.shale: kava's one gate (WORKING.md, "One fast gate, no
 -- ceremony"), run from the repository's root before every commit and push:
 --

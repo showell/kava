@@ -284,7 +284,9 @@ let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand
   | Check.Length held -> address held @ [ I64_load length_at ]
   | Check.Chosen { condition; chosen; otherwise } -> expr h a (Check.Choose { condition; chosen; otherwise })
 
-and argument h a = function Check.Scalar_argument e -> expr h a e | Check.Array_argument chosen -> array_expr h a chosen
+and argument h a = function
+  | Check.Scalar_argument { parameter = _; value } -> expr h a value
+  | Check.Array_argument { parameter = _; array } -> array_expr h a array
 
 and array_expr : type k. (Check.some_held * int) list -> int -> k Check.array_expr -> instr list =
  fun h a -> function
@@ -457,7 +459,7 @@ let pointer_locals most = List.init most (fun _ -> I32)
 let leave = [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
 let returned h a value = expr h a value @ leave @ [ Return ]
 let left _ _ () = leave @ [ Return ]
-let never _ _ (n : Check.nothing) = match n with _ -> .
+let never _ _ n = Check.never n
 
 let digits (signedness, channel) =
   let value = 0 in
@@ -722,7 +724,8 @@ let top messages a = function
              items)
   | Check.Statement s -> statement never messages [] a s
 
-let lower ({ Check.functions; main } as checked) =
+let lower inlined =
+  let ({ Check.functions; main } as checked) = Check.Inlined.program inlined in
   let a = Check.main_locals checked in
   let messages = Check.texts checked in
   {
@@ -1143,4 +1146,4 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
       name b (String.concat "" messages));
   Buffer.contents out
 
-let run checked = encode (lower checked)
+let run inlined = encode (lower inlined)

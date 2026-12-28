@@ -130,7 +130,9 @@ type _ operand =
   | Rounded_to_i64 : { argument : f64_valued expr; rounding : rounding } -> integer_valued operand
   | Negate : 'k arithmetic -> 'k operand
   | Chosen : { condition : comparison; chosen : 'k expr; otherwise : 'k expr } -> 'k operand
-and argument = Scalar_argument : 'k expr -> argument | Array_argument : 'k array_expr -> argument
+and argument =
+  | Scalar_argument : { parameter : 'k Local.t; value : 'k expr } -> argument
+  | Array_argument : { parameter : 'k Array_local.t; array : 'k array_expr } -> argument
 and _ array_expr =
   | Held : 'k held -> 'k array_expr
   | Choose_held : { condition : comparison; chosen : 'k array_expr; otherwise : 'k array_expr } -> 'k array_expr
@@ -143,6 +145,8 @@ and _ expr =
 and comparison = Compare : relation * 'k arithmetic * 'k arithmetic -> comparison
 
 type nothing = |
+
+val never : nothing -> 'a
 
 type store = Store : { local : 'k Local.t; init : 'k expr } -> store
 type lengths = Lengths_may_change | Lengths_fixed of some_held list | Lengths_fixed_outside
@@ -267,6 +271,14 @@ type refused = Program_refused of refusal | Library_refused of library_refusal
 val library_refusal_text : library_refusal -> string
 
 val run : parsed -> (checked, refused) result
+
+module Inlined : sig
+  type t
+
+  val program : t -> checked
+end
+
+val inlined : checked -> Inlined.t
 val guarded_loop : limit:integer_valued Local.t -> Guard.t -> 'returns looped list -> comparison * 'returns looped list
 
 val range_loop :

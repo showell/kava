@@ -328,8 +328,8 @@ and pair next left side right =
       (left @ [ Push Rax ] @ code @ [ Mov (Rcx, Rax); Pop Rax ], next)
 
 and argument h next = function
-  | Check.Scalar_argument e -> expr h next e
-  | Check.Array_argument chosen -> array_expr h next chosen
+  | Check.Scalar_argument { parameter = _; value } -> expr h next value
+  | Check.Array_argument { parameter = _; array } -> array_expr h next array
 
 and array_expr : type k. (Check.some_held * slot) list -> int -> k Check.array_expr -> instr list * int =
  fun h next -> function
@@ -648,7 +648,7 @@ and statement base returning h next = function
   | Check.Bind found -> initialized h next found
   | Check.Step s -> step base returning h next s
 
-let never _ _ (n : Check.nothing) = match n with _ -> .
+let never _ _ n = Check.never n
 
 let top base next = function
   | Check.Set_global { global; init } ->
@@ -920,7 +920,8 @@ let kava_function f =
   @ List.map (fun (s, home) -> Restore_home (home, s)) saved
   @ [ Mov (Rsp, Rbp); Pop Rbp; Ret ]
 
-let lower ({ Check.functions; main } as checked) =
+let lower inlined =
+  let ({ Check.functions; main } as checked) = Check.Inlined.program inlined in
   let messages = Check.texts checked in
   {
     blocks =
@@ -1473,4 +1474,4 @@ let encode { blocks; messages; globals; arrays } =
   Buffer.add_buffer elf code;
   Buffer.contents elf
 
-let run checked = encode (lower checked)
+let run inlined = encode (lower inlined)

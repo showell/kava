@@ -130,6 +130,7 @@ what other OCaml compilers learned (Steve 12-26):
   kava-compiler is just too overwhelming and confusing"), so kava starts
   again here. kava-compiler stays as a reference to crib from carefully
   and with discipline; nothing comes over without a design of its own.
+- **Inlining strikes the mainstream balance, wasm and x86 only** (q440, 12-28). Steve: "We want the same balance as most programming languages use... For the races, we should be alert to any time we inline a function that Roc does not. Even if it's fair for us to do it, we need to acknowledge it." A function is inlined when it is called from one place or does at most 45 operations (LLVM's default threshold of 225 at its cost of 5 an instruction), set once and never tuned per program. Nothing on a recursion's path is inlined (Steve: "I would consider starting with just excluding all recursive functions from inlining paths"), so the 1000-call depth limit stays exact. The VM and Pascal take the program as written (Steve: "We generally want our VM to be the backend that does the most straightforward 'interpretation' of what the user wrote. Likewise for Pascal."). Check gives two types: the checked record, and an Inlined record only check can make, which wasm and x86 take (Steve: "ack, accept the two types").
 - **Pascal is a fourth backend that may lag** (12-28: "You can treat the
   Pascal backend a bit differently than the other three. You can have a
   pascal_backend directory with its own scripts to run pascal. We want to be
