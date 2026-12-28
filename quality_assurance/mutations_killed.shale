@@ -1,7 +1,6 @@
 -- budget: programs=1000 steps=200000000
 -- quality_assurance/mutations_killed.shale: how strong the gates are, by
--- mutation (q427). Steve 12-28: "You can be liberal with clock time tonight
--- and conservative with changes." Each mutation below is one exact edit of
+-- mutation. Each mutation below is one exact edit of
 -- one compiler source, the kind of slip a real bug could be (an off-by-one
 -- bound, a relation swapped, a printer's rounding digit, a trap's status, two
 -- operands evaluated in the other order, a loop's step, a growth factor, a

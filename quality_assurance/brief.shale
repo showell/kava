@@ -39,7 +39,7 @@ end
 
 local role = arg("role", "")
 local column = arg("column", "")
-if not has_key(ROLES, role) then brief_fail("role= is implementer, types_review or diff_review") end
+if not has_key(ROLES, role) then brief_fail("role= is implementer, types_review, diff_review or task") end
 if re_find(column, "^[a-z0-9_]+$") == nil then brief_fail("column= names the column in lower case, as its note does") end
 
 local note = arg("note", "")

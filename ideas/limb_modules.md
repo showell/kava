@@ -123,7 +123,7 @@ The first need is boring and deep: `f64`. limb.mjs is all `sqrt`, `acos`, `atan2
 
 The deep part is kava's oracle discipline. Every program is held byte for byte on three targets. IEEE 754 makes `+`, `-`, `*`, `/` and `sqrt` correctly rounded, so x86's SSE2 and wasm's f64 agree on those. **Nothing standardizes `sin`, `cos`, `acos` or `atan2`.** libm, V8 and wasm hosts each round them their own way in the last bit. So if kava calls the host's trig, the gate's byte-for-byte rule breaks the first time a program prints an angle.
 
-Therefore kava ships its own trig, written in kava from `+ - * / sqrt`: polynomial approximations with argument reduction, the same code on every target. That's GOALS.md's "kava's math library" (ticking_clock and fractal_tree already wait on it), and it gets a reason that is a principle-10 fact: **the meaning of `sin(x)` must be one function, above the backends.** The same goes for printing a float: one shortest round-trip printer (the Ryu idea), in kava or in check's semantics, never `printf`.
+Therefore kava ships its own trig, written in kava from `+ - * / sqrt`: polynomial approximations with argument reduction, the same code on every target. That's GOALS.md's "kava's math library", and it gets a reason that is a principle-10 fact: **the meaning of `sin(x)` must be one function, above the backends.** The same goes for printing a float: one shortest round-trip printer (the Ryu idea), in kava or in check's semantics, never `printf`.
 
 The surprise is that determinism, which xmas_card buys with a fixed `DT` and a seeded `random`, kava would get at the instruction level for free once its math is its own. A scene would replay identically on x86, in the browser, and on the VM.
 
@@ -251,7 +251,7 @@ function ease(current: Pose, target: Pose, dt: f64<s>): void {
 What this buys:
 
 - **The literal is exhaustive.** Leave out `Wrist` from `RATES` and it's refused. Add a joint to `Joint` and every literal that must decide is named by the build: your "exhaustive matches that help us find failures", for data instead of code.
-- **No bounds trap.** `current[joint]` can't be out of bounds, so the trap from this evening's column never fires for it, and a backend can drop the check.
+- **No bounds trap.** `current[joint]` can't be out of bounds, so the bounds trap never fires for it, and a backend can drop the check.
 - **No default.** JavaScript's `rates[k] ?? 1` (a missing rate silently becomes 1) can't be written.
 - **The non-number case is gone.** ease.mjs skips keys whose value isn't a number because poses mix numbers with other things. In kava those other things live in another field of a record, typed.
 - **It's fixed-size**, so it is today's fixed-arrays column plus a different index type. No allocator.
@@ -338,7 +338,7 @@ Things I'd point out in it:
 
 In the order programs would motivate it, smallest first:
 
-1. **`f64` and kava's own math library** (`sqrt` from the hardware; `sin`, `cos`, `atan2` and `acos` in kava; one float printer). ticking_clock and fractal_tree already wait for it.
+1. **`f64` and kava's own math library** (`sqrt` from the hardware; `sin`, `cos`, `atan2` and `acos` in kava; one float printer).
 2. **Records as values,** declared types with named fields, copied on assignment. This is Bones and Limb3.
 3. **Closed variants and `match`** in user code: Bend.
 4. **vec2 and vec3** as built-in value types.
@@ -368,4 +368,4 @@ In the order programs would motivate it, smallest first:
 - On "Units. Named float types first, or does braking.mjs's elegance under dimensions tempt you…": "The F# approach feels a bit too overkill. I think the major leap is just to get away from u64 and friends. We have already proven that with some other apps like safari."
 - On "The math library. Am I right that byte-for-byte oracles force kava to own its trig, or…": "I'm still a bit undecided on that. There's nothing sacred about byte-for-byte; it's a convenience to have it, but it's not impossible to use epsilons. Speed is kind of important too."
 
-Queued: q381 (f64 and kava's own trig, after the fib race) and q382 (revisit this brainstorm).
+q382 revisits this brainstorm.

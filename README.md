@@ -1,8 +1,8 @@
 # kava
 
 A small research language with JavaScript's syntax, compiled by OCaml to three
-targets: x86-64 executables, wasm, and kava's own VM. A fourth, Pascal, may lag
-the three (`pascal_backend/`).
+targets: x86-64 executables, wasm, and kava's own VM, with Pascal a fourth
+(`pascal_backend/`).
 
 - `compiler_layers/`: the compiler, one dune library per layer: lex, parse,
   check, then the vm, wasm and x86 backends.
@@ -31,9 +31,11 @@ the three (`pascal_backend/`).
 - `kava_library/`: kava's library, kava source compiled with each program
   that names it, and only what that program reaches.
 - `browser_based_playground/`: the playground page, which compiles the edited
-  program in the browser and runs it on the VM: `playground.ml` (the layers
-  linked for the page, built to wasm by wasm_of_ocaml), `index.html` and
-  `playground.js`. The gate holds the page's wasm to every program's oracles
+  program in the browser and runs it on the VM, and shows its Pascal
+  translation in a dialog: `playground.ml` (the layers linked for the page,
+  built to wasm by wasm_of_ocaml), `index.html`, `playground.js`,
+  `run_under_node.mjs` (the page's wasm under node, for the gate) and
+  `build.shale` (the page's assembly). The gate holds the page's wasm to every program's oracles
   under node and assembles the page in `_build/playground_site/`. Each
   program in `kava_programs/playground/` starts with a `// <title>` line.
 - Building needs the opam switch the gate names (dune 3.17 or later,
@@ -47,8 +49,8 @@ the three (`pascal_backend/`).
   trap, builtin and VM opcode is exercised by some program, and
   `ocaml_values_used.shale`, which it runs too, that every OCaml value is
   used. And
-  `brief.shale`, which assembles a delegated agent's brief from WORKING.md's
-  implementer and review sections. And `differential_programs.shale`, run by
+  `brief.shale`, which assembles a delegated agent's brief: a column's
+  implementer or reviews from WORKING.md's sections, or a task from its file. And `differential_programs.shale`, run by
   hand, never by the gate: it generates well-typed programs from a seed and
   holds the VM, wasm and x86 to each other on every one. And
   `mutations_killed.shale`, run by hand too: it makes each of its one-edit

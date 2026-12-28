@@ -1,8 +1,6 @@
 -- budget: steps=4000000000 programs=4000000 changes=4000000 reads=4000000 read_bytes=4000000000 arena_bytes=268435456 kept_bytes=67108864
 -- quality_assurance/differential_programs.shale: differential testing of kava's
--- backends with generated programs (q426). Steve 12-28: "You can also
--- add the shale stuff and differential testing for tonight. You can be
--- liberal with clock time tonight and conservative with changes."
+-- backends with generated programs.
 --
 -- The VM, wasm, x86 and Pascal share nothing below the checked tree, so each
 -- is the others' oracle. Pascal may lag (WORKING.md, "Pascal is a fourth

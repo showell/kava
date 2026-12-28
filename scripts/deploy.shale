@@ -1,5 +1,8 @@
 -- scripts/deploy.shale: the playground page to https://kava.lynrummy.com/playground/.
--- Run it from kava's root on Steve's sign-off:
+-- Run it from kava's root. Until kava is in production, any playground change
+-- deploys without asking (Steve 12-28: "Until kava is in 'production' (not any
+-- time soon), you should just automatically deploy new playground changes to
+-- kava.lynrummy.com without asking me."):
 --
 --   shale scripts/deploy.shale
 --

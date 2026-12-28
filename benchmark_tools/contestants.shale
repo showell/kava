@@ -13,7 +13,7 @@
 -- the median of a list of times.
 --
 -- kava's is kava_programs/benchmarks/fibonacci_bignum.kava, its one copy, with
--- its steps(lo, hi, 999) given N - 1 steps (Steve 12-27, option A), compiled
+-- its steps(lo, hi, 999) given N - 1 steps (Steve 12-27), compiled
 -- to x86 and to wasm. Roc's is kava_programs/benchmarks/fibonacci_bignum.roc, built by
 -- the pinned Roc with --opt=speed, N its argument (Roc runs at compile time
 -- any call whose arguments are all known then). The gate runs first, so the

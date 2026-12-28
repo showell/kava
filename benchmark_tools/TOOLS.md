@@ -45,21 +45,17 @@ all the caveats."
 ## Ours (Shale)
 
 - **`run_fib_race.shale`**, which is faster: each contestant's wall and CPU
-  time on CPU 1 under the timing lock, and its F(N) held to node BigInt's.
-  Run it as `shale benchmark_tools/run_fib_race.shale n=20000`; with no `n` it
-  runs the full size, 740000. It prints each contestant's median.
+  time on CPU 1 under the timing lock, and its F(N) held to node BigInt's;
+  it prints each contestant's median. Its header has the run lines and sizes.
 - **`run_rocco_race.shale`**, the same for the rocco race, one frame of
   Rocco's 3D game math in f64 run ROUNDS times, its checksum held to the known
   one at the full size and, below it, to Roc's own, from an untimed run of
-  Roc's contestant. Run it as
-  `shale benchmark_tools/run_rocco_race.shale rounds=3000`; with no `rounds` it
-  runs the full size, 60000.
+  Roc's contestant. Its header has the run lines and sizes.
 - **`hot_loop.shale`**, where the instructions go: a contestant under
   callgrind, its totals, its instructions a pass of the hot loop, and the hot
   code disassembled with each instruction's count and simulated
-  mispredicts. Run it as `shale benchmark_tools/hot_loop.shale who=kava-x86|kava-wasm|kava-wasm-v8|roc n=5000`;
-  `program=rocco` counts the rocco race's contestant instead, n its rounds.
-  kava-wasm runs from Cranelift's code compiled ahead, so the counted code
+  mispredicts, for fib's or rocco's contestants (its header has the run
+  lines). kava-wasm runs from Cranelift's code compiled ahead, so the counted code
   is the code it prints, by wasm function. Its totals include wasmtime's own
   start, which varies a little run to run (about 0.05% at F(5000)), and its
   code lands at a new address each run, so read its hot loop's figures, which
@@ -80,8 +76,7 @@ all the caveats."
   - **TurboFan's loop checks the stack on every pass** (`cmp rsp,[r13-0x60]`),
     V8's interrupt check, which Cranelift's code has no counterpart for.
 - **`loop_cycles.shale`**, what the hot loop costs a pass on this CPU, by
-  uiCA's model: `shale benchmark_tools/loop_cycles.shale who=kava-x86|kava-wasm|kava-wasm-v8|roc`.
-  It lays the hot loop out as one straight block, as a pass runs it (each
+  uiCA's model (its header has the run lines). It lays the hot loop out as one straight block, as a pass runs it (each
   taken jump followed, a check's jump inverted to fall through), then prints
   uiCA's throughput and bottlenecks and its cycles a pass at the alignments
   0, 4, ..., 60. The block leaves the taken jumps out, and uiCA can't see what
@@ -89,14 +84,11 @@ all the caveats."
   many, as Cranelift's has.
 - **`routine_costs.shale`**, where all of a contestant's own instructions go,
   by routine and by kind of work (calls, checks, loads and stores, f64
-  arithmetic, moves, ...): `shale benchmark_tools/routine_costs.shale who=kava-x86|kava-wasm|roc n=3000`
-  for rocco (the default), `program=fib` for fib, `show=<part of a routine's name>`
-  to list those routines with each instruction's count and kind. Its header
-  gives each kind's rule. kava's x86 has no symbols, so its routines are
+  arithmetic, moves, ...), and with `show=` a routine's instructions with each
+  one's count and kind. Its header has the run lines and each kind's rule. kava's x86 has no symbols, so its routines are
   named by their address in the image.
 - **`roc_inlined.shale`**, which of a race's functions each compiler keeps
-  as calls: `shale benchmark_tools/roc_inlined.shale` for rocco (the
-  default), `program=fib` for fib. Steve 12-28: "For the races, we should be
+  as calls, for rocco or fib (its header has the run lines). Steve 12-28: "For the races, we should be
   alert to any time we inline a function that Roc does not. Even if it's fair
   for us to do it, we need to acknowledge it." Roc's evidence is the raced
   binary's own symbols and calls; a `--debug` build, whose code differs, only
@@ -123,7 +115,7 @@ all the caveats."
   array that reads a second runs, the shape a range loop's guard serves:
   `kava_programs/benchmarks/range_loop_two_arrays.kava` at each size in the
   tool's SIZES, timed as each of kava's contestants, its sum held to the one
-  the program means: `shale benchmark_tools/time_range_loop_two_arrays.shale runs=3`.
+  the program means (its header has the run lines).
 - **The gate's frozen code.** The gate holds each benchmark's wasm module, as
   binaryen's `wasm-dis` prints it, and its x86 executable, as objdump
   disassembles it from its entry, to the program's `.wasm.code` and
@@ -137,13 +129,8 @@ all the caveats."
   binaryen or binutils can change it with no change of ours, and then a
   refreeze says so. Roc and wall time stay out of the gate.
 - **`contestants.shale`**, the library the racing, timing and counting tools
-  use: the gate first, a program's size set in its one copy (`sized`), a
-  kava program compiled (`kava_compiled`), how a .wasm runs on each host,
-  a kava program's contestants on each engine, the fib race's and the
-  rocco race's, Roc's added, and the timing loop both races share
-  (`timed_runs`): each contestant on CPU 1 under the timing lock, the first
-  line it prints held to the race's oracle, its median given back for the
-  race to record under its own name.
+  use, its header listing what it gives (both races' contestants and the
+  timing loop they share among them).
 - **`verify_fibonacci.js`**, the oracle: F(N) by node's BigInt.
 - **`wasm_under_node.mjs`**, the V8 host: a kava .wasm run by node's WASI.
   `contestants.shale` races kava-wasm under it twice, as `kava-wasm-v8`
