@@ -46,4 +46,4 @@ b476c90	changed	range_loop_two_arrays	kava-x86	1000000	median_wall_ms_3_rounds	8
 4972e59	changed	run_rocco_race	kava-wasm	60000	median_wall_ms_3_rounds	8617
 4972e59	changed	run_rocco_race	kava-wasm-v8	60000	median_wall_ms_3_rounds	8291
 4972e59	changed	run_rocco_race	kava-wasm-v8-defaults	60000	median_wall_ms_3_rounds	8482
-4972e59	changed	run_rocco_race	roc	60000	median_wall_ms_3_rounds	1132
+48d041b	changed	run_rocco_race	roc	60000	median_wall_ms_3_rounds	2916

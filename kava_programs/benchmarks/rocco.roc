@@ -1,353 +1,420 @@
 # rocco.roc: the rocco race's Roc twin of kava's
-# kava_programs/benchmarks/rocco.kava, built from kava-compiler's
-# benchmark_roc_programs/rocco_wasm.roc (roc-js-interpreter's rocco.roc) with
-# the definitions its main reaches from RoccoVector.roc, RoccoRotation.roc and
-# RoccoPose.roc (Rocco's packages/linalg/ Vec3, Quat and Pose at b1194ae, in
-# F64) inlined, every expression in Rocco's order. One frame of Rocco's 3D game
-# math, Braeden Foster's engine, run ROUNDS times over NODES poses in a binary
-# tree and POINTS points; it prints the checksum alone, the sum of every
-# frame's betweens' four components and moved points' three, times a million,
-# truncated toward zero. ROUNDS, NODES and POINTS are the run's arguments,
-# since Roc runs at compile time any call whose arguments are all known then.
+# kava_programs/benchmarks/rocco.kava, routine for routine and in the same
+# data shapes (WORKING.md, "A race's two programs are equivalent first"). One
+# frame of Rocco's 3D game math, Braeden Foster's engine, run ROUNDS times
+# over NODES poses in a binary tree and POINTS points; it prints the checksum
+# alone, the sum of every frame's betweens' four components and moved points'
+# three, times a million, truncated toward zero. ROUNDS, NODES and POINTS are
+# the run's arguments, since Roc runs at compile time any call whose arguments
+# are all known then.
+#
+# Like kava's, it has no records: a vector is 3 F64s at a stride of 3 and a
+# rotation 4 at a stride of 4 (x, y, z, then w at offset W), and a routine that
+# gives one writes it at a place it is given. Where the two still differ:
+#
+# - kava's arrays are separate globals; here they are regions of one list,
+#   memory, since a Roc function gives back one value and a routine writes
+#   both its scratch and its output. Every routine takes memory and gives it
+#   back, its one reference, so each write is in place. A region's place is
+#   its start plus the index kava passes; each read and write is
+#   bounds-checked, as kava's are.
+# - The scratch regions are kava's scratch arrays, one each, in kava's order.
+# - frame writes its sum into memory's FRAME_SUM slot once, at its end, for
+#   main to read, where kava's frame returns it.
+# - The scene's draws are inlined in its loops, since they give back both the
+#   numbers and the seed; kava's draws writes the numbers and returns the seed.
 
-## A point or a direction in 3D.
-Vector : {
-	x : F64,
-	y : F64,
-	z : F64,
+## The strides, and a rotation's w at offset W.
+vector : U64
+vector = 3
+
+rotation : U64
+rotation = 4
+
+w : U64
+w = 3
+
+## The scratch regions, kava's scratch arrays in its order.
+drawn : U64
+drawn = 0
+
+scene_from : U64
+scene_from = 15
+
+scene_to : U64
+scene_to = 18
+
+scene_nudge : U64
+scene_nudge = 21
+
+scene_nudged_sum : U64
+scene_nudged_sum = 24
+
+scene_nudged : U64
+scene_nudged = 27
+
+scene_axis : U64
+scene_axis = 30
+
+scene_turn : U64
+scene_turn = 33
+
+side : U64
+side = 37
+
+opposite_cross : U64
+opposite_cross = 40
+
+between_cross : U64
+between_cross = 43
+
+rotate_cross : U64
+rotate_cross = 46
+
+twice_cross : U64
+twice_cross = 49
+
+twice_scaled : U64
+twice_scaled = 52
+
+twice_crossed : U64
+twice_crossed = 55
+
+rotate_sum : U64
+rotate_sum = 58
+
+compose_rotated : U64
+compose_rotated = 61
+
+frame_turn : U64
+frame_turn = 64
+
+between_from : U64
+between_from = 68
+
+between_to : U64
+between_to = 71
+
+between_turn : U64
+between_turn = 74
+
+moved_turned : U64
+moved_turned = 78
+
+moved : U64
+moved = 81
+
+frame_sum : U64
+frame_sum = 84
+
+## Where the scene's and the poses' regions start, after the scratch.
+regions : U64
+regions = 85
+
+## The number at `place`.
+at : List(F64), U64 -> F64
+at = |memory, place|
+	match memory.get(place) {
+		Ok(number) => number
+		Err(_) => crash "no number at ${place.to_str()}"
+	}
+
+## `memory` with `number` at `place`, which must be there.
+put : List(F64), U64, F64 -> List(F64)
+put = |memory, place, number|
+	match memory.set(place, number) {
+		Ok(written) => written
+		Err(OutOfBounds) => crash "no number at ${place.to_str()} to set"
+	}
+
+# RoccoVector: Rocco's Vec3.
+
+## left + right, one axis at a time.
+vector_add : List(F64), U64, U64, U64 -> List(F64)
+vector_add = |memory, left, right, out| {
+	m0 = put(memory, out, at(memory, left) + at(memory, right))
+	m1 = put(m0, out + 1, at(m0, left + 1) + at(m0, right + 1))
+	put(m1, out + 2, at(m1, left + 2) + at(m1, right + 2))
 }
 
-## (0, 0, 0).
-vector_zero : Vector
-vector_zero = {
-	x: 0.0,
-	y: 0.0,
-	z: 0.0,
+## Each axis times factor.
+vector_scale : List(F64), U64, F64, U64 -> List(F64)
+vector_scale = |memory, source, factor, out| {
+	m0 = put(memory, out, at(memory, source) * factor)
+	m1 = put(m0, out + 1, at(m0, source + 1) * factor)
+	put(m1, out + 2, at(m1, source + 2) * factor)
 }
 
-## `left + right`, one axis at a time.
-vector_add : Vector, Vector -> Vector
-vector_add = |left, right| {
-	x: left.x + right.x,
-	y: left.y + right.y,
-	z: left.z + right.z,
+vector_dot : List(F64), U64, U64 -> F64
+vector_dot = |memory, left, right|
+	at(memory, left) * at(memory, right) + at(memory, left + 1) * at(memory, right + 1) + at(memory, left + 2) * at(memory, right + 2)
+
+## Right-handed: the cross of x and y is z.
+vector_cross : List(F64), U64, U64, U64 -> List(F64)
+vector_cross = |memory, left, right, out| {
+	m0 = put(memory, out, at(memory, left + 1) * at(memory, right + 2) - at(memory, left + 2) * at(memory, right + 1))
+	m1 = put(m0, out + 1, at(m0, left + 2) * at(m0, right) - at(m0, left) * at(m0, right + 2))
+	put(m1, out + 2, at(m1, left) * at(m1, right + 1) - at(m1, left + 1) * at(m1, right))
 }
 
-## Multiplies each axis by `factor`.
-vector_scale : Vector, F64 -> Vector
-vector_scale = |vector, factor| {
-	x: vector.x * factor,
-	y: vector.y * factor,
-	z: vector.z * factor,
-}
-
-## The dot product.
-vector_dot : Vector, Vector -> F64
-vector_dot = |left, right| left.x * right.x + left.y * right.y + left.z * right.z
-
-## The cross product, right-handed: `cross(x, y)` is `z`.
-vector_cross : Vector, Vector -> Vector
-vector_cross = |left, right| {
-	x: left.y * right.z - left.z * right.y,
-	y: left.z * right.x - left.x * right.z,
-	z: left.x * right.y - left.y * right.x,
-}
-
-## The length.
-vector_length : Vector -> F64
-vector_length = |vector| vector_dot(vector, vector).sqrt()
+vector_length : List(F64), U64 -> F64
+vector_length = |memory, source| vector_dot(memory, source, source).sqrt()
 
 ## Length 1 in the same direction; zero stays zero.
-vector_normalize : Vector -> Vector
-vector_normalize = |vector| {
-	size = vector_length(vector)
+vector_normalize : List(F64), U64, U64 -> List(F64)
+vector_normalize = |memory, source, out| {
+	size = vector_length(memory, source)
 	if size == 0.0 {
-		vector_zero
+		m0 = put(memory, out, 0.0)
+		m1 = put(m0, out + 1, 0.0)
+		put(m1, out + 2, 0.0)
 	} else {
-		vector_scale(vector, 1.0 / size)
+		vector_scale(memory, source, 1.0 / size, out)
 	}
 }
 
-## A rotation as a unit quaternion.
-Rotation : {
-	x : F64,
-	y : F64,
-	z : F64,
-	w : F64,
+# RoccoRotation: Rocco's Quat.
+
+## The two turns as one: inner first, then outer.
+rotation_multiply : List(F64), U64, U64, U64 -> List(F64)
+rotation_multiply = |memory, outer, inner, out| {
+	m0 = put(memory, out, at(memory, outer + w) * at(memory, inner) + at(memory, outer) * at(memory, inner + w) + at(memory, outer + 1) * at(memory, inner + 2) - at(memory, outer + 2) * at(memory, inner + 1))
+	m1 = put(m0, out + 1, at(m0, outer + w) * at(m0, inner + 1) - at(m0, outer) * at(m0, inner + 2) + at(m0, outer + 1) * at(m0, inner + w) + at(m0, outer + 2) * at(m0, inner))
+	m2 = put(m1, out + 2, at(m1, outer + w) * at(m1, inner + 2) + at(m1, outer) * at(m1, inner + 1) - at(m1, outer + 1) * at(m1, inner) + at(m1, outer + 2) * at(m1, inner + w))
+	put(m2, out + w, at(m2, outer + w) * at(m2, inner + w) - at(m2, outer) * at(m2, inner) - at(m2, outer + 1) * at(m2, inner + 1) - at(m2, outer + 2) * at(m2, inner + 2))
 }
 
-## No rotation.
-rotation_identity : Rotation
-rotation_identity = {
-	x: 0.0,
-	y: 0.0,
-	z: 0.0,
-	w: 1.0,
-}
-
-## The two turns as one: `inner` first, then `outer`.
-rotation_multiply : Rotation, Rotation -> Rotation
-rotation_multiply = |outer, inner| {
-	x: outer.w * inner.x + outer.x * inner.w + outer.y * inner.z - outer.z * inner.y,
-	y: outer.w * inner.y - outer.x * inner.z + outer.y * inner.w + outer.z * inner.x,
-	z: outer.w * inner.z + outer.x * inner.y - outer.y * inner.x + outer.z * inner.w,
-	w: outer.w * inner.w - outer.x * inner.x - outer.y * inner.y - outer.z * inner.z,
-}
-
-## The shortest turn that sends `from` to `to`, both unit length.
-rotation_between : Vector, Vector -> Rotation
-rotation_between = |from, to| {
-	scalar = 1.0 + vector_dot(from, to)
-	if scalar < 0.000001 {
-		side = if from.x.abs() < 0.9 {
-			{
-				x: 1.0,
-				y: 0.0,
-				z: 0.0,
-			}
+## between's first branch, from and to opposite: a half turn about an axis
+## square to from.
+between_opposite : List(F64), U64, U64 -> List(F64)
+between_opposite = |memory, from, out| {
+	sided =
+		if at(memory, from).abs() < 0.9 {
+			put(put(put(memory, side, 1.0), side + 1, 0.0), side + 2, 0.0)
 		} else {
-			{
-				x: 0.0,
-				y: 0.0,
-				z: 1.0,
-			}
+			put(put(put(memory, side, 0.0), side + 1, 0.0), side + 2, 1.0)
 		}
-		axis = vector_normalize(vector_cross(from, side))
-		{
-			x: axis.x,
-			y: axis.y,
-			z: axis.z,
-			w: 0.0,
-		}
+	crossed = vector_cross(sided, from, side, opposite_cross)
+	normalized = vector_normalize(crossed, opposite_cross, out)
+	put(normalized, out + w, 0.0)
+}
+
+## between's second branch: Rocco's one sum, left to right, its first three
+## terms named crossed_squared.
+between_turn_of : List(F64), U64, U64, F64, U64 -> List(F64)
+between_turn_of = |memory, from, to, scalar, out| {
+	m0 = vector_cross(memory, from, to, between_cross)
+	crossed_squared = at(m0, between_cross) * at(m0, between_cross) + at(m0, between_cross + 1) * at(m0, between_cross + 1) + at(m0, between_cross + 2) * at(m0, between_cross + 2)
+	norm = (crossed_squared + scalar * scalar).sqrt()
+	m1 = put(m0, out, at(m0, between_cross) / norm)
+	m2 = put(m1, out + 1, at(m1, between_cross + 1) / norm)
+	m3 = put(m2, out + 2, at(m2, between_cross + 2) / norm)
+	put(m3, out + w, scalar / norm)
+}
+
+## The shortest turn that sends from to to, both unit length.
+rotation_between : List(F64), U64, U64, U64 -> List(F64)
+rotation_between = |memory, from, to, out| {
+	scalar = 1.0 + vector_dot(memory, from, to)
+	if scalar < 0.000001 {
+		between_opposite(memory, from, out)
 	} else {
-		crossed = vector_cross(from, to)
-		# Rocco's one sum, left to right, its first three terms named.
-		crossed_squared = crossed.x * crossed.x + crossed.y * crossed.y + crossed.z * crossed.z
-		norm = (crossed_squared + scalar * scalar).sqrt()
-		{
-			x: crossed.x / norm,
-			y: crossed.y / norm,
-			z: crossed.z / norm,
-			w: scalar / norm,
-		}
+		between_turn_of(memory, from, to, scalar, out)
 	}
 }
 
-## Turns `vector` by `turn`, which must be unit length.
-rotation_rotate : Vector, Rotation -> Vector
-rotation_rotate = |vector, turn| {
-	axis_part = {
-		x: turn.x,
-		y: turn.y,
-		z: turn.z,
+## source turned by turn, which must be unit length; turn's first three
+## numbers are its axis part.
+rotation_rotate : List(F64), U64, U64, U64 -> List(F64)
+rotation_rotate = |memory, source, turn, out| {
+	m0 = vector_cross(memory, turn, source, rotate_cross)
+	m1 = vector_scale(m0, rotate_cross, 2.0, twice_cross)
+	m2 = vector_scale(m1, twice_cross, at(m1, turn + w), twice_scaled)
+	m3 = vector_cross(m2, turn, twice_cross, twice_crossed)
+	m4 = vector_add(m3, twice_scaled, twice_crossed, rotate_sum)
+	vector_add(m4, source, rotate_sum, out)
+}
+
+## Not Rocco's: RoccoVector's normalize over a rotation's four numbers, zero
+## giving the identity.
+normalized_turn : List(F64), U64, U64 -> List(F64)
+normalized_turn = |memory, turn, out| {
+	size = (at(memory, turn) * at(memory, turn) + at(memory, turn + 1) * at(memory, turn + 1) + at(memory, turn + 2) * at(memory, turn + 2) + at(memory, turn + w) * at(memory, turn + w)).sqrt()
+	if size == 0.0 {
+		put(put(put(put(memory, out, 0.0), out + 1, 0.0), out + 2, 0.0), out + w, 1.0)
+	} else {
+		m0 = put(memory, out, at(memory, turn) / size)
+		m1 = put(m0, out + 1, at(m0, turn + 1) / size)
+		m2 = put(m1, out + 2, at(m1, turn + 2) / size)
+		put(m2, out + w, at(m2, turn + w) / size)
 	}
-	twice_cross = vector_scale(vector_cross(axis_part, vector), 2.0)
-	vector_add(
-		vector,
-		vector_add(
-			vector_scale(twice_cross, turn.w),
-			vector_cross(axis_part, twice_cross),
-		),
-	)
 }
 
-## A position and a rotation.
-Pose : { position : Vector, rotation : Rotation }
+# RoccoPose: Rocco's Pose, a position and a rotation at one node's places.
 
-## The world Pose of `local`, given in the space of `parent`: it turns by
-## `local.rotation` first, then by `parent.rotation`.
-pose_compose : Pose, Pose -> Pose
-pose_compose = |parent, local| {
-	position: vector_add(
-		parent.position,
-		rotation_rotate(local.position, parent.rotation),
-	),
-	rotation: rotation_multiply(parent.rotation, local.rotation),
+## The world pose of the child, given in the parent's space: it turns by the
+## child's rotation first, then by the parent's.
+pose_compose : List(F64), U64, U64, U64, U64, U64, U64 -> List(F64)
+pose_compose = |memory, parent_position, parent_rotation, child_position, child_rotation, out_position, out_rotation| {
+	m0 = rotation_rotate(memory, child_position, parent_rotation, compose_rotated)
+	m1 = vector_add(m0, parent_position, compose_rotated, out_position)
+	rotation_multiply(m1, parent_rotation, child_rotation, out_rotation)
 }
+
+# The scene.
 
 ## The Park-Miller generator's modulus: every product is below 2^46.
 modulus : U64
 modulus = 2147483647
 
-## The generator's next seed.
+## The generator's next seed, and a seed as a number from -1 up to 1.
 next_seed : U64 -> U64
 next_seed = |seed| (seed * 16807) % modulus
 
-## A seed as a number from -1 up to 1.
 unit_of : U64 -> F64
 unit_of = |seed| seed.to_f64() / 1073741823.5 - 1.0
 
-## Not Rocco's: `vector_normalize`'s shape over a quaternion's four components.
-normalized_turn : Rotation -> Rotation
-normalized_turn = |turn| {
-	length = (turn.x * turn.x + turn.y * turn.y + turn.z * turn.z + turn.w * turn.w).sqrt()
-	if length == 0.0 {
-		rotation_identity
-	} else {
-		{
-			x: turn.x / length,
-			y: turn.y / length,
-			z: turn.z / length,
-			w: turn.w / length,
-		}
-	}
+## Copies a vector, or a rotation, from one place to another.
+copy_vector : List(F64), U64, U64 -> List(F64)
+copy_vector = |memory, source, out| {
+	m0 = put(memory, out, at(memory, source))
+	m1 = put(m0, out + 1, at(m0, source + 1))
+	put(m1, out + 2, at(m1, source + 2))
 }
 
-## The scene's four lists: each node's local pose, its spin and its axis, and
-## every point.
-Scene : {
-	locals : List(Pose),
-	spins : List(Rotation),
-	axes : List(Vector),
-	points : List(Vector),
+copy_rotation : List(F64), U64, U64 -> List(F64)
+copy_rotation = |memory, source, out| {
+	m0 = copy_vector(memory, source, out)
+	put(m0, out + w, at(m0, source + w))
 }
 
-item_at : List(a), U64 -> a
-item_at = |items, place|
-	match items.get(place) {
-		Ok(item) => item
-		Err(_) => crash "no item at ${place.to_str()}"
-	}
+## The regions' starts for NODES nodes: local positions, local rotations,
+## world positions, world rotations, spins, axes, then points.
+local_positions : U64 -> U64
+local_positions = |_nodes| regions
 
-## `poses` with `pose` at `place`, which must be there.
-pose_set : List(Pose), { place : U64, pose : Pose } -> List(Pose)
-pose_set = |poses, { place, pose }|
-	match poses.set(place, pose) {
-		Ok(written) => written
-		Err(OutOfBounds) => crash "no item at ${place.to_str()} to set"
-	}
+local_rotations : U64 -> U64
+local_rotations = |nodes| local_positions(nodes) + vector * nodes
 
-## The next `count` numbers of the generator from `seed`, and the seed after.
-draws : U64, U64 -> { numbers : List(F64), seed : U64 }
-draws = |seed, count| {
-	var $seed = seed
-	var $numbers = List.with_capacity(count)
+world_positions : U64 -> U64
+world_positions = |nodes| local_rotations(nodes) + rotation * nodes
+
+world_rotations : U64 -> U64
+world_rotations = |nodes| world_positions(nodes) + vector * nodes
+
+spins : U64 -> U64
+spins = |nodes| world_rotations(nodes) + rotation * nodes
+
+axes : U64 -> U64
+axes = |nodes| spins(nodes) + rotation * nodes
+
+points_at : U64 -> U64
+points_at = |nodes| axes(nodes) + vector * nodes
+
+## Memory for the scratch and every region, all zeros; the worlds stay zeros
+## until a frame writes them, as kava's do.
+zeros : U64 -> List(F64)
+zeros = |count| {
+	var $memory = List.with_capacity(count)
 	var $k = 0
 	while $k < count {
-		$seed = next_seed($seed)
-		$numbers = $numbers.append(unit_of($seed))
+		$memory = $memory.append(0.0)
 		$k = $k + 1
 	}
-	{ numbers: $numbers, seed: $seed }
+	$memory
 }
 
-vector_at : List(F64), U64 -> Vector
-vector_at = |numbers, place| {
-	x: item_at(numbers, place),
-	y: item_at(numbers, place + 1),
-	z: item_at(numbers, place + 2),
-}
-
-scene : U64, U64 -> Scene
+## The scene: each node's local pose, spin and axis, then every point, drawn
+## in kava's order.
+scene : U64, U64 -> List(F64)
 scene = |nodes, points| {
+	var $memory = zeros(points_at(nodes) + vector * points)
 	var $seed = 20261128
-	var $locals = []
-	var $spins = []
-	var $axes = []
-	var $points = []
 	var $i = 0
 	while $i < nodes {
-		drawn = draws($seed, 15)
-		$seed = drawn.seed
-		numbers = drawn.numbers
-		position = vector_at(numbers, 0)
-		from = vector_normalize(vector_at(numbers, 3))
-		to = vector_normalize(vector_at(numbers, 6))
-		$locals = $locals.append({ position, rotation: rotation_between(from, to) })
-		nudge = vector_scale(vector_at(numbers, 9), 0.05)
-		nudged = vector_normalize(vector_add(to, nudge))
-		$spins = $spins.append(rotation_between(to, nudged))
-		$axes = $axes.append(vector_normalize(vector_at(numbers, 12)))
+		var $k = 0
+		while $k < 15 {
+			$seed = next_seed($seed)
+			$memory = put($memory, drawn + $k, unit_of($seed))
+			$k = $k + 1
+		}
+		$memory = copy_vector($memory, drawn, local_positions(nodes) + $i * vector)
+		$memory = vector_normalize($memory, drawn + 3, scene_from)
+		$memory = vector_normalize($memory, drawn + 6, scene_to)
+		$memory = rotation_between($memory, scene_from, scene_to, scene_turn)
+		$memory = copy_rotation($memory, scene_turn, local_rotations(nodes) + $i * rotation)
+		$memory = vector_scale($memory, drawn + 9, 0.05, scene_nudge)
+		$memory = vector_add($memory, scene_to, scene_nudge, scene_nudged_sum)
+		$memory = vector_normalize($memory, scene_nudged_sum, scene_nudged)
+		$memory = rotation_between($memory, scene_to, scene_nudged, scene_turn)
+		$memory = copy_rotation($memory, scene_turn, spins(nodes) + $i * rotation)
+		$memory = vector_normalize($memory, drawn + 12, scene_axis)
+		$memory = copy_vector($memory, scene_axis, axes(nodes) + $i * vector)
 		$i = $i + 1
 	}
 	var $j = 0
 	while $j < points {
-		drawn = draws($seed, 3)
-		$seed = drawn.seed
-		$points = $points.append(vector_at(drawn.numbers, 0))
+		var $k = 0
+		while $k < 3 {
+			$seed = next_seed($seed)
+			$memory = put($memory, drawn + $k, unit_of($seed))
+			$k = $k + 1
+		}
+		$memory = copy_vector($memory, drawn, points_at(nodes) + $j * vector)
 		$j = $j + 1
 	}
-	{
-		locals: $locals,
-		spins: $spins,
-		axes: $axes,
-		points: $points,
-	}
+	$memory
 }
 
-## What a frame changes: the local and world poses.
-Poses : {
-	locals : List(Pose),
-	worlds : List(Pose),
-}
-
-## What a frame gives back: the local and world poses, and what it adds to the
-## checksum.
-Frame : {
-	locals : List(Pose),
-	worlds : List(Pose),
-	sum : F64,
-}
-
-## What a frame only reads: the scene's lists and the two sizes.
-Fixed : {
-	given : Scene,
-	nodes : U64,
-	points : U64,
-}
-
-## One frame: the locals turned, the world poses composed, and what the round
-## adds to the checksum. The locals and worlds go in and out on their own, not
-## inside the scene, so each is the one reference to its list and `set`
-## writes it in place; the scene's lists are only read. Each frame's sum
-## starts at 0.
-frame : Poses, Fixed -> Frame
-frame = |{ locals, worlds }, { given, nodes, points }| {
-	var $sum = 0.0
-	var $locals = locals
-	var $worlds = worlds
+## A frame, as kava's: its four loops in a row, one running sum from 0,
+## written to frame_sum at the end.
+frame : List(F64), U64, U64 -> List(F64)
+frame = |memory, nodes, points| {
+	lp = local_positions(nodes)
+	lr = local_rotations(nodes)
+	wp = world_positions(nodes)
+	wr = world_rotations(nodes)
+	sp = spins(nodes)
+	ax = axes(nodes)
+	pt = points_at(nodes)
+	var $memory = memory
+	# A: each local rotation turned by its spin and normalised; its position kept.
 	var $i = 0
 	while $i < nodes {
-		local = item_at($locals, $i)
-		turned = normalized_turn(rotation_multiply(local.rotation, item_at(given.spins, $i)))
-		$locals = pose_set(
-			$locals,
-			{ place: $i, pose: { position: local.position, rotation: turned } },
-		)
+		$memory = rotation_multiply($memory, lr + $i * rotation, sp + $i * rotation, frame_turn)
+		$memory = normalized_turn($memory, frame_turn, lr + $i * rotation)
 		$i = $i + 1
 	}
-	$worlds = pose_set($worlds, { place: 0, pose: item_at($locals, 0) })
+	# B: the root's world pose is its local one, and every other's is composed
+	# from its parent's.
+	$memory = copy_vector($memory, lp, wp)
+	$memory = copy_rotation($memory, lr, wr)
 	$i = 1
 	while $i < nodes {
-		composed = pose_compose(item_at($worlds, ($i - 1) // 2), item_at($locals, $i))
-		$worlds = pose_set($worlds, { place: $i, pose: composed })
+		parent = ($i - 1) // 2
+		$memory = pose_compose($memory, wp + parent * vector, wr + parent * rotation, lp + $i * vector, lr + $i * rotation, wp + $i * vector, wr + $i * rotation)
 		$i = $i + 1
 	}
+	# C: each between's four components added to the frame's sum.
+	var $sum = 0.0
 	$i = 0
 	while $i < nodes {
-		world = item_at($worlds, $i)
-		turn = rotation_between(
-			vector_normalize(world.position),
-			rotation_rotate(item_at(given.axes, $i), world.rotation),
-		)
-		$sum = $sum + turn.x + turn.y + turn.z + turn.w
+		$memory = vector_normalize($memory, wp + $i * vector, between_from)
+		$memory = rotation_rotate($memory, ax + $i * vector, wr + $i * rotation, between_to)
+		$memory = rotation_between($memory, between_from, between_to, between_turn)
+		$sum = $sum + at($memory, between_turn) + at($memory, between_turn + 1) + at($memory, between_turn + 2) + at($memory, between_turn + w)
 		$i = $i + 1
 	}
+	# D: each moved point's three numbers added to the same sum.
 	var $j = 0
 	while $j < points {
-		world = item_at($worlds, $j % nodes)
-		moved = vector_add(
-			world.position,
-			rotation_rotate(item_at(given.points, $j), world.rotation),
-		)
-		$sum = $sum + moved.x + moved.y + moved.z
+		node = $j % nodes
+		$memory = rotation_rotate($memory, pt + $j * vector, wr + node * rotation, moved_turned)
+		$memory = vector_add($memory, wp + node * vector, moved_turned, moved)
+		$sum = $sum + at($memory, moved) + at($memory, moved + 1) + at($memory, moved + 2)
 		$j = $j + 1
 	}
-	{
-		locals: $locals,
-		worlds: $worlds,
-		sum: $sum,
-	}
+	put($memory, frame_sum, $sum)
 }
 
 ## The size at `place` among the run's arguments, at least 1.
@@ -366,26 +433,16 @@ main! = |arguments| {
 	rounds = size_given(arguments, 0)
 	nodes = size_given(arguments, 1)
 	points = size_given(arguments, 2)
-	made = scene(nodes, points)
-	var $locals = made.locals
-	var $worlds = made.locals
-	var $sum = 0.0
+	var $memory = scene(nodes, points)
+	var $total = 0.0
 	var $r = 0
 	while $r < rounds {
-		framed = frame(
-			{
-				locals: $locals,
-				worlds: $worlds,
-			},
-			{ given: made, nodes, points },
-		)
-		$locals = framed.locals
-		$worlds = framed.worlds
-		$sum = $sum + framed.sum
+		$memory = frame($memory, nodes, points)
+		$total = $total + at($memory, frame_sum)
 		$r = $r + 1
 	}
 	# Truncated toward zero, as kava's truncate_to_i64: far below 2^53 here.
-	checksum = ($sum * 1000000.0).to_i64_wrap()
+	checksum = ($total * 1000000.0).to_i64_wrap()
 	echo!("${checksum.to_str()}\n")
 	Ok({})
 }
