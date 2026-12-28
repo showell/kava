@@ -71,7 +71,7 @@ type condition =
   | Below_or_equal
   | Parity
 type equality = Ordered_equal | Unordered_or_unequal
-type xmm = Xmm0 | Xmm1
+type xmm = Xmm0 | Xmm1 | Xmm2 | Xmm3 | Xmm4 | Xmm5 | Xmm6 | Xmm7
 type load = Zero_extended_byte | Zero_extended_four | Sign_extended_four | Eight_bytes
 type slot = Slot of int
 type global_slot = Global of int
@@ -153,6 +153,8 @@ type instr =
   | Save_home of slot * home_register
   | Restore_home of home_register * slot
 
+type context = { hoisted : (Check.some_held * slot) list; live : xmm list; target : xmm; spare : xmm list }
+
 type right_side = Into_rcx of instr list | Immediate of int | Through_rax
 
 type _ leaf =
@@ -221,7 +223,9 @@ let load_element : type k. reg -> elements -> reg -> k Check.held -> instr =
  fun into elements index held ->
   Load_element { into; elements; pointer = Rdx; index; load = scalar_load (Check.held_scalar held) }
 
-let hoisted h held = List.find_map (fun (found, s) -> if Check.same_array found (Check.Some_held held) then Some s else None) h
+let fresh hoisted = { hoisted; live = []; target = Xmm2; spare = [ Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] }
+
+let hoisted h held = List.find_map (fun (found, s) -> if Check.same_array found (Check.Some_held held) then Some s else None) h.hoisted
 
 let within index held =
   [ reference Rdx held; Cmp_memory (index, Length_at Rdx); Trap_if (Above_or_equal, Check.Index_out_of_bounds) ]
@@ -244,7 +248,7 @@ let immediate_leaf : type k. k leaf -> int option = function
   | Length_leaf _ -> None
   | Proved_leaf _ -> None
 
-let leaf : type k. reg -> (Check.some_held * slot) list -> k leaf -> instr list =
+let leaf : type k. reg -> context -> k leaf -> instr list =
  fun into h -> function
   | Constant_leaf value -> [ Mov_imm (into, Check.value_bits value) ]
   | F64_constant_leaf f -> [ Mov_imm (into, Check.F64.bits f) ]
@@ -274,7 +278,7 @@ let shape : type k. k Check.operand -> k shape = function
   | Check.Index { held; index } -> Indexed { held; index }
   | Check.Chosen { condition; chosen; otherwise } -> Chosen_from { condition; chosen; otherwise }
 
-let rec operand : type k. (Check.some_held * slot) list -> int -> k Check.operand -> instr list * int =
+let rec operand : type k. context -> int -> k Check.operand -> instr list * int =
  fun h next o ->
   match shape o with
   | Leaf found -> (leaf Rax h found, next)
@@ -315,7 +319,7 @@ let rec operand : type k. (Check.some_held * slot) list -> int -> k Check.operan
       let code, next = expr h next argument in
       (code @ [ Movq_to_xmm (Xmm0, Rax); Sqrtsd (Xmm0, Xmm0); Movq_from_xmm (Rax, Xmm0) ], next)
 
-and right_side : type k. (Check.some_held * slot) list -> k Check.arithmetic -> right_side =
+and right_side : type k. context -> k Check.arithmetic -> right_side =
  fun h -> function
   | Check.Binary _ -> Through_rax
   | Check.Operand o -> (
@@ -344,7 +348,7 @@ and argument h next = function
   | Check.Scalar_argument { parameter = _; value } -> expr h next value
   | Check.Array_argument { parameter = _; array } -> array_expr h next array
 
-and array_expr : type k. (Check.some_held * slot) list -> int -> k Check.array_expr -> instr list * int =
+and array_expr : type k. context -> int -> k Check.array_expr -> instr list * int =
  fun h next -> function
   | Check.Held held -> ([ reference Rax held ], next)
   | Check.Choose_held { condition; chosen; otherwise } ->
@@ -361,9 +365,11 @@ and invoke h next index arguments =
   in
   let code, next = List.fold_left pushed ([], next) arguments in
   let popped = match arguments with [] -> [] | _ :: _ -> [ Add_imm (Rsp, 8 * List.length arguments) ] in
-  (code @ [ Call (Defined index) ] @ popped, next)
+  let saved = List.concat_map (fun x -> [ Movq_from_xmm (Rax, x); Push Rax ]) h.live in
+  let restored = List.concat_map (fun x -> [ Pop Rcx; Movq_to_xmm (x, Rcx) ]) (List.rev h.live) in
+  (saved @ code @ [ Call (Defined index) ] @ popped @ restored, next)
 
-and arithmetic : type k. (Check.some_held * slot) list -> int -> k Check.arithmetic -> instr list * int =
+and arithmetic : type k. context -> int -> k Check.arithmetic -> instr list * int =
  fun h next -> function
   | Check.Operand o -> operand h next o
   | Check.Binary (operator, left, right) -> (
@@ -378,12 +384,28 @@ and arithmetic : type k. (Check.some_held * slot) list -> int -> k Check.arithme
               let code, next = pair next left side (fun next -> arithmetic h next right) in
               (code @ binary k integer (operator : Check.integer_valued Check.operator), next))
       | Check.F64_scalar ->
-          let left, next = arithmetic h next left in
-          let code, next = pair next left (right_side h right) (fun next -> arithmetic h next right) in
-          ( code
-            @ [ Movq_to_xmm (Xmm0, Rax); Movq_to_xmm (Xmm1, Rcx);
-                f64_binary (operator : Check.f64_valued Check.operator) Xmm0 Xmm1; Movq_from_xmm (Rax, Xmm0) ],
+          let code, next = f64_tree h next (Check.Binary (operator, left, right)) in
+          (code @ [ Movq_from_xmm (Rax, h.target) ], next))
+
+and f64_tree : context -> int -> Check.f64_valued Check.arithmetic -> instr list * int =
+ fun h next a ->
+  match a with
+  | Check.Binary (operator, left, right) -> (
+      let left_code, next = f64_tree h next left in
+      match h.spare with
+      | second :: rest ->
+          let right_code, next = f64_tree { h with live = h.target :: h.live; target = second; spare = rest } next right in
+          (left_code @ right_code @ [ f64_binary operator h.target second ], next)
+      | [] ->
+          let right_code, next = f64_tree h next right in
+          ( left_code
+            @ [ Movq_from_xmm (Rax, h.target); Push Rax ]
+            @ right_code
+            @ [ Pop Rax; Movq_to_xmm (Xmm0, Rax); f64_binary operator Xmm0 h.target; Movq_from_xmm (Rax, Xmm0); Movq_to_xmm (h.target, Rax) ],
             next ))
+  | Check.Operand o ->
+      let code, next = operand h next o in
+      (code @ [ Movq_to_xmm (h.target, Rax) ], next)
 
 and immediate_binary integer operator =
   let overflow = Check.Overflow integer in
@@ -447,7 +469,7 @@ and binary k integer operator =
   | (Check.U8 | Check.U32 | Check.U64), Check.Divide -> nonzero @ [ Zero Rdx; Div Rcx ]
   | (Check.U8 | Check.U32 | Check.U64), Check.Remainder -> nonzero @ [ Zero Rdx; Div Rcx; Mov (Rax, Rdx) ]
 
-and expr : type k. (Check.some_held * slot) list -> int -> k Check.expr -> instr list * int =
+and expr : type k. context -> int -> k Check.expr -> instr list * int =
  fun h next -> function
   | Check.Arithmetic s -> arithmetic h next s
   | Check.Choose { condition; chosen; otherwise } -> (
@@ -466,7 +488,7 @@ and expr : type k. (Check.some_held * slot) list -> int -> k Check.expr -> instr
       | Check.Compare _, None, (Some _ | None) | Check.Compare _, Some _, None -> branching ())
 
 and moved :
-    (Check.some_held * slot) list ->
+    context ->
     int ->
     Check.integer ->
     Check.relation ->
@@ -642,10 +664,10 @@ and loop base returning enclosing next = function
       let upto, next = initialized enclosing next set_limit in
       let hoisting, h =
         match lengths with
-        | Check.Lengths_may_change -> ([], [])
+        | Check.Lengths_may_change -> ([], fresh [])
         | Check.Lengths_fixed indexed ->
-            let h = List.mapi (fun j held -> (held, Slot (base + j))) indexed in
-            (h, h)
+            let hoisting = List.mapi (fun j held -> (held, Slot (base + j))) indexed in
+            (hoisting, fresh hoisting)
         | Check.Lengths_fixed_outside -> ([], enclosing)
       in
       let loop_code k body next =
@@ -685,7 +707,7 @@ let never _ _ n = Check.never n
 
 let top base next = function
   | Check.Set_global { global; init } ->
-      let code, next = expr [] next init in
+      let code, next = expr (fresh []) next init in
       (code @ [ Store_global (Global (Check.Global.index global), Rax) ], next)
   | Check.Set_array_global { global; elements = items } ->
       let k = Check.Array_global.index global in
@@ -694,7 +716,7 @@ let top base next = function
       let stored, next =
         in_order
           (fun next (j, item) ->
-            let code, next = expr [] next item in
+            let code, next = expr (fresh []) next item in
             ( code
               @ [ Mov_imm (Rcx, Int64.of_int j); Lea_array (Rdx, k);
                   Store_element { elements = Behind_header Rdx; pointer = Rdx; index = Rcx; from = Rax; width = w } ],
@@ -706,7 +728,7 @@ let top base next = function
           Mov_imm (Rax, Int64.of_int (reserved length)); Store_memory (Capacity_at Rdx, Rax); Mov (Rax, Rdx); Add_imm (Rax, header_bytes); Store_memory (Elements_at Rdx, Rax) ]
         @ stored,
         next )
-  | Check.Statement s -> statement base never [] next s
+  | Check.Statement s -> statement base never (fresh []) next s
 
 let left _ next () = ([ Jump (Always, Epilogue) ], next)
 
@@ -928,12 +950,12 @@ let kava_function f =
   let hoisted = Check.function_most_indexed f in
   let body =
     match f with
-    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> fst (in_order (statement base returned []) 0 body)
-    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> fst (in_order (statement base left []) 0 body)
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> fst (in_order (statement base returned (fresh [])) 0 body)
+    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> fst (in_order (statement base left (fresh [])) 0 body)
     | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
-        let code, next = in_order (statement base never []) 0 body in
-        code @ fst (returned [] next gives)
-    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> fst (in_order (statement base never []) 0 body)
+        let code, next = in_order (statement base never (fresh [])) 0 body in
+        code @ fst (returned (fresh []) next gives)
+    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> fst (in_order (statement base never (fresh [])) 0 body)
   in
   let copies =
     List.concat
@@ -1082,7 +1104,7 @@ let rec instruction i =
     int32 0;
     Some place
   in
-  let xmm = function Xmm0 -> 0 | Xmm1 -> 1 in
+  let xmm = function Xmm0 -> 0 | Xmm1 -> 1 | Xmm2 -> 2 | Xmm3 -> 3 | Xmm4 -> 4 | Xmm5 -> 5 | Xmm6 -> 6 | Xmm7 -> 7 in
   let sse prefix rex op field rm =
     byte prefix;
     if rex then byte rex_w;
