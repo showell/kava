@@ -53,6 +53,12 @@ module Func : sig
   val index : 'gives t -> int
 end
 
+module Small : sig
+  type t
+
+  val int : t -> int
+end
+
 type comparison = Compare : relation * 'k Value.t * 'k Value.t -> comparison
 
 type _ operation =
@@ -74,6 +80,7 @@ type _ operation =
   | Elements_pointer : 'k Header.t -> 'k Elements.t operation
   | Bounds_checked : { index : integer_valued Value.t; header : 'k Header.t } -> Bounded.t operation
   | Element_at : { elements : 'k Elements.t; at : Bounded.t } -> 'k Value.t operation
+  | Offset : { index : Bounded.t; by : Small.t } -> integer_valued Value.t operation
 
 and 't giving = { computed : definition list; gives : 't }
 and definition = Define : 't * 't operation -> definition

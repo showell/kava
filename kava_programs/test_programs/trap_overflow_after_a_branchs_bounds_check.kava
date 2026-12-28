@@ -1,0 +1,12 @@
+// A sum after a bounds check skips its overflow check only where the check
+// runs first on every path. Here the check is in a branch the second call
+// doesn't take, so that call's at + 1 still traps.
+function after(items: i64[], at: i64, look: i64): i64 {
+  if (look == 1) {
+    print_line(items[at]);
+  }
+  return at + 1;
+}
+const items: i64[] = [7];
+print_line(after(items, 0, 1));
+print_line(after(items, 9223372036854775807, 0));

@@ -182,6 +182,10 @@ const MUTATIONS = {
    old = [=[((part = half) and ((whole and 1) <> 0))]=],
    new = [=[((part = half) and ((whole and 1) = 0))]=],
    why = "Pascal's runtime rounds a tie in round_to_i64 to odd"},
+  {name = "lower_branch_keeps_checks", file = "compiler_layers/lower/lower.ml",
+   old = [=[let chosen, _ = block (nested env) returned chosen in]=],
+   new = [=[let chosen, _ = block env returned chosen in]=],
+   why = "Lower keeps a bounds check made in an if's branch after the if, so a sum past it, on the path that skipped the branch, loses its overflow check"},
 }
 
 function names_given(text)

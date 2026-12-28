@@ -538,7 +538,7 @@ let constant_given : type k. k Lower.Value.t Lower.giving -> Int64.t option =
       | Lower.Constant value -> if Lower.Value.index defined = Lower.Value.index gives then Some (Vocabulary.value_bits value) else None
       | Lower.F64_constant _ | Lower.Get _ | Lower.Read_global _ | Lower.Arithmetic _ | Lower.Negate _ | Lower.Call _ | Lower.Sqrt _ | Lower.To_f64 _
       | Lower.Widened _ | Lower.Rounded_to_i64 _ | Lower.Choose _ | Lower.Global_header _ | Lower.Choose_header _ | Lower.Length _ | Lower.Elements_pointer _
-      | Lower.Bounds_checked _ | Lower.Element_at _ ->
+      | Lower.Bounds_checked _ | Lower.Element_at _ | Lower.Offset _ ->
           None)
   | [] | _ :: _ :: _ -> None
 
@@ -632,6 +632,9 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
       match held_in s defined with
       | In_integer into -> put s (Load_element { into; elements = e; index; load = scalar_load (Lower.Elements.scalar found) })
       | In_float into -> put s (Load_f64_element { into; elements = e; index }))
+  | Lower.Offset { index; by } ->
+      let t = integer s defined in
+      puts s [ Mov (t, bounded s index); Add_imm (t, imm (Lower.Small.int by)) ]
 
 and branches : type k. selection -> k held_in -> Lower.comparison -> k Lower.Value.t Lower.giving -> k Lower.Value.t Lower.giving -> unit =
  fun s into condition chosen otherwise ->

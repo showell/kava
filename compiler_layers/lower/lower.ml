@@ -111,6 +111,26 @@ end = struct
   let gives { index = _; gives } = gives
 end
 
+module Small : sig
+  type t
+
+  val of_value : value -> t option
+  val integer : t -> integer
+  val int : t -> int
+end = struct
+  type t = { integer : integer; bits : int }
+
+  let of_value value =
+    let bits = value_bits value in
+    match value_integer value with
+    | I64 | U64 ->
+        if Int64.compare bits 0L >= 0 && Int64.compare bits 0x7fffffffL <= 0 then Some { integer = value_integer value; bits = Int64.to_int bits } else None
+    | U8 | U32 | I32 -> None
+
+  let integer { integer; bits = _ } = integer
+  let int { integer = _; bits } = bits
+end
+
 type comparison = Compare : relation * 'k Value.t * 'k Value.t -> comparison
 
 type _ operation =
@@ -132,6 +152,7 @@ type _ operation =
   | Elements_pointer : 'k Header.t -> 'k Elements.t operation
   | Bounds_checked : { index : integer_valued Value.t; header : 'k Header.t } -> Bounded.t operation
   | Element_at : { elements : 'k Elements.t; at : Bounded.t } -> 'k Value.t operation
+  | Offset : { index : Bounded.t; by : Small.t } -> integer_valued Value.t operation
 
 and 't giving = { computed : definition list; gives : 't }
 and definition = Define : 't * 't operation -> definition
@@ -205,6 +226,7 @@ let define : type t. numbering -> t operation -> t =
   | Elements_pointer header -> Elements.make index (Header.scalar header)
   | Bounds_checked _ -> Bounded.make index
   | Element_at { elements; at = _ } -> Value.make index (Elements.scalar elements)
+  | Offset { index = _; by } -> Value.make index (Integer_scalar (Small.integer by))
 
 module Slots = Map.Make (Int)
 
@@ -214,12 +236,15 @@ type hoisted = Hoisted : 'k Check.held * 'k Elements.t -> hoisted
 type proved_pair = Proved_pair : 'k Check.held * Bounded.t -> proved_pair
 type proving = { counter_slot : int; mutable pairs : proved_pair list }
 
+type checked = { mutable passed : (int * Bounded.t) list }
+
 type env = {
   numbering : numbering;
   locals : local Slots.t;
   arrays : array_local Slots.t;
   hoisted : hoisted list;
   ranges : proving list;
+  checked : checked;
 }
 
 type defs = definition list ref
@@ -229,6 +254,13 @@ let emit : type t. env -> defs -> t operation -> t =
   let defined = define env.numbering operation in
   defs := Define (defined, operation) :: !defs;
   defined
+
+let nested env = { env with checked = { passed = env.checked.passed } }
+
+let bounds_checked env defs index found =
+  let at = emit env defs (Bounds_checked { index; header = found }) in
+  env.checked.passed <- (Value.index index, at) :: env.checked.passed;
+  at
 
 let computes defs = List.rev_map (fun d -> Compute d) !defs
 let local_slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
@@ -284,10 +316,29 @@ let proved_at env proof =
           proving.pairs <- Proved_pair (held, at) :: proving.pairs;
           at)
 
-let giving lowered =
+let giving env lowered =
   let defs = ref [] in
-  let gives = lowered defs in
+  let gives = lowered (nested env) defs in
   { computed = List.rev !defs; gives }
+
+type _ small_added = Small_added : Small.t -> integer_valued small_added | Not_small_added : 'k small_added
+
+let small_added : type k. k operator -> k Check.arithmetic -> k small_added =
+ fun operator right ->
+  match operator with
+  | Subtract | Multiply | Divide | Remainder -> Not_small_added
+  | Add -> (
+      match right with
+      | Check.Operand (Check.Constant value) -> ( match Small.of_value value with Some by -> Small_added by | None -> Not_small_added)
+      | Check.Operand
+          ( Check.F64_constant _ | Check.Read _ | Check.Read_global _ | Check.Call _ | Check.Index _ | Check.Index_proved _ | Check.Length _ | Check.Sqrt _
+          | Check.To_f64 _ | Check.Widened _ | Check.Rounded_to_i64 _ | Check.Negate _ | Check.Chosen _ )
+      | Check.Binary _ ->
+          Not_small_added)
+
+let passed env left by =
+  match Value.scalar left with
+  | Integer_scalar integer -> if integer = Small.integer by then List.assoc_opt (Value.index left) env.checked.passed else None
 
 let rec operand : type k. env -> defs -> k Check.operand -> k Value.t =
  fun env defs found ->
@@ -302,7 +353,7 @@ let rec operand : type k. env -> defs -> k Check.operand -> k Value.t =
   | Check.Index { held; index } ->
       let index = arithmetic env defs index in
       let found = header env defs held in
-      let at = emit env defs (Bounds_checked { index; header = found }) in
+      let at = bounds_checked env defs index found in
       let elements = elements_behind env defs held found in
       emit env defs (Element_at { elements; at })
   | Check.Index_proved proof ->
@@ -320,18 +371,23 @@ let rec operand : type k. env -> defs -> k Check.operand -> k Value.t =
 and choose : type k. env -> defs -> Check.comparison -> k Check.expr -> k Check.expr -> k Value.t =
  fun env defs condition chosen otherwise ->
   let condition = comparison env defs condition in
-  let chosen = giving (fun defs -> expr env defs chosen) in
-  let otherwise = giving (fun defs -> expr env defs otherwise) in
+  let chosen = giving env (fun env defs -> expr env defs chosen) in
+  let otherwise = giving env (fun env defs -> expr env defs otherwise) in
   emit env defs (Choose { condition; chosen; otherwise })
 
 and arithmetic : type k. env -> defs -> k Check.arithmetic -> k Value.t =
  fun env defs found ->
   match found with
   | Check.Operand o -> operand env defs o
-  | Check.Binary (operator, left, right) ->
+  | Check.Binary (operator, left, right) -> (
       let left = arithmetic env defs left in
-      let right = arithmetic env defs right in
-      emit env defs (Arithmetic { operator; left; right })
+      let general () =
+        let right = arithmetic env defs right in
+        emit env defs (Arithmetic { operator; left; right })
+      in
+      match small_added operator right with
+      | Small_added by -> ( match passed env left by with Some index -> emit env defs (Offset { index; by }) | None -> general ())
+      | Not_small_added -> general ())
 
 and expr : type k. env -> defs -> k Check.expr -> k Value.t =
  fun env defs found ->
@@ -354,8 +410,8 @@ and array_expr : type k. env -> defs -> k Check.array_expr -> k Header.t =
   | Check.Held held -> header env defs held
   | Check.Choose_held { condition; chosen; otherwise } ->
       let condition = comparison env defs condition in
-      let chosen = giving (fun defs -> array_expr env defs chosen) in
-      let otherwise = giving (fun defs -> array_expr env defs otherwise) in
+      let chosen = giving env (fun env defs -> array_expr env defs chosen) in
+      let otherwise = giving env (fun env defs -> array_expr env defs otherwise) in
       emit env defs (Choose_header { condition; chosen; otherwise })
 
 let lowered lower =
@@ -420,7 +476,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           let index = arithmetic env defs index in
           let value = expr env defs value in
           let found = header env defs held in
-          let at = emit env defs (Bounds_checked { index; header = found }) in
+          let at = bounds_checked env defs index found in
           let elements = elements_behind env defs held found in
           [ Set_element { elements; at; value } ])
   | Check.Assign_proved { proof; value } ->
@@ -442,8 +498,8 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
   | Check.If { condition; chosen; otherwise } ->
       lowered (fun defs ->
           let condition = comparison env defs condition in
-          let chosen, _ = block env returned chosen in
-          let otherwise, _ = block env returned otherwise in
+          let chosen, _ = block (nested env) returned chosen in
+          let otherwise, _ = block (nested env) returned otherwise in
           [ If { condition; chosen; otherwise } ])
   | Check.Run { func; arguments } ->
       lowered (fun defs ->
@@ -451,10 +507,11 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           [ Run { func = func_of func; arguments } ])
   | Check.Return r -> lowered (fun defs -> [ Return (returned env defs r) ])
   | Check.Loop (Check.While { condition; body }) ->
+      let env = nested env in
       let defs = ref [] in
       let condition = comparison env defs condition in
       let computed = List.rev !defs in
-      [ While { computed; condition; body = looped_block env returned body } ]
+      [ While { computed; condition; body = looped_block (nested env) returned body } ]
   | Check.Loop (Check.Range { counter; limit; lo; hi; body; lengths; guard }) ->
       let defs = ref [] in
       let lo = arithmetic env defs lo in
@@ -471,7 +528,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
       let range body =
         let value = Value.make (fresh env.numbering) (Value.scalar lo) in
         let proving = { counter_slot = local_slot counter; pairs = [] } in
-        let inner = { env with locals = Slots.add (local_slot counter) (Bound_value value) env.locals; ranges = proving :: env.ranges } in
+        let inner = nested { env with locals = Slots.add (local_slot counter) (Bound_value value) env.locals; ranges = proving :: env.ranges } in
         let body = looped_block inner returned body in
         let proved = List.rev_map (fun (Proved_pair (_, at)) -> at) proving.pairs in
         [ Range { counter = value; lo; hi; proved; body } ]
@@ -488,7 +545,8 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           computes defs @ [ If { condition; chosen; otherwise } ]
 
 let never_returned _ _ n = never n
-let empty () = { numbering = { temporaries = 0; variables = 0 }; locals = Slots.empty; arrays = Slots.empty; hoisted = []; ranges = [] }
+let empty () =
+  { numbering = { temporaries = 0; variables = 0 }; locals = Slots.empty; arrays = Slots.empty; hoisted = []; ranges = []; checked = { passed = [] } }
 
 let func f =
   let env = empty () in
