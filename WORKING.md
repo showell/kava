@@ -359,6 +359,7 @@ Steve, 12-26: "I want to try to delegate the write part of arrays to a sub agent
 - **It starts only after the types note has had its cold review and Steve's answers.** The note is its contract: what the note doesn't name isn't built.
 - **Its brief gives:** the note; what to read first (this file, README.md, INFLUENCES.md, the last column's commit as a worked pattern, the layers); the box's Shale-only shell, the gate and the commands; the oracle rule (every `.out`, `.refused` and `.trap` written by reading the program, with a one-line derivation each in the report; a playground target's new first refusal found by reading its source); its limits (writes only inside kava, never commits or pushes, removes its scratch, stops and reports rather than improvising when the note is wrong or silent).
 - **Its report gives:** every file changed, the oracle derivations, every departure from the note and why, and its doubts.
+- **The brief is assembled, never written from memory** (q415; Steve 12-28: "When you delegate a task, if the work you get has gaps, take the time to figure out why and modify briefs or ask the sub agent what wasn't clear."). `shale quality_assurance/brief.shale role=implementer column=<name> note=<path>` writes the brief from this section; the agent's prompt only names the file. A gap in the agent's work is first a finding about the brief: ask the agent what wasn't clear, then fix this section or the script.
 - **Then the session** reads the whole diff, re-derives the oracles, sends the diff to the column's cold reviewer, folds in the findings, runs the gate, and commits and pushes. Steve sees the column after that.
 
 ## The review brief
@@ -370,7 +371,7 @@ Agreed with Steve 12-26: "We really want to get that right."
 - **Two reviews a column.**
   - **The types review** comes before any code. Its input is a short note: each layer's types the column adds or changes, the program that needs each constructor, and the illegal states each type still allows.
   - **The diff review** comes before the commit. Its input is the staged diff.
-- **One reviewer per column.** It is a read-only agent, started by the types review's brief and sent the diff review's. It writes nothing and commits nothing, and it never runs the build or a gate (Steve 12-26: "No, do not have reviewers ever running gates. That's another area where agents tend to get very inefficient.").
+- **One reviewer per column.** It is a read-only agent, started by the types review's brief and sent the diff review's (`brief.shale role=types_review`, then `role=diff_review`, each with the session's filled slots; the diff brief goes to the same agent by message). It writes nothing and commits nothing, and it never runs the build or a gate (Steve 12-26: "No, do not have reviewers ever running gates. That's another area where agents tend to get very inefficient.").
 - **It reads everything carefully** (Steve 12-26: "The agent needs to read everything carefully."): the program, the note and the code, in whatever order.
 - **Each finding is three things:** the symptom, the fact that was wrong, and where that fact lives.
 - **A fix that would add a copy of a fact** goes to Steve as a question, not into the commit.

@@ -35,7 +35,8 @@ targets: x86-64 executables, wasm, and kava's own VM.
   frozen benchmark code also needs objdump, readelf and sha256sum.
 - `quality_assurance/`: `gate.shale`, the one gate every commit passes:
   `shale quality_assurance/gate.shale`. Each `ok` line it prints names one
-  thing it holds.
+  thing it holds. And `brief.shale`, which assembles a delegated agent's brief
+  from WORKING.md's implementer and review sections.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.

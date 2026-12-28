@@ -1,0 +1,69 @@
+-- quality_assurance/brief.shale: an agent's brief, assembled from WORKING.md,
+-- so the process an agent follows is the one WORKING states, never a prompt
+-- written from memory (q415; Steve 12-28: "When you delegate a task, if the
+-- work you get has gaps, take the time to figure out why and modify briefs").
+--
+--   shale quality_assurance/brief.shale role=implementer column=pascal note=PATH
+--   shale quality_assurance/brief.shale role=types_review column=pascal note=PATH slots=PATH
+--   shale quality_assurance/brief.shale role=diff_review column=pascal slots=PATH
+--
+-- note= and slots= are Shale paths (essays:notes/x.note, scratch:...); the
+-- brief names their real paths. It writes _build/briefs/<column>.<role>.md and
+-- prints its path. The agent's
+-- prompt only names that file. The roles take WORKING's sections whole: the
+-- implementer gets "The implementer", a reviewer "The review brief". The note
+-- is the column's types note; slots is the session's filled slots (the
+-- program, the standing calls applied, what to read first, known unknowns,
+-- out of scope), written for this column. Nothing about the box is copied
+-- here: the brief names the docs that hold it.
+
+const WHO = "brief.shale"
+const ROLES = {implementer = "## The implementer", types_review = "## The review brief", diff_review = "## The review brief"}
+
+function brief_fail(what)
+  fail(WHO .. ": " .. what)
+end
+
+-- WORKING.md's section under heading, up to the next "## " heading.
+function section(working, heading)
+  local at = find(working, heading .. "\n")
+  if at == nil then brief_fail("WORKING.md has no heading " .. heading) end
+  local rest = sub(working, at, #working)
+  local body = #heading + 2
+  local next = re_find(sub(rest, body, #rest), "\n## ")
+  if next == nil then return rest end
+  return sub(rest, 1, body + next.at - 1)
+end
+
+local role = arg("role", "")
+local column = arg("column", "")
+if not has_key(ROLES, role) then brief_fail("role= is implementer, types_review or diff_review") end
+if re_find(column, "^[a-z0-9_]+$") == nil then brief_fail("column= names the column in lower case, as its note does") end
+
+local note = arg("note", "")
+local slots = arg("slots", "")
+if role ~= "diff_review" and note == "" then brief_fail(role .. " needs note=, the column's types note") end
+if role ~= "implementer" and slots == "" then brief_fail(role .. " needs slots=, the session's filled slots") end
+if note ~= "" and not exists(note) then brief_fail("note= " .. note .. " does not exist") end
+if slots ~= "" and not exists(slots) then brief_fail("slots= " .. slots .. " does not exist") end
+
+local kava = real(".")
+local parts = {}
+push(parts, "# Brief: " .. column .. ", " .. role .. "\n")
+push(parts, "You are working on kava, a small compiler in OCaml at " .. kava .. ". Read " .. kava .. "/WORKING.md first, then " .. kava .. "/README.md and " .. kava .. "/INFLUENCES.md. All shell work on this box goes through Shale (a hook refuses anything else): read " .. real("repos:shale/README.md") .. " and " .. real("repos:shale/docs/SHALE-AGENTS.md") .. " before your first command, and prefer the Read and Grep tools for reading code. The gate's header, " .. kava .. "/quality_assurance/gate.shale, says how kava is built and checked.\n")
+if role == "implementer" then
+  push(parts, "Your contract is the types note: " .. real(note) .. ". What it doesn't name isn't built.\n")
+elseif role == "types_review" then
+  push(parts, "This is the types review. Its input is the types note: " .. real(note) .. ". Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program.\n")
+else
+  push(parts, "This is the diff review. Its input is the uncommitted diff in " .. kava .. " (git diff, and git status for new files, through Shale). Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program: check each expected output by reading its program.\n")
+end
+push(parts, section(read("WORKING.md"), ROLES[role]))
+if slots ~= "" then
+  push(parts, "\n## This column's slots, filled by the session\n\n" .. read(slots))
+end
+
+mkdir("_build/briefs")
+local out = "_build/briefs/" .. column .. "." .. role .. ".md"
+replace(out, join(parts, "\n"))
+print(real(out))
