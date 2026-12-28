@@ -1468,8 +1468,10 @@
   (local $6 i64)
   (local $7 i32)
   (local $8 i32)
+  (local $9 i32)
+  (local $10 i32)
   (local $scratch i64)
-  (local $scratch_10 i64)
+  (local $scratch_12 i64)
   (block $block3
    (block $block2
     (block $block
@@ -1486,17 +1488,7 @@
         (i32.const 1000)
        )
       )
-      (local.set $2
-       (i64.const 0)
-      )
-      (local.set $3
-       (i64.load
-        (i32.wrap_i64
-         (local.get $0)
-        )
-       )
-      )
-      (local.set $7
+      (local.set $9
        (i32.wrap_i64
         (i64.load offset=16
          (i32.wrap_i64
@@ -1505,12 +1497,22 @@
         )
        )
       )
-      (local.set $8
+      (local.set $10
        (i32.wrap_i64
         (i64.load offset=16
          (i32.wrap_i64
           (local.get $1)
          )
+        )
+       )
+      )
+      (local.set $2
+       (i64.const 0)
+      )
+      (local.set $3
+       (i64.load
+        (i32.wrap_i64
+         (local.get $0)
         )
        )
       )
@@ -1536,7 +1538,7 @@
              (local.set $scratch
               (i64.load
                (i32.add
-                (local.get $8)
+                (local.get $10)
                 (i32.mul
                  (i32.wrap_i64
                   (local.get $2)
@@ -1549,7 +1551,7 @@
              (local.set $5
               (i64.load
                (i32.add
-                (local.get $7)
+                (local.get $9)
                 (i32.mul
                  (i32.wrap_i64
                   (local.get $2)
@@ -1588,7 +1590,7 @@
            )
            (i64.store
             (i32.add
-             (local.get $7)
+             (local.get $9)
              (i32.mul
               (i32.wrap_i64
                (local.get $2)
@@ -1632,10 +1634,10 @@
            )
            (local.set $4
             (block (result i64)
-             (local.set $scratch_10
+             (local.set $scratch_12
               (i64.load
                (i32.add
-                (local.get $8)
+                (local.get $10)
                 (i32.mul
                  (i32.wrap_i64
                   (local.get $4)
@@ -1648,7 +1650,7 @@
              (local.set $5
               (i64.load
                (i32.add
-                (local.get $7)
+                (local.get $9)
                 (i32.mul
                  (i32.wrap_i64
                   (local.get $2)
@@ -1658,7 +1660,7 @@
                )
               )
              )
-             (local.get $scratch_10)
+             (local.get $scratch_12)
             )
            )
            (local.set $6
@@ -1687,7 +1689,7 @@
            )
            (i64.store
             (i32.add
-             (local.get $7)
+             (local.get $9)
              (i32.mul
               (i32.wrap_i64
                (local.get $2)

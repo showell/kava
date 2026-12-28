@@ -707,8 +707,8 @@ and loop base returning enclosing next = function
       let upto, next = initialized enclosing next set_limit in
       let hoisting, h =
         match lengths with
-        | Check.Lengths_may_change -> ([], fresh [])
-        | Check.Lengths_fixed indexed ->
+        | Check.Lengths_of_its_body Check.Some_length_may_change -> ([], fresh [])
+        | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) ->
             let hoisting = List.mapi (fun j held -> (held, Slot (base + j))) indexed in
             (hoisting, fresh hoisting)
         | Check.Lengths_fixed_outside -> ([], enclosing)
@@ -1282,14 +1282,15 @@ let kava_function f =
   let parameters = Check.function_parameters f in
   let base = Check.function_locals f in
   let hoisted = Check.function_most_indexed f in
+  let h = fresh [] in
   let body =
     match f with
-    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> fst (in_order (statement base returned (fresh [])) 0 body)
-    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> fst (in_order (statement base left (fresh [])) 0 body)
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> fst (in_order (statement base returned h) 0 body)
+    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> fst (in_order (statement base left h) 0 body)
     | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
-        let code, next = in_order (statement base never (fresh [])) 0 body in
-        code @ fst (returned (fresh []) next gives)
-    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> fst (in_order (statement base never (fresh [])) 0 body)
+        let code, next = in_order (statement base never h) 0 body in
+        code @ fst (returned h next gives)
+    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> fst (in_order (statement base never h) 0 body)
   in
   let copies =
     List.concat
@@ -1297,11 +1298,12 @@ let kava_function f =
          (fun k parameter -> [ Load_argument (Rax, List.length parameters - 1 - k); Store (parameter_slot parameter, Rax) ])
          parameters)
   in
+  let frame = base + hoisted in
   let held, code = registers (copies @ body) in
   let saved =
-    List.mapi (fun j home -> (Slot (base + hoisted + j), home)) (List.filter (fun home -> List.exists (fun (_, h) -> h = home) held) pool)
+    List.mapi (fun j home -> (Slot (frame + j), home)) (List.filter (fun home -> List.exists (fun (_, h) -> h = home) held) pool)
   in
-  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, imm (8 * (base + hoisted + List.length saved))) ]
+  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, imm (8 * (frame + List.length saved))) ]
   @ List.map (fun (s, home) -> Store (s, home)) saved
   @ [ Inc Rbx; Cmp_imm (Rbx, imm Check.depth_limit); Trap_if (Greater, Check.Call_too_deep) ]
   @ code

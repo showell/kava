@@ -164,8 +164,8 @@ and loop base enclosing returning = function
   | Check.Range { counter; limit; lo; hi; body; lengths; guard } -> (
       let recording, fixed =
         match lengths with
-        | Check.Lengths_may_change -> ([], [])
-        | Check.Lengths_fixed indexed -> (indexed, indexed)
+        | Check.Lengths_of_its_body Check.Some_length_may_change -> ([], [])
+        | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) -> (indexed, indexed)
         | Check.Lengths_fixed_outside -> ([], enclosing)
       in
       let lengths_at arrays ops =

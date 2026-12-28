@@ -428,8 +428,11 @@ and loop returning messages enclosing a = function
       let counter = slot counter_local in
       let hoisting, h =
         match lengths with
-        | Check.Lengths_may_change -> ([], [])
-        | Check.Lengths_fixed indexed ->
+        | Check.Lengths_of_its_body Check.Some_length_may_change -> ([], [])
+        | Check.Lengths_of_its_body (Check.Every_length_fixed indexed)
+          when List.for_all (fun held -> List.exists (fun (found, _) -> Check.same_array found held) enclosing) indexed ->
+            ([], enclosing)
+        | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) ->
             let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) indexed in
             (h, h)
         | Check.Lengths_fixed_outside -> ([], enclosing)
@@ -689,20 +692,27 @@ let push_routine w =
 let kava_function messages f =
   let a = Check.function_locals f in
   let arguments = List.length (Check.function_parameters f) in
+  let most_indexed = Check.function_most_indexed f in
+  let hoisting =
+    match Check.function_body_lengths f with
+    | Check.Every_length_fixed indexed -> List.mapi (fun k held -> (held, a + List.length scratch + most_indexed + k)) indexed
+    | Check.Some_length_may_change -> []
+  in
   let enter =
     [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
       Global_get Depth; I32_const (Int32.of_int Check.depth_limit); I32_gt_s;
       Trap_if Check.Call_too_deep ]
+    @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) hoisting
   in
   let giving, code =
     match f with
-    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> (1, enter @ List.concat_map (statement returned messages [] a) body)
-    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> (0, enter @ List.concat_map (statement left messages [] a) body @ leave)
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> (1, enter @ List.concat_map (statement returned messages hoisting a) body)
+    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> (0, enter @ List.concat_map (statement left messages hoisting a) body @ leave)
     | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
-        (1, enter @ List.concat_map (statement never messages [] a) body @ returned [] a gives)
-    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> (0, enter @ List.concat_map (statement never messages [] a) body @ leave)
+        (1, enter @ List.concat_map (statement never messages hoisting a) body @ returned hoisting a gives)
+    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> (0, enter @ List.concat_map (statement never messages hoisting a) body @ leave)
   in
-  { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch @ pointer_locals (Check.function_most_indexed f); code } }
+  { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch @ pointer_locals (most_indexed + List.length hoisting); code } }
 
 let top messages a = function
   | Check.Set_global { global; init } -> expr [] a init @ [ Global_set (Global (Check.Global.index global)) ]

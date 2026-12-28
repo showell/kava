@@ -149,7 +149,8 @@ type nothing = |
 val never : nothing -> 'a
 
 type store = Store : { local : 'k Local.t; init : 'k expr } -> store
-type lengths = Lengths_may_change | Lengths_fixed of some_held list | Lengths_fixed_outside
+type body_lengths = Some_length_may_change | Every_length_fixed of some_held list
+type lengths = Lengths_of_its_body of body_lengths | Lengths_fixed_outside
 type guard = Unguarded | Guarded_by of Guard.t
 
 type ending = Newline | Same_line
@@ -264,6 +265,7 @@ val function_index : func -> int
 val function_parameters : func -> parameter list
 val function_locals : func -> int
 val function_most_indexed : func -> int
+val function_body_lengths : func -> body_lengths
 type parsed = { library : Parse.program; program : Parse.program }
 type library_refusal = Library_statement of Parse.position | Library_item of refusal
 type refused = Program_refused of refusal | Library_refused of library_refusal

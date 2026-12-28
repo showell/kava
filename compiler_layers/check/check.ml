@@ -383,7 +383,8 @@ type nothing = |
 let never (n : nothing) = match n with _ -> .
 
 type store = Store : { local : 'k Local.t; init : 'k expr } -> store
-type lengths = Lengths_may_change | Lengths_fixed of some_held list | Lengths_fixed_outside
+type body_lengths = Some_length_may_change | Every_length_fixed of some_held list
+type lengths = Lengths_of_its_body of body_lengths | Lengths_fixed_outside
 type guard = Unguarded | Guarded_by of Guard.t
 
 type ending = Newline | Same_line
@@ -703,7 +704,9 @@ let main_statements main = List.filter_map (function Statement s -> Some s | Set
 
 let main_locals { main; functions = _ } = binds (main_statements main)
 
-let indexed_count = function Lengths_may_change | Lengths_fixed_outside -> 0 | Lengths_fixed held -> List.length held
+let indexed_count = function
+  | Lengths_of_its_body (Every_length_fixed held) -> List.length held
+  | Lengths_of_its_body Some_length_may_change | Lengths_fixed_outside -> 0
 
 let rec step_most_indexed = function
   | If { condition = _; chosen; otherwise } -> max (most_indexed chosen) (most_indexed otherwise)
@@ -1383,7 +1386,10 @@ let bind scope local = function
 
 let looped_at = function Parse.Const_each b -> binding_at b | Parse.Each s -> step_at s
 
-module Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change = struct
+let looped_of = function Bind store -> Bind_each store | Step s -> Each s
+let statement_of = function Bind_each store -> Bind store | Each s -> Step s
+
+module Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change = struct
   let rec operand : type k. k operand -> touch list = function
     | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ -> []
     | Sqrt argument -> expr argument
@@ -1434,11 +1440,11 @@ module Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length
 
   and statement values = function Bind (Store { local = _; init }) -> expr init | Step s -> step values s
 
-  let walk values body =
-    let touches = List.concat_map (looped values) body in
-    if List.exists (function Changes_length -> true | Indexes _ -> false) touches then Lengths_may_change
+  let walk values ?gives statements =
+    let touches = List.concat_map (statement values) statements @ match gives with Some given -> expr given | None -> [] in
+    if List.exists (function Changes_length -> true | Indexes _ -> false) touches then Some_length_may_change
     else
-      Lengths_fixed
+      Every_length_fixed
         (List.fold_left
            (fun indexed held -> if List.exists (same_array held) indexed then indexed else indexed @ [ held ])
            []
@@ -1673,14 +1679,22 @@ let proof_of counter lo hi =
       Unproved counter
 
 let range_with_lengths_and_guard values ~counter ~limit ~lo ~hi range_proof body =
-  let lengths = Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change.walk values body in
+  let lengths = Lengths_of_its_body (Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change.walk values (List.map statement_of body)) in
   let body =
     match lengths with
-    | Lengths_fixed _ -> Walk_fixed_loop_body_to_mark_each_range_loop_inside_as_fixed_outside.walk body
-    | Lengths_may_change | Lengths_fixed_outside -> body
+    | Lengths_of_its_body (Every_length_fixed _) -> Walk_fixed_loop_body_to_mark_each_range_loop_inside_as_fixed_outside.walk body
+    | Lengths_of_its_body Some_length_may_change | Lengths_fixed_outside -> body
   in
   let guard = match range_proof with Proved proof -> Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof.walk proof body | Unproved _ -> Unguarded in
   Range { counter; limit; lo; hi; body; lengths; guard }
+
+let function_body_lengths f =
+  let walk = Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change.walk in
+  match f with
+  | Valued { id = _; body = Valued_returns_anywhere statements } -> walk (fun value -> [ value ]) statements
+  | Valued { id = _; body = Valued_returns_at_end { statements; gives } } -> walk never ~gives statements
+  | Void { id = _; body = Void_returns_anywhere statements } -> walk (fun () -> []) statements
+  | Void { id = _; body = Void_returns_at_end statements } -> walk never statements
 
 let rec step scope returning local = function
   | Parse.If { at = _; condition; chosen; otherwise } ->
@@ -2507,8 +2521,6 @@ let with_callee_if_inlinable calls inlining f =
   | Some _ | None -> inlining
 
 module Walk_program_to_inline_each_call_the_rules_allow = struct
-  let looped_of = function Bind store -> Bind_each store | Step s -> Each s
-  let statement_of = function Bind_each store -> Bind store | Each s -> Step s
 
   let rec looped inlining next body =
     let statements, next = block inlining next (List.map statement_of body) in
