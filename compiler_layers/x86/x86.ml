@@ -1237,9 +1237,36 @@ let rec home_reads_forwarded = function
           | None -> e :: home_reads_forwarded rest)
       | None -> e :: home_reads_forwarded rest)
 
+let loaded_into home = function
+  | Load_argument (_, k) -> Some (Load_argument (home, k))
+  | Load (_, slot) -> Some (Load (home, slot))
+  | Load_global (_, g) -> Some (Load_global (home, g))
+  | Mov_imm (_, n) -> Some (Mov_imm (home, n))
+  | Mov _ | Store _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _ | Cmp_memory _
+  | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
+  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _
+  | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _
+  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _
+  | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
+      None
+
+let rec loads_straight_into_homes = function
+  | [] -> []
+  | e :: rest -> (
+      match rest with
+      | store :: after -> (
+          match as_move store.instr with
+          | Some (home, s) when List.mem home pool && List.mem s scratch && dead_after s store && (touched_by e.instr).writes = [ s ] -> (
+              match loaded_into home e.instr with
+              | Some loaded -> { e with instr = loaded } :: loads_straight_into_homes after
+              | None -> e :: loads_straight_into_homes rest)
+          | Some _ | None -> e :: loads_straight_into_homes rest)
+      | [] -> [ e ])
+
 let homes_read_in_place code =
   let instrs annotated_code = List.map (fun e -> e.instr) annotated_code in
   let code = moves_straight_back_dropped code in
+  let code = instrs (loads_straight_into_homes (annotated code)) in
   let code = instrs (homes_updated_in_place (annotated code)) in
   instrs (home_reads_forwarded (annotated code))
 
