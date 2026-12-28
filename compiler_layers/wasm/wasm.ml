@@ -368,7 +368,7 @@ let write_text messages stream text =
 let rec step returning messages h a = function
   | Check.If { condition; chosen; otherwise } ->
       comparison h a condition
-      @ [ If (List.concat_map (step returning messages h a) chosen, List.concat_map (step returning messages h a) otherwise) ]
+      @ [ If (List.concat_map (statement returning messages h a) chosen, List.concat_map (statement returning messages h a) otherwise) ]
   | Check.Run { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
   | Check.Return r -> returning h a r
   | Check.Loop found -> loop returning messages h a found
@@ -448,9 +448,9 @@ and loop returning messages enclosing a = function
             let holds, fast = Check.guarded_loop ~limit:limit_local guard body in
             comparison [] a holds @ [ If (lowered fast, lowered body) ])
 
-let statement returning messages a = function
-  | Check.Bind found -> initialized [] a found
-  | Check.Step s -> step returning messages [] a s
+and statement returning messages h a = function
+  | Check.Bind found -> initialized h a found
+  | Check.Step s -> step returning messages h a s
 
 let pointer_locals most = List.init most (fun _ -> I32)
 
@@ -694,8 +694,11 @@ let kava_function messages f =
   in
   let giving, code =
     match f with
-    | Check.Valued { id = _; body } -> (1, enter @ List.concat_map (statement returned messages a) body)
-    | Check.Void { id = _; body } -> (0, enter @ List.concat_map (statement left messages a) body @ leave)
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> (1, enter @ List.concat_map (statement returned messages [] a) body)
+    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> (0, enter @ List.concat_map (statement left messages [] a) body @ leave)
+    | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
+        (1, enter @ List.concat_map (statement never messages [] a) body @ returned [] a gives)
+    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> (0, enter @ List.concat_map (statement never messages [] a) body @ leave)
   in
   { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch @ pointer_locals (Check.function_most_indexed f); code } }
 
@@ -717,7 +720,7 @@ let top messages a = function
                    Element_address { elements = Behind header; index = a; width = w };
                    Local_get (a + 1); stored w 0 ])
              items)
-  | Check.Statement s -> statement never messages a s
+  | Check.Statement s -> statement never messages [] a s
 
 let lower ({ Check.functions; main } as checked) =
   let a = Check.main_locals checked in

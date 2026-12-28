@@ -131,8 +131,8 @@ let rec step base enclosing returning = function
             {
               number;
               relation;
-              chosen = List.concat_map (step base enclosing returning) chosen;
-              otherwise = List.concat_map (step base enclosing returning) otherwise;
+              chosen = List.concat_map (statement base enclosing returning) chosen;
+              otherwise = List.concat_map (statement base enclosing returning) otherwise;
             } ]
   | Check.Print { ending; value } -> (
       expr value @ [ Print { number = Check.Some_scalar (Check.expr_scalar value); ending } ])
@@ -185,9 +185,9 @@ and loop base enclosing returning = function
           let number, relation, test = comparison holds in
           test @ [ Choose { number; relation; chosen = lowered (range fast); otherwise = lowered checked } ])
 
-let statement base returning = function
+and statement base enclosing returning = function
   | Check.Bind found -> initialized found
-  | Check.Step s -> step base [] returning s
+  | Check.Step s -> step base enclosing returning s
 
 let returned value = expr value @ [ Return ]
 let left () = [ Leave ]
@@ -197,7 +197,7 @@ let top base = function
   | Check.Set_global { global; init } -> expr init @ [ Store_global (Check.Global.index global) ]
   | Check.Set_array_global { global; elements } ->
       List.concat_map expr elements @ [ New_array { index = Check.Array_global.index global; count = List.length elements } ]
-  | Check.Statement s -> statement base never s
+  | Check.Statement s -> statement base [] never s
 
 let lower ({ Check.functions; main } as checked) =
   let frame f leaves ops =
@@ -208,8 +208,12 @@ let lower ({ Check.functions; main } as checked) =
       List.map
         (fun f ->
           match f with
-          | Check.Valued { id = _; body } -> frame f Leaves_value (List.concat_map (statement (Check.function_locals f) returned) body)
-          | Check.Void { id = _; body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) left) body))
+          | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } ->
+              frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] returned) body)
+          | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] left) body)
+          | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
+              frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] never) body @ returned gives)
+          | Check.Void { id = _; body = Check.Void_returns_at_end body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] never) body))
         functions;
     main =
       {

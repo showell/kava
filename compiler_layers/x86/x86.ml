@@ -526,8 +526,8 @@ let rec step base returning h next = function
   | Check.If { condition; chosen; otherwise } ->
       let k = next in
       let test, next = unless h (next + 1) condition (Otherwise k) in
-      let chosen, next = in_order (step base returning h) next chosen in
-      let otherwise, next = in_order (step base returning h) next otherwise in
+      let chosen, next = in_order (statement base returning h) next chosen in
+      let otherwise, next = in_order (statement base returning h) next otherwise in
       (branch k test chosen otherwise, next)
   | Check.Loop found -> loop base returning h next found
   | Check.Run { func; arguments } -> invoke h next (Check.Func.index func) arguments
@@ -644,9 +644,9 @@ and loop base returning enclosing next = function
           ( setup @ test @ fast @ [ Jump (Always, Joined j); Here (Otherwise j); Here (Loop_region k) ] @ slow @ [ Here (Joined j) ],
             next ))
 
-let statement base returning next = function
-  | Check.Bind found -> initialized [] next found
-  | Check.Step s -> step base returning [] next s
+and statement base returning h next = function
+  | Check.Bind found -> initialized h next found
+  | Check.Step s -> step base returning h next s
 
 let never _ _ (n : Check.nothing) = match n with _ -> .
 
@@ -673,7 +673,7 @@ let top base next = function
           Mov_imm (Rax, Int64.of_int (reserved length)); Store_memory (Capacity_at Rdx, Rax); Mov (Rax, Rdx); Add_imm (Rax, header_bytes); Store_memory (Elements_at Rdx, Rax) ]
         @ stored,
         next )
-  | Check.Statement s -> statement base never next s
+  | Check.Statement s -> statement base never [] next s
 
 let left _ next () = ([ Jump (Always, Epilogue) ], next)
 
@@ -895,8 +895,12 @@ let kava_function f =
   let hoisted = Check.function_most_indexed f in
   let body =
     match f with
-    | Check.Valued { id = _; body } -> fst (in_order (statement base returned) 0 body)
-    | Check.Void { id = _; body } -> fst (in_order (statement base left) 0 body)
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> fst (in_order (statement base returned []) 0 body)
+    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> fst (in_order (statement base left []) 0 body)
+    | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
+        let code, next = in_order (statement base never []) 0 body in
+        code @ fst (returned [] next gives)
+    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> fst (in_order (statement base never []) 0 body)
   in
   let copies =
     List.concat

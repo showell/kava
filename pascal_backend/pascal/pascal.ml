@@ -199,8 +199,8 @@ let rec step counter returning = function
       @ [ If
             {
               condition;
-              chosen = List.concat_map (step counter returning) chosen;
-              otherwise = List.concat_map (step counter returning) otherwise;
+              chosen = List.concat_map (statement counter returning) chosen;
+              otherwise = List.concat_map (statement counter returning) otherwise;
             } ]
   | Check.Run { func; arguments } ->
       let before, values = argument_values counter arguments in
@@ -222,7 +222,7 @@ and loop counter returning = function
       @ initialized counter set_limit
       @ loop counter returning (Check.While { condition; body })
 
-let statement counter returning = function
+and statement counter returning = function
   | Check.Bind found -> initialized counter found
   | Check.Step s -> step counter returning s
 
@@ -238,15 +238,18 @@ let top counter = function
 let kava_function f =
   let counter = { next = 0 } in
   let parameters = List.length (Check.function_parameters f) in
+  let give value =
+    let before, v = expr counter value in
+    before @ [ Give v ]
+  in
   let gives, body =
     match f with
-    | Check.Valued { id = _; body } ->
-        let give value =
-          let before, v = expr counter value in
-          before @ [ Give v ]
-        in
-        (Gives_value, List.concat_map (statement counter give) body)
-    | Check.Void { id = _; body } -> (Gives_nothing, List.concat_map (statement counter (fun () -> [ Leave ])) body @ [ Leave ])
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> (Gives_value, List.concat_map (statement counter give) body)
+    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> (Gives_nothing, List.concat_map (statement counter (fun () -> [ Leave ])) body @ [ Leave ])
+    | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
+        let body = List.concat_map (statement counter never) body in
+        (Gives_value, body @ give gives)
+    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> (Gives_nothing, List.concat_map (statement counter never) body @ [ Leave ])
   in
   { index = Check.function_index f; parameters; locals = Check.function_locals f; temporaries = counter.next; gives; body }
 

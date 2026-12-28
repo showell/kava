@@ -160,7 +160,7 @@ type 'returns step =
   | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
   | Push : { held : 'k held; value : 'k expr } -> 'returns step
   | Expect : { at : position; relation : relation; actual : 'k arithmetic; expected : 'k arithmetic } -> 'returns step
-  | If : { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list } -> 'returns step
+  | If : { condition : comparison; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns step
   | Run : { func : unit Func.t; arguments : argument list } -> 'returns step
   | Return : 'returns -> 'returns step
   | Loop : 'returns loop -> 'returns step
@@ -176,16 +176,21 @@ and 'returns loop =
       lengths : lengths;
       guard : guard;
     }
+and 'returns statement = Bind of store | Step of 'returns step
 
 type piece = Text of string | Got | Expected
 
 type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list }
 
-type 'returns statement = Bind of store | Step of 'returns step
+type 'k valued_body =
+  | Valued_returns_anywhere of 'k expr statement list
+  | Valued_returns_at_end of { statements : nothing statement list; gives : 'k expr }
+
+type void_body = Void_returns_anywhere of unit statement list | Void_returns_at_end of nothing statement list
 
 type func =
-  | Valued : { id : 'k scalar Func.t; body : 'k expr statement list } -> func
-  | Void : { id : unit Func.t; body : unit statement list } -> func
+  | Valued : { id : 'k scalar Func.t; body : 'k valued_body } -> func
+  | Void : { id : unit Func.t; body : void_body } -> func
 type top =
   | Set_global : { global : 'k Global.t; init : 'k expr } -> top
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top

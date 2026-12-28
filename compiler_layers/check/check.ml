@@ -392,7 +392,7 @@ type 'returns step =
   | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
   | Push : { held : 'k held; value : 'k expr } -> 'returns step
   | Expect : { at : position; relation : relation; actual : 'k arithmetic; expected : 'k arithmetic } -> 'returns step
-  | If : { condition : comparison; chosen : 'returns step list; otherwise : 'returns step list } -> 'returns step
+  | If : { condition : comparison; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns step
   | Run : { func : unit Func.t; arguments : argument list } -> 'returns step
   | Return : 'returns -> 'returns step
   | Loop : 'returns loop -> 'returns step
@@ -408,16 +408,21 @@ and 'returns loop =
       lengths : lengths;
       guard : guard;
     }
+and 'returns statement = Bind of store | Step of 'returns step
 
 type piece = Text of string | Got | Expected
 
 type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list }
 
-type 'returns statement = Bind of store | Step of 'returns step
+type 'k valued_body =
+  | Valued_returns_anywhere of 'k expr statement list
+  | Valued_returns_at_end of { statements : nothing statement list; gives : 'k expr }
+
+type void_body = Void_returns_anywhere of unit statement list | Void_returns_at_end of nothing statement list
 
 type func =
-  | Valued : { id : 'k scalar Func.t; body : 'k expr statement list } -> func
-  | Void : { id : unit Func.t; body : unit statement list } -> func
+  | Valued : { id : 'k scalar Func.t; body : 'k valued_body } -> func
+  | Void : { id : unit Func.t; body : void_body } -> func
 type top =
   | Set_global : { global : 'k Global.t; init : 'k expr } -> top
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
@@ -642,14 +647,14 @@ module Walk_program_to_collect_the_text_of_every_message_it_writes = struct
         List.filter_map
           (function Text text -> Some text | Got | Expected -> None)
           (expect_message at relation)
-    | If { condition = _; chosen; otherwise } -> List.concat_map step chosen @ List.concat_map step otherwise
+    | If { condition = _; chosen; otherwise } -> List.concat_map statement chosen @ List.concat_map statement otherwise
     | Loop (While { condition = _; body }) -> List.concat_map looped body
     | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> List.concat_map looped body
     | Print _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Run _ | Return _ -> []
 
   and looped = function Each s -> step s | Bind_each _ -> []
 
-  let statement = function Step s -> step s | Bind _ -> []
+  and statement = function Step s -> step s | Bind _ -> []
 
   let top = function Statement s -> statement s | Set_global _ | Set_array_global _ -> []
 
@@ -660,27 +665,27 @@ module Walk_program_to_collect_the_text_of_every_message_it_writes = struct
     @ List.concat_map top main
     @ List.concat_map
         (function
-          | Valued { id = _; body } -> List.concat_map statement body
-          | Void { id = _; body } -> List.concat_map statement body)
+          | Valued { id = _; body = Valued_returns_anywhere statements } -> List.concat_map statement statements
+          | Valued { id = _; body = Valued_returns_at_end { statements; gives = _ } } -> List.concat_map statement statements
+          | Void { id = _; body = Void_returns_anywhere statements } -> List.concat_map statement statements
+          | Void { id = _; body = Void_returns_at_end statements } -> List.concat_map statement statements)
         functions
 end
 
 let texts = Walk_program_to_collect_the_text_of_every_message_it_writes.walk
 
 let rec step_binds = function
-  | If { condition = _; chosen; otherwise } -> steps_binds chosen + steps_binds otherwise
+  | If { condition = _; chosen; otherwise } -> binds chosen + binds otherwise
   | Loop (While { condition = _; body }) -> looped_binds body
   | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> 2 + looped_binds body
   | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> 0
 
-and steps_binds steps = List.fold_left (fun count s -> count + step_binds s) 0 steps
-
 and looped_binds body =
   List.fold_left (fun count item -> match item with Bind_each _ -> count + 1 | Each s -> count + step_binds s) 0 body
 
-let statement_binds = function Bind _ -> 1 | Step s -> step_binds s
+and statement_binds = function Bind _ -> 1 | Step s -> step_binds s
 
-let binds statements = List.fold_left (fun count statement -> count + statement_binds statement) 0 statements
+and binds statements = List.fold_left (fun count statement -> count + statement_binds statement) 0 statements
 
 let main_statements main = List.filter_map (function Statement s -> Some s | Set_global _ | Set_array_global _ -> None) main
 
@@ -689,17 +694,15 @@ let main_locals { main; functions = _ } = binds (main_statements main)
 let indexed_count = function Lengths_may_change | Lengths_fixed_outside -> 0 | Lengths_fixed held -> List.length held
 
 let rec step_most_indexed = function
-  | If { condition = _; chosen; otherwise } -> max (steps_most_indexed chosen) (steps_most_indexed otherwise)
+  | If { condition = _; chosen; otherwise } -> max (most_indexed chosen) (most_indexed otherwise)
   | Loop (While { condition = _; body }) -> looped_most_indexed body
   | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths; guard = _ }) -> max (indexed_count lengths) (looped_most_indexed body)
   | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> 0
 
-and steps_most_indexed steps = List.fold_left (fun most s -> max most (step_most_indexed s)) 0 steps
-
 and looped_most_indexed body =
   List.fold_left (fun most item -> match item with Bind_each _ -> most | Each s -> max most (step_most_indexed s)) 0 body
 
-let most_indexed statements =
+and most_indexed statements =
   List.fold_left (fun most statement -> match statement with Step s -> max most (step_most_indexed s) | Bind _ -> most) 0 statements
 
 let main_most_indexed { main; functions = _ } = most_indexed (main_statements main)
@@ -714,19 +717,25 @@ let main_arrays { main; functions = _ } =
       | Set_global _ | Statement _ -> None)
     main
 
-let function_index = function Valued { id; body = _ } -> Func.index id | Void { id; body = _ } -> Func.index id
+let function_index = function
+  | Valued { id; body = _ } -> Func.index id
+  | Void { id; body = _ } -> Func.index id
 
 let function_parameters = function
   | Valued { id; body = _ } -> Func.parameters id
   | Void { id; body = _ } -> Func.parameters id
 
 let function_locals = function
-  | Valued { id; body } -> List.length (Func.parameters id) + binds body
-  | Void { id; body } -> List.length (Func.parameters id) + binds body
+  | Valued { id; body = Valued_returns_anywhere statements } -> List.length (Func.parameters id) + binds statements
+  | Valued { id; body = Valued_returns_at_end { statements; gives = _ } } -> List.length (Func.parameters id) + binds statements
+  | Void { id; body = Void_returns_anywhere statements } -> List.length (Func.parameters id) + binds statements
+  | Void { id; body = Void_returns_at_end statements } -> List.length (Func.parameters id) + binds statements
 
 let function_most_indexed = function
-  | Valued { id = _; body } -> most_indexed body
-  | Void { id = _; body } -> most_indexed body
+  | Valued { id = _; body = Valued_returns_anywhere statements } -> most_indexed statements
+  | Valued { id = _; body = Valued_returns_at_end { statements; gives = _ } } -> most_indexed statements
+  | Void { id = _; body = Void_returns_anywhere statements } -> most_indexed statements
+  | Void { id = _; body = Void_returns_at_end statements } -> most_indexed statements
 
 type counter = Unproved of integer_valued Local.t | Proved : 'k Proof.t -> counter
 
@@ -1268,17 +1277,22 @@ let printed scope printer ending e =
       let* value = untyped (expr scope i64_scalar e) (branch_literal e) in
       Ok (Print { ending; value }))
 
-let rec step_returns = function
-  | Return _ -> true
-  | If { condition = _; chosen; otherwise } -> list_returns chosen && list_returns otherwise
-  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Loop _ -> false
+type 'returns finish = Finishes_with_return of 'returns | Returns_on_every_path | Can_reach_its_end
 
-and list_returns steps = latest_step_returns (List.rev steps)
+let rec step_finish = function
+  | Return r -> Finishes_with_return r
+  | If { condition = _; chosen; otherwise } ->
+      if statements_return chosen && statements_return otherwise then Returns_on_every_path else Can_reach_its_end
+  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Loop _ -> Can_reach_its_end
 
-and latest_step_returns = function last :: _ -> step_returns last | [] -> false
+and step_returns s = match step_finish s with Finishes_with_return _ | Returns_on_every_path -> true | Can_reach_its_end -> false
 
-let statement_returns = function Step s -> step_returns s | Bind _ -> false
-let latest_statement_returns = function last :: _ -> statement_returns last | [] -> false
+and statements_return statements = latest_statement_returns (List.rev statements)
+
+and statement_returns = function Step s -> step_returns s | Bind _ -> false
+
+and latest_statement_returns = function last :: _ -> statement_returns last | [] -> false
+
 let latest_looped_returns = function Each last :: _ -> step_returns last | Bind_each _ :: _ | [] -> false
 let looped_returns body = latest_looped_returns (List.rev body)
 
@@ -1311,14 +1325,14 @@ let statement_at = function
 module Walk_block_to_list_every_local_it_assigns = struct
   let rec step found = function
     | Assign { local; value = _ } -> Some_local local :: found
-    | If { condition = _; chosen; otherwise } -> List.fold_left step (List.fold_left step found chosen) otherwise
+    | If { condition = _; chosen; otherwise } -> List.fold_left statement (List.fold_left statement found chosen) otherwise
     | Loop (While { condition = _; body }) -> List.fold_left looped found body
     | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> List.fold_left looped found body
     | Print _ | Draw_line _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> found
 
   and looped found = function Bind_each _ -> found | Each s -> step found s
 
-  let statement found = function Bind _ -> found | Step s -> step found s
+  and statement found = function Bind _ -> found | Step s -> step found s
 
   let walk statements = List.fold_left statement [] statements
 end
@@ -1395,7 +1409,7 @@ module Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length
     | Push { held = _; value } -> expr value @ [ Changes_length ]
     | Expect { at = _; relation = _; actual; expected } -> arithmetic actual @ arithmetic expected
     | If { condition; chosen; otherwise } ->
-        comparison condition @ List.concat_map (step values) chosen @ List.concat_map (step values) otherwise
+        comparison condition @ List.concat_map (statement values) chosen @ List.concat_map (statement values) otherwise
     | Run { func = _; arguments } -> List.concat_map argument arguments @ [ Changes_length ]
     | Return r -> List.concat_map expr (values r)
     | Loop (While { condition; body }) -> comparison condition @ List.concat_map (looped values) body
@@ -1403,6 +1417,8 @@ module Walk_loop_body_to_list_the_arrays_it_indexes_and_learn_whether_any_length
         arithmetic lo @ arithmetic hi @ List.concat_map (looped values) body
 
   and looped values = function Bind_each (Store { local = _; init }) -> expr init | Each s -> step values s
+
+  and statement values = function Bind (Store { local = _; init }) -> expr init | Step s -> step values s
 
   let walk values body =
     let touches = List.concat_map (looped values) body in
@@ -1465,7 +1481,7 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
     | Assign_proved { proof = _; value } -> expr counter value
     | Expect { at = _; relation = _; actual; expected } -> arithmetic counter actual @ arithmetic counter expected
     | If { condition; chosen; otherwise } ->
-        comparison counter condition @ List.concat_map (step counter) chosen @ List.concat_map (step counter) otherwise
+        comparison counter condition @ List.concat_map (statement counter) chosen @ List.concat_map (statement counter) otherwise
     | Run { func = _; arguments } -> List.concat_map (argument counter) arguments
     | Return _ -> []
     | Loop (While { condition; body }) -> comparison counter condition @ List.concat_map (looped counter) body
@@ -1473,6 +1489,8 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
         arithmetic counter lo @ arithmetic counter hi @ List.concat_map (looped counter) body
 
   and looped counter = function Bind_each (Store { local = _; init }) -> expr counter init | Each s -> step counter s
+
+  and statement counter = function Bind (Store { local = _; init }) -> expr counter init | Step s -> step counter s
 
   let walk proof body =
     match List.filter (fun held -> not (same_array held (Some_held (Proof.held proof)))) (List.concat_map (looped (Proof.counter proof)) body) with
@@ -1568,8 +1586,8 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
         If
           {
             condition = comparison counter guarded condition;
-            chosen = List.map (step counter guarded) chosen;
-            otherwise = List.map (step counter guarded) otherwise;
+            chosen = List.map (statement counter guarded) chosen;
+            otherwise = List.map (statement counter guarded) otherwise;
           }
     | Run { func; arguments } -> Run { func; arguments = List.map (argument counter guarded) arguments }
     | Return _ as r -> r
@@ -1592,6 +1610,10 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
     | Bind_each (Store { local; init }) -> Bind_each (Store { local; init = expr counter guarded init })
     | Each s -> Each (step counter guarded s)
 
+  and statement counter guarded = function
+    | Bind (Store { local; init }) -> Bind (Store { local; init = expr counter guarded init })
+    | Step s -> Step (step counter guarded s)
+
   let walk counter guarded body = List.map (looped counter guarded) body
 end
 
@@ -1610,13 +1632,15 @@ let range_loop ~counter ~limit ~lo ~hi body =
 
 module Walk_fixed_loop_body_to_mark_each_range_loop_inside_as_fixed_outside = struct
   let rec step = function
-    | If { condition; chosen; otherwise } -> If { condition; chosen = List.map step chosen; otherwise = List.map step otherwise }
+    | If { condition; chosen; otherwise } -> If { condition; chosen = List.map statement chosen; otherwise = List.map statement otherwise }
     | Loop (While { condition; body }) -> Loop (While { condition; body = List.map looped body })
     | Loop (Range { counter; limit; lo; hi; body; lengths = _; guard }) ->
         Loop (Range { counter; limit; lo; hi; body = List.map looped body; lengths = Lengths_fixed_outside; guard })
     | (Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _) as s -> s
 
   and looped = function Bind_each _ as b -> b | Each s -> Each (step s)
+
+  and statement = function Bind _ as b -> b | Step s -> Step (step s)
 
   let walk body = List.map looped body
 end
@@ -1720,10 +1744,10 @@ let rec step scope returning local = function
 and steps scope returning local acc = function
   | [] -> Ok (List.rev acc, local)
   | found :: rest -> (
-      if latest_step_returns acc then Error (Unreachable (step_at found))
+      if latest_statement_returns acc then Error (Unreachable (step_at found))
       else
         let* found, local = step scope returning local found in
-        steps scope returning local (found :: acc) rest)
+        steps scope returning local (Step found :: acc) rest)
 
 and loop scope returning local = function
   | Parse.While { at = _; condition; body } ->
@@ -1793,6 +1817,43 @@ let block scope returning local body =
   let* body, lets = go scope local [] [] body in
   let* () = assigned lets (Walk_block_to_list_every_local_it_assigns.walk body) in
   Ok body
+
+let rec each_rebuilt rebuilt = function
+  | [] -> Some []
+  | found :: rest -> (
+      match rebuilt found with
+      | Some found -> Option.map (fun rest -> found :: rest) (each_rebuilt rebuilt rest)
+      | None -> None)
+
+module Walk_function_body_to_retype_it_as_returning_nothing_if_it_holds_no_return = struct
+  let rec step : 'returns step -> nothing step option = function
+    | Print { ending; value } -> Some (Print { ending; value })
+    | Draw_line { x1; y1; x2; y2 } -> Some (Draw_line { x1; y1; x2; y2 })
+    | Assign { local; value } -> Some (Assign { local; value })
+    | Assign_index { held; index; value } -> Some (Assign_index { held; index; value })
+    | Assign_proved { proof; value } -> Some (Assign_proved { proof; value })
+    | Push { held; value } -> Some (Push { held; value })
+    | Expect { at; relation; actual; expected } -> Some (Expect { at; relation; actual; expected })
+    | Run { func; arguments } -> Some (Run { func; arguments })
+    | Return _ -> None
+    | If { condition; chosen; otherwise } -> (
+        match (each_rebuilt statement chosen, each_rebuilt statement otherwise) with
+        | Some chosen, Some otherwise -> Some (If { condition; chosen; otherwise })
+        | None, (Some _ | None) | Some _, None -> None)
+    | Loop (While { condition; body }) -> Option.map (fun body -> Loop (While { condition; body })) (each_rebuilt looped body)
+    | Loop (Range { counter; limit; lo; hi; body; lengths; guard }) ->
+        Option.map (fun body -> Loop (Range { counter; limit; lo; hi; body; lengths; guard })) (each_rebuilt looped body)
+
+  and looped : 'returns looped -> nothing looped option = function
+    | Bind_each found -> Some (Bind_each found)
+    | Each s -> Option.map (fun s -> Each s) (step s)
+
+  and statement : 'returns statement -> nothing statement option = function
+    | Bind found -> Some (Bind found)
+    | Step s -> Option.map (fun s -> Step s) (step s)
+
+  let walk body = each_rebuilt statement body
+end
 
 let items scope element elements =
   let rec go acc = function
@@ -1932,9 +1993,19 @@ let rec checked_items ({ scope; local; global; array; func; functions; main; let
               }
             in
             let* body = block inner returning (List.length locals) body in
-            if latest_statement_returns (List.rev body) then
-              checked_items { checking with scope; func = func + 1; functions = Valued { id; body } :: functions } rest
-            else Error (Missing_return named))
+            let* body =
+              match List.rev body with
+              | Step last :: earlier -> (
+                  match step_finish last with
+                  | Finishes_with_return gives -> (
+                      match Walk_function_body_to_retype_it_as_returning_nothing_if_it_holds_no_return.walk (List.rev earlier) with
+                      | Some statements -> Ok (Valued_returns_at_end { statements; gives })
+                      | None -> Ok (Valued_returns_anywhere body))
+                  | Returns_on_every_path -> Ok (Valued_returns_anywhere body)
+                  | Can_reach_its_end -> Error (Missing_return named))
+              | Bind _ :: _ | [] -> Error (Missing_return named)
+            in
+            checked_items { checking with scope; func = func + 1; functions = Valued { id; body } :: functions } rest)
         | Parse.Gives_nothing ->
             let id = Func.make func takes () in
             let scope = (named.Parse.spelling, Bound_void id) :: scope in
@@ -1942,6 +2013,17 @@ let rec checked_items ({ scope; local; global; array; func; functions; main; let
             let* inner = frame scope locals in
             let returning = { value = (fun _ at _ -> Error (Return_value_in_void at)); nothing = (fun _ -> Ok ()); values = (fun () -> []) } in
             let* body = block inner returning (List.length locals) body in
+            let before_its_end =
+              match List.rev body with
+              | Step last :: earlier -> (
+                  match step_finish last with Finishes_with_return () -> List.rev earlier | Returns_on_every_path | Can_reach_its_end -> body)
+              | Bind _ :: _ | [] -> body
+            in
+            let body =
+              match Walk_function_body_to_retype_it_as_returning_nothing_if_it_holds_no_return.walk before_its_end with
+              | Some statements -> Void_returns_at_end statements
+              | None -> Void_returns_anywhere body
+            in
             checked_items { checking with scope; func = func + 1; functions = Void { id; body } :: functions } rest)
   | Parse.Const (Parse.Scalar_binding { Parse.at = _; bound; typed; init }) :: rest -> (
       let* found = bound_once scope bound typed init in
