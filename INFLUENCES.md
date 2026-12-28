@@ -28,8 +28,8 @@ kava's subset has no holes, so a type goes everywhere its kind goes
 - **`-x`**: JavaScript's unary minus, on i32, i64 and f64 and binding tighter
   than any operator. Negating an integer's least value traps, as `0 - x`
   would; an unsigned type has no negation.
-- **Conversions**: Rust's `From` for widening, spelled `to_T` (`to_i64`,
-  `to_f64`), and a function named for its meaning where the value changes
+- **Conversions**: Rust's `From` for widening, spelled `to_T` (`to_u32`,
+  `to_i32`, `to_u64`, `to_i64`, and `to_f64` from any integer), and a function named for its meaning where the value changes
   (`round_to_i64`, to nearest with ties to even, as IEEE rounds). Nothing
   converts implicitly or by default: a conversion with no function is refused.
 - **`sqrt(x)`**: C's and GLSL's name, a first-class builtin, not

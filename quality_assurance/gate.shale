@@ -17,6 +17,36 @@
 -- shale itself should combine the streams."), so a trapping program's .trap
 -- is held as the line after its .out.
 --
+-- Its checks of kava's OCaml itself come right after the build: no comments,
+-- then that every value is used, which runs as a script of its own,
+-- quality_assurance/ocaml_values_used.shale, whose arena holds OCaml's trees
+-- apart from this run's. It reads each file the comment lint reads through
+-- OCaml's own parser (ocaml_tree), so a comment or a string never counts:
+--
+-- - A value is a name a `let` binds at a module's top level: a file's, or
+--   that of a module the file defines (`module Local : sig ... end = struct`,
+--   a walk's module, a functor's body). A use is an identifier node naming
+--   it: bare within its module or a module inside it, Sub.name within its
+--   file, and File.name or File.Sub.name in another file (a dune library's
+--   module is its file's); a let-operator (`let*`), whose node holds no
+--   name, is read from its source. A use inside the value's own binding
+--   doesn't count, nor does one a local binding of the same name hides (a
+--   parameter, a case's pattern, a local `let`), each read with the nodes it
+--   is in scope over. A name a functor's application is given
+--   (`module U8 = Unsigned (...)`) reaches the functor's values.
+-- - The roots need no rule of their own: a binding of no name (an
+--   executable's `let () = ...`, which holds the playground's Js.export) is
+--   no value, so it is only uses. A value whose only user is itself unused
+--   still counts as used; deleting that user shows it.
+-- - Every value an .mli exports, at its top or in its modules' signatures, is
+--   named by another file: one only its own file uses comes out of the .mli.
+--   A value an .mli or a module's signature hides is the build's to refuse
+--   when unused (warning 32); the check holds the files with no .mli, every
+--   value of which is exported, and what each .mli exports.
+-- - Not read: a functor argument's values (`struct let largest = ... end`),
+--   which the functor's parameter's signature asks for, and the order of
+--   definitions, so a use counts for a value of its name defined after it.
+--
 -- Its last checks but the playground's hold that every case the compiler can
 -- end in is exercised by some program. They run as a script of their own,
 -- quality_assurance/cases_exercised.shale, whose arena holds OCaml's trees
@@ -37,7 +67,17 @@
 -- 2. Every constructor of Check.trap has its trap_text, read the same way,
 --    in some .trap, but those cases_exercised.shale's UNTESTED_TRAPS names,
 --    each with why no program can be its test.
--- 3. Every VM opcode is in some program's VM code: `kava_vm opcodes` reads
+-- 3. Every builtin, each name check.ml's `builtins` list literal binds
+--    before a program begins, is named in INFLUENCES.md in backticks of its
+--    own (`sqrt`, or called, `line(x1, y1, x2, y2)`), and some .refused
+--    holds each of two refusals of it: Argument_count, a call passing the
+--    wrong number of arguments, and Bound_twice, a program binding its name
+--    again. Each refusal's text is read as in 1, with the builtin's name in
+--    the hole its format quotes (`%s`). kava_library/math.kava's functions
+--    (sin, cos, atan2, acos) and PI are not builtins: they are kava
+--    declarations, whose arguments are counted, and whose names are held to
+--    one binding, by the same code as a program's own functions and consts.
+-- 4. Every VM opcode is in some program's VM code: `kava_vm opcodes` reads
 --    each .kvm this gate wrote with the VM's own decoder and prints the byte
 --    of each opcode they hold, and vm.ml's opcode_byte, read as written
 --    ('\NNN'), names the opcode of each byte. An opcode in a branch no run
@@ -85,7 +125,9 @@ end
 local build = kava_build(WHO)
 ok("the build, warnings as errors (" .. build.ms .. " ms)")
 
-for pattern in {"compiler_layers/**/*.ml*", "compiler_driver/*.ml*", "command_line_tools/*.ml*", "browser_based_playground/*.ml*", "pascal_backend/**/*.ml*"} do
+const OCAML_SOURCES = {"compiler_layers/**/*.ml*", "compiler_driver/*.ml*", "command_line_tools/*.ml*", "browser_based_playground/*.ml*", "pascal_backend/**/*.ml*"}
+
+for pattern in OCAML_SOURCES do
   local found = glob(pattern)
   if #found == 0 then gate_fail(pattern .. " matches no file; the lint would check nothing") end
   for p in found do
@@ -93,6 +135,15 @@ for pattern in {"compiler_layers/**/*.ml*", "compiler_driver/*.ml*", "command_li
   end
 end
 ok("no comments in OCaml")
+
+local values_used = run({"shale", "quality_assurance/ocaml_values_used.shale", "sources=" .. join(OCAML_SOURCES, ",")}, {timeout_ms = 60000, tail = 40, want = "gate: every OCaml value used, in a run with its own arena for OCaml's trees"})
+if values_used.ended ~= "exit" or values_used.code ~= 0 then
+  print(values_used.out)
+  gate_fail("some OCaml value is used by nothing (named above)")
+end
+for line in lines(values_used.out) do
+  if starts_with(line, "ok   ") then print(line) end
+end
 
 local layers = glob("compiler_layers/*/dune")
 if #layers == 0 then gate_fail("compiler_layers/*/dune matches no file; the layer check would check nothing") end
@@ -239,10 +290,10 @@ ok("every program held to its oracles on vm, wasm, x86 and the playground page")
 if #keys(REFREEZE) == 0 then ok("each benchmark's wasm and x86 held to its frozen code") end
 
 local exercised_argv = {"shale", "quality_assurance/cases_exercised.shale", "kvm=" .. join(vm_codes, ",")}
-local exercised = run(exercised_argv, {timeout_ms = 60000, tail = 40, want = "gate: every refusal, trap and VM opcode exercised, in a run with its own arena for OCaml's trees"})
+local exercised = run(exercised_argv, {timeout_ms = 60000, tail = 40, want = "gate: every refusal, trap, builtin and VM opcode exercised, in a run with its own arena for OCaml's trees"})
 if exercised.ended ~= "exit" or exercised.code ~= 0 then
   print(exercised.out)
-  gate_fail("some refusal, trap or VM opcode is exercised by no program (named above)")
+  gate_fail("some refusal, trap, builtin or VM opcode is exercised by no program (named above)")
 end
 for line in lines(exercised.out) do
   if starts_with(line, "ok   ") then print(line) end

@@ -1,0 +1,278 @@
+-- quality_assurance/ocaml_values_used.shale: the one gate's check that every
+-- value kava's OCaml defines is used, run by the gate
+-- (quality_assurance/gate.shale, whose header says what the check holds and
+-- how), which names the source files by sources=, comma-separated: its
+-- OCAML_SOURCES, the globs its comment lint reads. Run by hand, the value goes
+-- on stdin (--args-stdin), since a glob is no plain word to Shale's launch.
+--
+-- A run of its own, so OCaml's trees fill this arena and not the gate's.
+-- budget: arena_bytes=268435456 steps=40000000
+
+const WHO = "ocaml_values_used.shale"
+
+function gate_fail(what)
+  fail(WHO .. ": " .. what)
+end
+
+-- The index each node's subtree ends at, by node, in one pass.
+function subtree_ends(nodes)
+  local ends = {}
+  local open = {}
+  for j = 1, #nodes do push(ends, 0) end
+  for j = 1, #nodes do
+    while #open > 0 and nodes[open[#open]].depth >= nodes[j].depth do ends[pop(open)] = j - 1 end
+    push(open, j)
+  end
+  while #open > 0 do ends[pop(open)] = #nodes end
+  return ends
+end
+
+-- The nodes a pattern's names are in scope over, as {first, last}, when the
+-- pattern is a local binding's (a function's parameter, a case's, a let's or
+-- a let-operator's or a for's); nil for a module's own value.
+function local_scope(file, p)
+  local nodes = file.nodes
+  local outer = p
+  while starts_with(nodes[nodes[outer].parent].kind, "Ppat_") do outer = nodes[outer].parent end
+  local binder = nodes[outer].parent
+  local b = nodes[binder]
+  local after = file.ends[outer] + 1
+  if b.kind == "Pexp_fun" then return {first = after, last = file.ends[binder]} end
+  if b.kind == "Pexp_function" or b.kind == "Pexp_match" or b.kind == "Pexp_try" then
+    local last = file.ends[binder]
+    for c in b.kids do
+      if c > outer and last == file.ends[binder] and starts_with(nodes[c].kind, "Ppat_") then last = c - 1 end
+    end
+    return {first = after, last = last}
+  end
+  if b.kind == "Pexp_letop" or b.kind == "Pexp_for" then
+    local body = b.kids[#b.kids]
+    return {first = body, last = file.ends[body]}
+  end
+  if b.kind == "value_binding" then
+    local let = nodes[b.parent]
+    if let.kind ~= "Pexp_let" then return nil end
+    if get(let, "rec", "") == "true" then return {first = b.parent, last = file.ends[b.parent]} end
+    local body = let.kids[#let.kids]
+    return {first = body, last = file.ends[body]}
+  end
+  gate_fail(file.path .. ":" .. nodes[p].line .. ": a pattern under " .. b.kind .. ", whose scope the check doesn't read")
+  return nil
+end
+
+-- Each name a local binding binds, as a map from it to the scopes it holds.
+function local_names(file)
+  local found = {}
+  for j = 1, #file.nodes do
+    local n = file.nodes[j]
+    if n.kind == "Ppat_var" or n.kind == "Ppat_alias" then
+      local s = local_scope(file, j)
+      if s ~= nil then push_at(found, n.name, s) end
+    end
+  end
+  return found
+end
+
+function bound_locally(file, name, j)
+  for s in get(file.locals, name, {}) do
+    if s.first <= j and j <= s.last then return true end
+  end
+  return false
+end
+
+function module_name(path)
+  local base = re_find(path, "([^/]+)\\.mli?$").groups[1]
+  return upper(sub(base, 1, 1)) .. sub(base, 2)
+end
+
+-- The structure a module expression's values live in: its own, a
+-- constrained one's, a functor's body's; nil for an application or a name.
+function structure_of(nodes, k)
+  local n = nodes[k]
+  if n.kind == "Pmod_structure" then return k end
+  if n.kind == "Pmod_constraint" or n.kind == "Pmod_functor" then
+    for c in n.kids do
+      if starts_with(nodes[c].kind, "Pmod_") then return structure_of(nodes, c) end
+    end
+  end
+  return nil
+end
+
+-- The module a module expression names, through a functor's application.
+function module_named(nodes, k)
+  local n = nodes[k]
+  if n.kind == "Pmod_ident" then return n.name end
+  if n.kind == "Pmod_apply" then return module_named(nodes, n.kids[1]) end
+  return nil
+end
+
+function pattern_names(file, k, into)
+  local nodes = file.nodes
+  for j = k, file.ends[k] do
+    local n = nodes[j]
+    if n.kind == "Ppat_var" or n.kind == "Ppat_alias" then push(into, {name = n.name, line = n.line}) end
+  end
+  return into
+end
+
+-- Each value a structure binds, as {path, name, line, first, last}, by its
+-- module's path (Check, Check.Local), and each module it names another by
+-- (module U8 = Unsigned (...)), into the file's record.
+function structure_values(file, s, path)
+  local nodes = file.nodes
+  push(file.scopes, {path = path, first = s, last = file.ends[s]})
+  for item in nodes[s].kids do
+    local n = nodes[item]
+    if n.kind == "Pstr_value" then
+      for vb in n.kids do
+        local pattern = nil
+        for c in nodes[vb].kids do
+          if pattern == nil and starts_with(nodes[c].kind, "Ppat_") then pattern = c end
+        end
+        for v in pattern_names(file, pattern, {}) do
+          push(file.values, {path = path, name = v.name, line = v.line, first = vb, last = file.ends[vb], file = file.path})
+        end
+      end
+    elseif n.kind == "Pstr_module" then
+      local mb = nodes[n.kids[1]]
+      local inner = structure_of(nodes, mb.kids[1])
+      if inner ~= nil then
+        structure_values(file, inner, path .. "." .. mb.name)
+      else
+        local named = module_named(nodes, mb.kids[1])
+        if named ~= nil then file.aliases[path .. "." .. mb.name] = path .. "." .. named end
+      end
+    end
+  end
+  return nil
+end
+
+-- Each value an interface exports, as {path, name, line}.
+function signature_values(nodes, s, path, into)
+  for item in nodes[s].kids do
+    local n = nodes[item]
+    if n.kind == "Psig_value" then
+      local d = nodes[n.kids[1]]
+      push(into, {path = path, name = d.name, line = d.line})
+    elseif n.kind == "Psig_module" then
+      local md = nodes[n.kids[1]]
+      for c in md.kids do
+        if nodes[c].kind == "Pmty_signature" then signature_values(nodes, c, path .. "." .. md.name, into) end
+      end
+    end
+  end
+  return into
+end
+
+-- The module path, within its file, of the innermost module holding node j.
+function scope_of(file, j)
+  local best = file.scopes[1]
+  for sc in file.scopes do
+    if sc.first <= j and j <= sc.last and sc.first >= best.first then best = sc end
+  end
+  return best.path
+end
+
+-- Each use of a value: an identifier node, as written, or a let-operator
+-- (let*), whose node holds no name, read from the source where it starts
+-- (a parenthesized one's span starts at its parenthesis).
+function uses(file)
+  local found = {}
+  local source_lines = nil
+  for j = 1, #file.nodes do
+    local n = file.nodes[j]
+    if n.kind == "Pexp_ident" then
+      push(found, {name = n.name, at = j})
+    elseif n.kind == "Pexp_letop" then
+      if source_lines == nil then source_lines = split(read(file.path), "\n") end
+      local m = re_find(sub(source_lines[n.line], n.column) .. "\n" .. get(source_lines, n.line + 1, ""), "^[(\\s]*(let[^\\sa-z_]+)")
+      if m == nil then gate_fail(file.path .. ":" .. n.line .. ": a let-operator the check doesn't read") end
+      push(found, {name = m.groups[1], at = j})
+    end
+  end
+  return found
+end
+
+-- A module path with each name it holds for another replaced by that one.
+function through_aliases(aliases, path)
+  local parts = split(path, ".")
+  local now = parts[1]
+  for i = 2, #parts do
+    now = now .. "." .. parts[i]
+    if has_key(aliases, now) then now = aliases[now] end
+  end
+  return now
+end
+
+const SOURCES = arg("sources", "")
+if SOURCES == "" then gate_fail("sources= names the OCaml sources' globs, comma-separated") end
+
+local files = {}
+local interfaces = {}
+for pattern in split(SOURCES, ",") do
+  local found = glob(pattern)
+  if #found == 0 then gate_fail(pattern .. " matches no file; the check would check nothing") end
+  for p in found do
+    local t = ocaml_tree({p})[1]
+    if t.err ~= "" then gate_fail(p .. ": ocaml-ast read no tree: " .. t.err) end
+    if ends_with(p, ".mli") then
+      for v in signature_values(t.nodes, 1, module_name(p), {}) do
+        push(interfaces, {path = v.path, name = v.name, line = v.line, file = p})
+      end
+    else
+      local file = {path = p, nodes = t.nodes, ends = subtree_ends(t.nodes), values = {}, scopes = {}, aliases = {}}
+      file.locals = local_names(file)
+      structure_values(file, 1, module_name(p))
+      push(files, file)
+    end
+  end
+end
+
+local defined = {}
+for file in files do
+  for v in file.values do push_at(defined, v.path .. "#" .. v.name, v) end
+end
+
+local used = {}
+local used_elsewhere = {}
+for file in files do
+  local own = module_name(file.path)
+  for u in uses(file) do
+    local parts = split(u.name, ".")
+    local name = parts[#parts]
+    local qualifier = join(slice(parts, 1, #parts - 1), ".")
+    if has_key(defined, qualifier .. "#" .. name) and split(qualifier, ".")[1] ~= own then
+      used_elsewhere[qualifier .. "#" .. name] = true
+      used[qualifier .. "#" .. name] = true
+    elseif qualifier ~= "" or not bound_locally(file, name, u.at) then
+      local scope = split(scope_of(file, u.at), ".")
+      local k = #scope
+      local done = false
+      while k >= 1 and not done do
+        local path = join(slice(scope, 1, k), ".")
+        if qualifier ~= "" then path = path .. "." .. qualifier end
+        local key = through_aliases(file.aliases, path) .. "#" .. name
+        if has_key(defined, key) then
+          done = true
+          for v in defined[key] do
+            if v.file == file.path and not (v.first <= u.at and u.at <= v.last) then used[key] = true end
+          end
+        end
+        k = k - 1
+      end
+    end
+  end
+end
+
+local missing = {}
+for file in files do
+  for v in file.values do
+    if not has_key(used, v.path .. "#" .. v.name) then push(missing, file.path .. ":" .. v.line .. ": " .. v.path .. "." .. v.name .. " is used nowhere but its own definition") end
+  end
+end
+for v in interfaces do
+  if not has_key(used_elsewhere, v.path .. "#" .. v.name) then push(missing, v.file .. ":" .. v.line .. ": " .. v.path .. "." .. v.name .. " is exported, but no other module names it") end
+end
+for m in missing do print("missing: " .. m) end
+if #missing > 0 then gate_fail("values nothing uses (named above)") end
+print("ok   every OCaml value used, and every exported one by another module")

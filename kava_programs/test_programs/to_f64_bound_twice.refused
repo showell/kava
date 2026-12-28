@@ -1,0 +1,1 @@
+kava: refused: `to_f64` is already bound; a name is bound once (line 2, column 7)

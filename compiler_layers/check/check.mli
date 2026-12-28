@@ -1,7 +1,5 @@
 type integer = U8 | U32 | I32 | U64 | I64
 
-val integer_text : integer -> string
-
 type signedness = Signed | Unsigned
 
 val signedness : integer -> signedness
@@ -43,25 +41,18 @@ module Func : sig
   type 'gives t
 
   val index : 'gives t -> int
-  val parameters : 'gives t -> parameter list
 end
 
 module U8 : sig
   type t
-
-  val bits : t -> Int64.t
 end
 
 module U32 : sig
   type t
-
-  val bits : t -> Int64.t
 end
 
 module U64 : sig
   type t
-
-  val bits : t -> Int64.t
 end
 
 type value =
@@ -73,7 +64,6 @@ type value =
 
 val largest : integer -> value
 val least : integer -> value
-val value_text : value -> string
 val value_bits : value -> Int64.t
 
 module F64 : sig
@@ -196,7 +186,6 @@ val trap_status : trap -> int
 val failure_status : int
 val expect_message : position -> relation -> piece list
 val depth_limit : int
-val operand_scalar : 'k operand -> 'k scalar
 val arithmetic_scalar : 'k arithmetic -> 'k scalar
 val expr_scalar : 'k expr -> 'k scalar
 val as_constant : 'k expr -> Int64.t option

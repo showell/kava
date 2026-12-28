@@ -44,7 +44,9 @@ the three (`pascal_backend/`).
   thing it holds. `programs.shale` is what it shares with Pascal's gate: the
   build, which programs there are and what each is held to.
   `cases_exercised.shale`, which the gate runs, holds that every refusal,
-  trap and VM opcode is exercised by some program. And
+  trap, builtin and VM opcode is exercised by some program, and
+  `ocaml_values_used.shale`, which it runs too, that every OCaml value is
+  used. And
   `brief.shale`, which assembles a delegated agent's brief from WORKING.md's
   implementer and review sections. And `differential_programs.shale`, run by
   hand, never by the gate: it generates well-typed programs from a seed and

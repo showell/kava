@@ -1,5 +1,5 @@
 -- quality_assurance/cases_exercised.shale: the one gate's checks that every
--- refusal, trap and VM opcode is exercised by some program, run by the gate
+-- refusal, trap, builtin and VM opcode is exercised by some program, run by the gate
 -- (quality_assurance/gate.shale, whose header says what each check holds and
 -- how) after it has written each program's VM code, named by kvm=:
 --
@@ -26,21 +26,24 @@ function subtree_last(nodes, k)
   return j - 1
 end
 
--- The top-level items of a file's tree: its types and its values bound to a
+-- The top-level items of a file's tree: its types, its values bound to a
+-- name, by the node of each one's expression, and those of them that are a
 -- `function` of cases, each by name.
 function top_items(nodes)
   local types = {}
+  local values = {}
   local functions = {}
   for item in nodes[1].kids do
     for k in nodes[item].kids do
       local n = nodes[k]
       if n.kind == "type_declaration" then push_at(types, n.name, k) end
-      if n.kind == "value_binding" and #n.kids == 2 and nodes[n.kids[1]].kind == "Ppat_var" and nodes[n.kids[2]].kind == "Pexp_function" then
-        push_at(functions, nodes[n.kids[1]].name, n.kids[2])
+      if n.kind == "value_binding" and #n.kids == 2 and nodes[n.kids[1]].kind == "Ppat_var" then
+        push_at(values, nodes[n.kids[1]].name, n.kids[2])
+        if nodes[n.kids[2]].kind == "Pexp_function" then push_at(functions, nodes[n.kids[1]].name, n.kids[2]) end
       end
     end
   end
-  return {types = types, functions = functions}
+  return {types = types, values = values, functions = functions}
 end
 
 -- The constructors of the top-level type of that name, in order.
@@ -182,9 +185,10 @@ const UNTESTED_TRAPS = {
   Out_of_memory = "a program reaches it only by filling the machine's memory (wasm's 4 GiB, x86's brk, the VM's OCaml heap), which no fast gate can do and which differs by machine",
 }
 
-function refusals_and_traps_unexercised()
-  local refused_texts = oracle_texts(".refused")
+-- check.ml's file, once its refusals and traps are found in the oracles.
+function refusals_and_traps_unexercised(refused_texts)
   local missing = {}
+  local check = nil
   for path in {"compiler_layers/lex/lex.ml", "compiler_layers/parse/parse.ml", "compiler_layers/check/check.ml"} do
     local file = ocaml_file(path)
     for m in unexercised(file, "refusal", "refusal_text", refused_texts, {}) do push(missing, m) end
@@ -193,8 +197,78 @@ function refusals_and_traps_unexercised()
       ok("every refusal in some .refused")
       none_missing(unexercised(file, "trap", "trap_text", oracle_texts(".trap"), UNTESTED_TRAPS), "traps no .trap holds")
       ok("every trap in some .trap")
+      check = file
     end
   end
+  return check
+end
+
+-- The names check.ml's builtins binds before a program begins, in order: its
+-- list literal's pairs, each a name's string and its binding.
+function builtin_names(file)
+  local nodes = file.nodes
+  local found = get(file.items.values, "builtins", {})
+  if #found ~= 1 then gate_fail(file.path .. " has " .. #found .. " top-level values named builtins, not one") end
+  local names = {}
+  local k = found[1]
+  while nodes[k].kind == "Pexp_construct" and nodes[k].name == "::" do
+    local cons = nodes[nodes[k].kids[1]]
+    local pair = nodes[cons.kids[1]]
+    local name = nodes[get(pair.kids, 1, k)]
+    if pair.kind ~= "Pexp_tuple" or name.kind ~= "Pexp_constant" or get(name, "lit", "") ~= "string" then gate_fail(file.path .. ":" .. pair.line .. ": builtins holds an item that is not a (\"name\", binding) pair the gate reads") end
+    push(names, name.value)
+    k = cons.kids[2]
+  end
+  if nodes[k].kind ~= "Pexp_construct" or nodes[k].name ~= "[]" then gate_fail(file.path .. ":" .. nodes[k].line .. ": builtins is not a list literal the gate reads") end
+  if #names == 0 then gate_fail(file.path .. "'s builtins binds no name") end
+  return names
+end
+
+-- A refusal's literals, as case_literals gives them, with the name in the
+-- hole its format quotes (`%s`): the one literal whose text quotes a hole.
+function named_literals(file, cases, ctor, name)
+  if not has_key(cases, ctor) then gate_fail(file.path .. "'s refusal_text has no case for " .. ctor) end
+  local named = {}
+  local quoting = 0
+  for frags in case_literals(file, cases[ctor]) do
+    if #frags >= 2 and ends_with(frags[1], "`") and starts_with(frags[2], "`") then
+      quoting = quoting + 1
+      local filled = {frags[1] .. name .. frags[2]}
+      for i = 3, #frags do push(filled, frags[i]) end
+      push(named, filled)
+    else
+      push(named, frags)
+    end
+  end
+  if quoting ~= 1 then gate_fail(file.path .. "'s refusal_text gives " .. ctor .. " " .. quoting .. " literals quoting a name, not one") end
+  return named
+end
+
+-- Each builtin INFLUENCES.md names in no backtick span of its own (the name,
+-- or the name called, `line(x1, ...)`), and each no .refused holds a
+-- refusal of, for a wrong argument count and for a second binding.
+function builtins_unexercised(file, refused_texts)
+  local cases = function_cases(file, "refusal_text")
+  local spans = {}
+  for m in re_find_all(read("INFLUENCES.md"), "`[^`]+`") do push(spans, sub(m.text, 2, #m.text - 1)) end
+  local missing = {}
+  for name in builtin_names(file) do
+    local named = false
+    for s in spans do
+      if s == name or starts_with(s, name .. "(") then named = true end
+    end
+    if not named then push(missing, "INFLUENCES.md names no `" .. name .. "`") end
+    for ctor in {"Argument_count", "Bound_twice"} do
+      local literals = named_literals(file, cases, ctor, name)
+      local seen = false
+      for o in refused_texts do
+        if not seen and holds_literals(o, literals) then seen = true end
+      end
+      if not seen then push(missing, file.path .. ": builtin " .. name .. ", refused as " .. ctor .. " by no .refused") end
+    end
+  end
+  none_missing(missing, "builtins undocumented or untested")
+  ok("every builtin named in INFLUENCES.md, and refused for a wrong argument count and a second binding")
   return nil
 end
 
@@ -220,7 +294,8 @@ end
 
 const KVM = arg("kvm", "")
 if KVM == "" then gate_fail("kvm= names the VM code the gate wrote, comma-separated") end
-refusals_and_traps_unexercised()
+local refused_texts = oracle_texts(".refused")
+builtins_unexercised(refusals_and_traps_unexercised(refused_texts), refused_texts)
 local vm_ops = vm_opcodes()
 local opcode_argv = {"_build/default/command_line_tools/kava_vm.exe", "opcodes"}
 for p in split(KVM, ",") do push(opcode_argv, p) end
