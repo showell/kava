@@ -245,8 +245,9 @@ function frozen_held(stem, name, target, text)
 end
 
 function held(what, r, code, wanted)
-  if r.ended ~= "exit" or r.code ~= code or r.out ~= wanted then
-    print("wanted exit " .. code .. ":\n" .. wanted .. "got " .. r.ended .. " " .. tostring(r.code) .. ":\n" .. r.out)
+  local got = get(r, "code", nil)
+  if r.ended ~= "exit" or got ~= code or r.out ~= wanted then
+    print("wanted exit " .. code .. ":\n" .. wanted .. "got " .. r.ended .. " " .. tostring(got) .. ":\n" .. r.out)
     gate_fail(what)
   end
   return nil
