@@ -526,6 +526,7 @@ type refusal =
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
   | Array_where_scalar of { at : Parse.position; wanted : some_scalar }
+  | Array_printed of { at : Parse.position; printer : Parse.name }
   | Scalar_where_array of { at : Parse.position; found : some_scalar }
   | F64_where_integer of { at : Parse.position; wanted : integer }
   | Integer_literal_where_f64 of Parse.position
@@ -577,6 +578,8 @@ let refusal_text = function
   | Return_without_value at -> Parse.refused_at "this return gives no value, but its function gives one" at
   | Return_value_in_void at -> Parse.refused_at "this return gives a value, but its function is void" at
   | Array_where_scalar { at; wanted } -> Parse.refused_at ("an array is here where " ^ scalar_article_text wanted ^ " is wanted") at
+  | Array_printed { at; printer } ->
+      Parse.refused_at (Printf.sprintf "`%s` prints one integer or f64, not an array" printer.Parse.spelling) at
   | Scalar_where_array { at; found } -> Parse.refused_at (scalar_article_text found ^ " is here where an array is wanted") at
   | F64_where_integer { at; wanted } -> Parse.refused_at ("an f64 is here where " ^ integer_text wanted ^ " is wanted") at
   | Integer_literal_where_f64 at -> Parse.refused_at "an integer literal is here where an f64 is wanted; an f64 literal has a point, as in 1.0" at
@@ -1211,14 +1214,31 @@ and array_argument : type k. (string * binding) list -> k scalar -> Parse.expr -
       | Parse.Grouped { at = _; grouped = Parse.Choose { condition; chosen; otherwise } } -> chosen_held condition chosen otherwise
       | Parse.Grouped { at = _; grouped = Parse.Arithmetic _ } | Parse.Integer _ | Parse.F64_literal _ | Parse.Negated _ | Parse.Call _ | Parse.Index _ | Parse.Length _ -> scalar ())
 
-let printed scope ending e =
+let printed_array scope = function
+  | Parse.Arithmetic (Parse.Operand o) -> (
+      match bare o with
+      | Parse.Variable name -> (
+          match lookup scope name with
+          | Some (Bound_array_global _ | Bound_array_parameter _) -> Some name
+          | Some
+              ( Bound_let _ | Bound_const _ | Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_line
+              | Bound_builtin _ )
+          | None ->
+              None)
+      | Parse.Integer _ | Parse.F64_literal _ | Parse.Negated _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> None)
+  | Parse.Arithmetic (Parse.Binary _) | Parse.Choose _ -> None
+
+let printed scope printer ending e =
+  match printed_array scope e with
+  | Some name -> Error (Array_printed { at = name.Parse.at; printer })
+  | None -> (
   match expr_type scope e with
   | Some (Some_scalar want) ->
       let* value = declared scope want e in
       Ok (Print { ending; value })
   | None ->
       let* value = untyped (expr scope i64_scalar e) (branch_literal e) in
-      Ok (Print { ending; value })
+      Ok (Print { ending; value }))
 
 let rec step_returns = function
   | Return _ -> true
@@ -1276,7 +1296,7 @@ let rec step scope returning = function
       match lookup scope callee with
       | Some (Bound_print ending) -> (
           match arguments with
-          | [ argument ] -> printed scope ending argument
+          | [ argument ] -> printed scope callee ending argument
           | [] | _ :: _ :: _ -> Error (Argument_count { at = callee; wanted = 1; found = List.length arguments }))
       | Some Bound_line -> (
           match arguments with

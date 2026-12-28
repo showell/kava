@@ -1,1 +1,1 @@
-kava: refused: an array is here where an integer is wanted (line 2, column 12)
+kava: refused: `print_line` prints one integer or f64, not an array (line 3, column 12)

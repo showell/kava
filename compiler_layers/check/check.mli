@@ -227,6 +227,7 @@ type refusal =
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
   | Array_where_scalar of { at : Parse.position; wanted : some_scalar }
+  | Array_printed of { at : Parse.position; printer : Parse.name }
   | Scalar_where_array of { at : Parse.position; found : some_scalar }
   | F64_where_integer of { at : Parse.position; wanted : integer }
   | Integer_literal_where_f64 of Parse.position
