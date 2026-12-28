@@ -1,31 +1,27 @@
-type lacking = F64_values | Lines
-
-let lacking_text lacking =
-  let feature = match lacking with F64_values -> "f64 values" | Lines -> "line" in
-  "kava_pascal: the program uses " ^ feature ^ ", which Pascal's backend lacks\n"
-
-exception Lacks of lacking
-
 type slot = Local of int | Global of int | Temporary of int
 type value = Slot of slot | Bits of Int64.t
-type trapping_operation = Add | Subtract | Multiply
+type number = Integer_number of Check.integer | F64_number
 
 type computed =
   | Copy of value
-  | Trapping of { operation : trapping_operation; integer : Check.integer; left : value; right : value }
-  | Divide of { integer : Check.integer; left : value; right : value }
-  | Remainder of { integer : Check.integer; left : value; right : value }
+  | Integer_arithmetic of { operation : Check.integer_valued Check.operator; integer : Check.integer; left : value; right : value }
   | Call of { func : int; arguments : value list }
   | Index of { reference : value; index : value }
   | Length of value
+  | F64_arithmetic of { operation : Check.f64_valued Check.operator; left : value; right : value }
+  | F64_negate of value
+  | To_f64 of { integer : Check.integer; value : value }
+  | Rounded_to_i64 of value
+  | Sqrt of value
 
-type condition = { integer : Check.integer; relation : Check.relation; left : value; right : value }
+type condition = { number : number; relation : Check.relation; left : value; right : value }
 
 type statement =
   | Set of { slot : slot; computed : computed }
   | If of { condition : condition; chosen : statement list; otherwise : statement list }
   | While of { test : statement list; condition : condition; body : statement list }
-  | Print of { integer : Check.integer; ending : Check.ending; value : value }
+  | Print of { number : number; ending : Check.ending; value : value }
+  | Draw_line of { x1 : value; y1 : value; x2 : value; y2 : value }
   | Fail_unless of { at : Check.position; condition : condition }
   | Run of { func : int; arguments : value list }
   | Make_array of { global : int; elements : value list }
@@ -54,18 +50,17 @@ let temporary counter =
   counter.next <- k + 1;
   Temporary k
 
-let integer_of : type k. k Check.scalar -> Check.integer = function
-  | Check.Integer_scalar integer -> integer
-  | Check.F64_scalar -> raise (Lacks F64_values)
+let integer_of : Check.integer_valued Check.scalar -> Check.integer = function Check.Integer_scalar integer -> integer
 
-let binary : type k. k Check.operator -> Check.integer -> value -> value -> computed =
- fun operator integer left right ->
-  match operator with
-  | Check.Add -> Trapping { operation = Add; integer; left; right }
-  | Check.Subtract -> Trapping { operation = Subtract; integer; left; right }
-  | Check.Multiply -> Trapping { operation = Multiply; integer; left; right }
-  | Check.Divide -> Divide { integer; left; right }
-  | Check.Remainder -> Remainder { integer; left; right }
+let number_of : type k. k Check.scalar -> number = function
+  | Check.Integer_scalar integer -> Integer_number integer
+  | Check.F64_scalar -> F64_number
+
+let binary : type k. k Check.operator -> k Check.scalar -> value -> value -> computed =
+ fun operator scalar left right ->
+  match scalar with
+  | Check.F64_scalar -> F64_arithmetic { operation = operator; left; right }
+  | Check.Integer_scalar integer -> Integer_arithmetic { operation = operator; integer; left; right }
 
 let into counter before computed =
   let slot = temporary counter in
@@ -85,7 +80,16 @@ let reference = function
 let rec operand : type k. temporaries -> k Check.operand -> statement list * value =
  fun counter -> function
   | Check.Constant value -> ([], Bits (Check.value_bits value))
-  | Check.F64_constant _ | Check.Sqrt _ | Check.To_f64 _ | Check.Rounded_to_i64 _ -> raise (Lacks F64_values)
+  | Check.F64_constant f -> ([], Bits (Check.F64.bits f))
+  | Check.Sqrt argument ->
+      let before, value = expr counter argument in
+      into counter before (Sqrt value)
+  | Check.To_f64 argument ->
+      let before, value = expr counter argument in
+      into counter before (To_f64 { integer = integer_of (Check.expr_scalar argument); value })
+  | Check.Rounded_to_i64 argument ->
+      let before, value = expr counter argument in
+      into counter before (Rounded_to_i64 value)
   | Check.Read local -> ([], Slot (Local (Check.Local.index local)))
   | Check.Read_global global -> ([], Slot (Global (Check.Global.index global)))
   | Check.Call { func; arguments } ->
@@ -101,7 +105,9 @@ let rec operand : type k. temporaries -> k Check.operand -> statement list * val
   | Check.Negate negated ->
       let before, value = arithmetic counter negated in
       into counter before
-        (Trapping { operation = Subtract; integer = integer_of (Check.arithmetic_scalar negated); left = Bits 0L; right = value })
+        (match Check.arithmetic_scalar negated with
+        | Check.Integer_scalar integer -> Integer_arithmetic { operation = Check.Subtract; integer; left = Bits 0L; right = value }
+        | Check.F64_scalar -> F64_negate value)
   | Check.Chosen { condition; chosen; otherwise } -> expr counter (Check.Choose { condition; chosen; otherwise })
 
 and argument_values counter arguments =
@@ -121,7 +127,7 @@ and arithmetic : type k. temporaries -> k Check.arithmetic -> statement list * v
   | Check.Binary (operator, left, right) ->
       let before_left, l = arithmetic counter left in
       let before_right, r = arithmetic counter right in
-      into counter (before_left @ before_right) (binary operator (integer_of (Check.arithmetic_scalar left)) l r)
+      into counter (before_left @ before_right) (binary operator (Check.arithmetic_scalar left) l r)
 
 and expr : type k. temporaries -> k Check.expr -> statement list * value =
  fun counter -> function
@@ -148,7 +154,7 @@ and comparison counter = function
       let before_left, l = arithmetic counter left in
       let before_right, r = arithmetic counter right in
       ( before_left @ before_right,
-        { integer = integer_of (Check.arithmetic_scalar left); relation; left = l; right = r } )
+        { number = number_of (Check.arithmetic_scalar left); relation; left = l; right = r } )
 
 let assigned counter slot value =
   let before, v = expr counter value in
@@ -156,10 +162,15 @@ let assigned counter slot value =
 
 let rec step counter returning = function
   | Check.Print { ending; value } ->
-      let integer = integer_of (Check.expr_scalar value) in
+      let number = number_of (Check.expr_scalar value) in
       let before, v = expr counter value in
-      before @ [ Print { integer; ending; value = v } ]
-  | Check.Draw_line _ -> raise (Lacks Lines)
+      before @ [ Print { number; ending; value = v } ]
+  | Check.Draw_line { x1; y1; x2; y2 } ->
+      let before_x1, x1 = expr counter x1 in
+      let before_y1, y1 = expr counter y1 in
+      let before_x2, x2 = expr counter x2 in
+      let before_y2, y2 = expr counter y2 in
+      before_x1 @ before_y1 @ before_x2 @ before_y2 @ [ Draw_line { x1; y1; x2; y2 } ]
   | Check.Assign { local; value } -> assigned counter (Local (Check.Local.index local)) value
   | Check.Assign_index { held; index; value } ->
       let before_index, i = arithmetic counter index in
@@ -178,10 +189,10 @@ let rec step counter returning = function
       let before, v = expr counter value in
       before @ [ Push { reference = reference held; value = v } ]
   | Check.Expect { at; relation; actual; expected } ->
-      let integer = integer_of (Check.arithmetic_scalar actual) in
+      let number = number_of (Check.arithmetic_scalar actual) in
       let before_actual, a = arithmetic counter actual in
       let before_expected, e = arithmetic counter expected in
-      before_actual @ before_expected @ [ Fail_unless { at; condition = { integer; relation; left = a; right = e } } ]
+      before_actual @ before_expected @ [ Fail_unless { at; condition = { number; relation; left = a; right = e } } ]
   | Check.If { condition; chosen; otherwise } ->
       let before, condition = comparison counter condition in
       before
@@ -213,9 +224,9 @@ let statement counter returning = function
       let before_lo, l = arithmetic counter lo in
       let before_hi, h = arithmetic counter hi in
       let body = List.concat_map (looped counter returning) body in
-      let step = Set { slot = c; computed = Trapping { operation = Add; integer; left = Slot c; right = Bits 1L } } in
+      let step = Set { slot = c; computed = Integer_arithmetic { operation = Check.Add; integer; left = Slot c; right = Bits 1L } } in
       before_lo @ [ Set { slot = c; computed = Copy l } ] @ before_hi @ [ Set { slot = limit; computed = Copy h } ]
-      @ [ While { test = []; condition = { integer; relation = Check.Less; left = Slot c; right = Slot limit }; body = body @ [ step ] } ]
+      @ [ While { test = []; condition = { number = Integer_number integer; relation = Check.Less; left = Slot c; right = Slot limit }; body = body @ [ step ] } ]
 
 let never (n : Check.nothing) = match n with _ -> .
 
@@ -279,45 +290,61 @@ let func_name k = Printf.sprintf "f%d" k
 let trap_arguments trap = [ text (Check.trap_text trap); string_of_int (Check.trap_status trap) ]
 let call name arguments = name ^ "(" ^ String.concat ", " arguments ^ ")"
 
-let operation_name = function Add -> "Add" | Subtract -> "Subtract" | Multiply -> "Multiply"
+let operator_name : type k. k Check.operator -> string = function
+  | Check.Add -> "Add"
+  | Check.Subtract -> "Subtract"
+  | Check.Multiply -> "Multiply"
+  | Check.Divide -> "Divide"
+  | Check.Remainder -> "Remainder"
+
 let signedness_name integer = match Check.signedness integer with Check.Signed -> "signed" | Check.Unsigned -> "unsigned"
+let number_name = function Integer_number integer -> signedness_name integer | F64_number -> "f64"
 
 let computed_text = function
   | Copy v -> value_text v
-  | Trapping { operation; integer; left; right } -> (
-      let name = operation_name operation in
+  | Integer_arithmetic { operation; integer; left; right } -> (
+      let name = operator_name operation in
       let operands = [ value_text left; value_text right ] in
       let overflow = trap_arguments (Check.Overflow integer) in
-      match integer with
-      | Check.U8 | Check.U32 | Check.I32 ->
-          call (name ^ "_narrow")
-            (operands @ [ bits (Check.value_bits (Check.least integer)); bits (Check.value_bits (Check.largest integer)) ] @ overflow)
-      | Check.I64 -> call (name ^ "_i64") (operands @ overflow)
-      | Check.U64 -> call (name ^ "_u64") (operands @ overflow))
-  | Divide { integer; left; right } -> (
       let by_zero = trap_arguments Check.Division_by_zero in
-      match Check.signedness integer with
-      | Check.Signed ->
-          call "Divide_signed"
-            ([ value_text left; value_text right; bits (Check.value_bits (Check.least integer)) ]
-            @ trap_arguments (Check.Overflow integer) @ by_zero)
-      | Check.Unsigned -> call "Divide_unsigned" ([ value_text left; value_text right ] @ by_zero))
-  | Remainder { integer; left; right } ->
-      call ("Remainder_" ^ signedness_name integer) ([ value_text left; value_text right ] @ trap_arguments Check.Division_by_zero)
+      match operation with
+      | Check.Add | Check.Subtract | Check.Multiply -> (
+          match integer with
+          | Check.U8 | Check.U32 | Check.I32 ->
+              call (name ^ "_narrow")
+                (operands @ [ bits (Check.value_bits (Check.least integer)); bits (Check.value_bits (Check.largest integer)) ] @ overflow)
+          | Check.I64 -> call (name ^ "_i64") (operands @ overflow)
+          | Check.U64 -> call (name ^ "_u64") (operands @ overflow))
+      | Check.Divide -> (
+          match Check.signedness integer with
+          | Check.Signed -> call "Divide_signed" (operands @ [ bits (Check.value_bits (Check.least integer)) ] @ overflow @ by_zero)
+          | Check.Unsigned -> call "Divide_unsigned" (operands @ by_zero))
+      | Check.Remainder -> call (name ^ "_" ^ signedness_name integer) (operands @ by_zero))
   | Call { func; arguments } -> call (func_name func) (List.map value_text arguments)
   | Index { reference; index } -> call "Index" ([ value_text reference; value_text index ] @ trap_arguments Check.Index_out_of_bounds)
   | Length reference -> call "Length" [ value_text reference ]
+  | F64_arithmetic { operation; left; right } -> call (operator_name operation ^ "_f64") [ value_text left; value_text right ]
+  | F64_negate value -> call "Negate_f64" [ value_text value ]
+  | To_f64 { integer; value } -> call ("To_f64_" ^ signedness_name integer) [ value_text value ]
+  | Rounded_to_i64 value -> call "Round_to_i64" ([ value_text value ] @ trap_arguments Check.No_nearest_i64)
+  | Sqrt value -> call "Sqrt_f64" [ value_text value ]
 
-let relation_text = function
-  | Check.Less -> "<"
-  | Check.Less_equal -> "<="
-  | Check.Greater -> ">"
-  | Check.Greater_equal -> ">="
-  | Check.Equal -> "="
-  | Check.Not_equal -> "<>"
+let relation_name = function
+  | Check.Less -> "Less"
+  | Check.Less_equal -> "Less_equal"
+  | Check.Greater -> "Greater"
+  | Check.Greater_equal -> "Greater_equal"
+  | Check.Equal -> "Equal"
+  | Check.Not_equal -> "Not_equal"
 
-let condition_text { integer; relation; left; right } =
-  call ("Order_" ^ signedness_name integer) [ value_text left; value_text right ] ^ " " ^ relation_text relation ^ " 0"
+let condition_text { number; relation; left; right } =
+  let operands = [ value_text left; value_text right ] in
+  let kind =
+    match (relation, number) with
+    | (Check.Equal | Check.Not_equal), Integer_number _ -> "integer"
+    | (Check.Less | Check.Less_equal | Check.Greater | Check.Greater_equal), Integer_number _ | (Check.Less | Check.Less_equal | Check.Greater | Check.Greater_equal | Check.Equal | Check.Not_equal), F64_number -> number_name number
+  in
+  call (relation_name relation ^ "_" ^ kind) operands
 
 let rec statement_lines indent s =
   let line text = [ indent ^ text ] in
@@ -330,11 +357,11 @@ let rec statement_lines indent s =
       line "while True do begin" @ block test
       @ line ("  if not (" ^ condition_text condition ^ ") then Break;")
       @ block body @ line "end;"
-  | Print { integer; ending; value } ->
+  | Print { number; ending; value } ->
       let name = match ending with Check.Newline -> "_newline" | Check.Same_line -> "" in
-      line (call ("Print_" ^ signedness_name integer ^ name) [ value_text value ] ^ ";")
+      line (call ("Print_" ^ number_name number ^ name) [ value_text value ] ^ ";")
   | Fail_unless { at; condition } ->
-      let shown value = line ("  " ^ call ("Diagnostic_" ^ signedness_name condition.integer) [ value_text value ] ^ ";") in
+      let shown value = line ("  " ^ call ("Diagnostic_" ^ number_name condition.number) [ value_text value ] ^ ";") in
       let piece = function
         | Check.Text t -> line ("  " ^ call "Diagnostic_text" [ text t ] ^ ";")
         | Check.Got -> shown condition.left
@@ -344,6 +371,12 @@ let rec statement_lines indent s =
       @ List.concat_map piece (Check.expect_message at condition.relation)
       @ line ("  " ^ call "Diagnostic_end" [ string_of_int Check.failure_status ] ^ ";")
       @ line "end;"
+  | Draw_line { x1; y1; x2; y2 } ->
+      let print name value = line (call name [ value_text value ] ^ ";") in
+      let between = line (call "Print_text" [ text Check.line_between ] ^ ";") in
+      line (call "Print_text" [ text Check.line_start ] ^ ";")
+      @ print "Print_f64" x1 @ between @ print "Print_f64" y1 @ between @ print "Print_f64" x2 @ between
+      @ print "Print_f64_newline" y2
   | Run { func; arguments } -> line (call (func_name func) (List.map value_text arguments) ^ ";")
   | Make_array { global; elements } ->
       line
@@ -386,4 +419,4 @@ let encode { globals; functions; main_locals; main_temporaries; arrays; main } =
     @ List.concat_map (statement_lines "  ") main
     @ [ "end."; "" ])
 
-let run checked = match lower checked with program -> Ok (encode program) | exception Lacks lacking -> Error lacking
+let run checked = encode (lower checked)
