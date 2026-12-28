@@ -780,7 +780,6 @@ mkdir(OUT .. "/work")
 mkdir(OUT .. "/reduce")
 if PASCAL then pascal_runtime(WHO, PASCAL_UNITS) end
 
-local started = now()
 local counts = {refused = 0, compile_failure = 0, timed_out = 0, out_of_memory = 0, trapped = 0, agreed = 0, disagreed = 0}
 local refusals = {}
 local traps = {}
@@ -831,12 +830,12 @@ for k = 1, COUNT do
     push(reduced, dir .. "/reduced.kava (" .. #r.lines .. " lines from " .. #program .. ", " .. r.trials .. " trials)")
   end
   if k % 100 == 0 then
-    print("program " .. k .. " of " .. COUNT .. ", " .. (now() - started) .. " s: " .. counts.disagreed .. " disagreed, " .. counts.refused .. " refused")
+    print("program " .. k .. " of " .. COUNT .. ": " .. counts.disagreed .. " disagreed, " .. counts.refused .. " refused")
   end
   yield()
 end
 
-print("seed " .. SEED .. ": " .. COUNT .. " programs generated in " .. (now() - started) .. " s")
+print("seed " .. SEED .. ": " .. COUNT .. " programs (Shale's closing time line gives the run's wall time)")
 for kind in {"refused", "compile_failure", "timed_out", "out_of_memory", "trapped", "agreed", "disagreed"} do
   print("  " .. pad(kind, 16) .. counts[kind])
 end
