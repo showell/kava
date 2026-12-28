@@ -19,6 +19,9 @@
   textarea, pre { font-family: ui-monospace, monospace; font-size: 0.95rem; width: 100%; box-sizing: border-box; padding: 0.5rem; margin: 0; }
   textarea { height: 60vh; resize: vertical; }
   canvas { border: 1px solid #ccc; align-self: flex-start; margin: 0 0 8px; }
+  .pane { display: flex; flex-direction: column; min-height: 0; }
+  .pane[hidden] { display: none; }
+  #console { flex: 1 1 auto; }
   pre { height: 40vh; background: #f4f4f4; overflow: auto; white-space: pre-wrap; }
   @media (min-width: 820px) {
     .page { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
@@ -42,10 +45,14 @@
       <textarea id="source" spellcheck="false"></textarea>
     </div>
     <div class="col">
-      <p class="label">Canvas</p>
-      <canvas id="canvas" width="400" height="400"></canvas>
-      <p class="label">Console</p>
-      <pre id="output"></pre>
+      <div class="pane" id="drawing" hidden>
+        <p class="label">Canvas</p>
+        <canvas id="canvas" width="400" height="400"></canvas>
+      </div>
+      <div class="pane" id="console" hidden>
+        <p class="label">Console</p>
+        <pre id="output"></pre>
+      </div>
     </div>
   </div>
 </div>

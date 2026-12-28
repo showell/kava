@@ -6,6 +6,13 @@ const output = document.getElementById("output");
 const ending = document.getElementById("ending");
 const canvas = document.getElementById("canvas");
 const pen = canvas.getContext("2d");
+const drawing = document.getElementById("drawing");
+const consolePane = document.getElementById("console");
+
+function show(drew, wrote) {
+  drawing.hidden = !drew;
+  consolePane.hidden = !wrote;
+}
 
 function compiler() {
   const deadline = Date.now() + LOAD_TIMEOUT_MS;
@@ -27,6 +34,7 @@ try {
     output.textContent = "";
     ending.textContent = "";
     pen.clearRect(0, 0, canvas.width, canvas.height);
+    show(false, false);
   };
   programs.addEventListener("change", choose);
   choose();
@@ -50,6 +58,7 @@ try {
         } else text += piece.text;
       }
       output.textContent = text;
+      show(pieces.some((piece) => piece.line), text !== "");
       ending.textContent = `exit status ${status}`;
     } catch (e) {
       ending.textContent = `the playground itself failed: ${e.message ?? e}`;
