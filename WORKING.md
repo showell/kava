@@ -129,6 +129,13 @@ what other OCaml compilers learned (Steve 12-26):
   kava-compiler is just too overwhelming and confusing"), so kava starts
   again here. kava-compiler stays as a reference to crib from carefully
   and with discipline; nothing comes over without a design of its own.
+- **Pascal is a fourth backend that may lag** (12-28: "You can treat the
+  Pascal backend a bit differently than the other three. You can have a
+  pascal_backend directory with its own scripts to run pascal. We want to be
+  able to let Pascal lag the other backends periodically, so we'll run its
+  gates on a more ad hoc basis."). Everything Pascal lives in pascal_backend/,
+  with its own gate held to the same oracles; the one gate builds it and lints
+  it but never runs it, so a lagging program is a finding, not a red gate.
 - **A column runs end to end on all three targets.** A column is one
   feature, motivated by one program, built through every layer before the
   next starts (the opposite of finishing a layer first). The targets are wasm,
