@@ -44,7 +44,9 @@ the three (`pascal_backend/`).
   thing it holds. `programs.shale` is what it shares with Pascal's gate: the
   build, which programs there are and what each is held to. And
   `brief.shale`, which assembles a delegated agent's brief from WORKING.md's
-  implementer and review sections.
+  implementer and review sections. And `differential_programs.shale`, run by
+  hand, never by the gate: it generates well-typed programs from a seed and
+  holds the VM, wasm and x86 to each other on every one.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.

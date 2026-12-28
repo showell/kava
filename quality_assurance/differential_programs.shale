@@ -1,0 +1,782 @@
+-- budget: steps=4000000000 programs=4000000 changes=4000000 reads=4000000 read_bytes=4000000000 arena_bytes=268435456 kept_bytes=67108864
+-- quality_assurance/differential_programs.shale: differential testing of kava's
+-- three backends with generated programs (q426). Steve 12-28: "You can also
+-- add the shale stuff and differential testing for tonight. You can be
+-- liberal with clock time tonight and conservative with changes."
+--
+-- The VM, wasm and x86 share nothing below the checked tree, so each is the
+-- others' oracle. The one gate holds the hand-written programs; this script
+-- generates thousands more, small and well-typed, from what kava accepts
+-- today (kava_programs/test_programs/ and their .refused files are the
+-- spec), compiles each to all three targets, runs each, and compares the
+-- combined output and the exit status. A trap is an outcome to compare, not
+-- a failure. It is run by hand, never by the gate, from the repository's
+-- root, after a build:
+--
+--   shale quality_assurance/differential_programs.shale
+--   shale quality_assurance/differential_programs.shale seed=7 count=5000
+--
+-- One program at a time, one backend at a time: never run it beside a build
+-- or a gate on this box. Program k of a seed is the same program on every
+-- run, so a seed and a count name a run. Everything it keeps is under
+-- _build/differential_programs/<seed>/, emptied when the run starts:
+--   disagreement_<k>/   the program, each target's outcome (<target>.out:
+--                       its exit status, then what it printed, both streams
+--                       combined; at most 20000 lines kept), and reduced.kava
+--                       with its outcomes, the smallest program a deletion
+--                       loop found that still disagrees
+--   refused_<k>.kava    a program kava refused, beside its .refused message:
+--                       a bug in this generator, or in kava's checker
+--   compile_failure_<k>/ a program a target failed to compile, or that the
+--                       targets compiled differently, with each one's output
+--   timed_out_<k>.kava  a program all three ran past 10 s: a generator bug,
+--                       since every loop it writes is bounded
+-- The summary gives the counts, the lines compared, each disagreement's
+-- reduced program, each trap's message and each kind of refusal.
+
+const SEED = arg("seed", 1)
+const COUNT = arg("count", 2000)
+
+use("./programs.shale")
+
+const WHO = "differential_programs.shale"
+const REFUSED_EXIT = ocaml_status(WHO, "compiler_driver/driver.ml", "refused_status")
+const KAVA = "_build/default/command_line_tools/kava.exe"
+const KAVA_VM = "_build/default/command_line_tools/kava_vm.exe"
+const OUT = "_build/differential_programs/" .. SEED
+const TARGETS = {"vm", "wasm", "x86"}
+const EXTENSIONS = {vm = "kvm", wasm = "wasm", x86 = "x86"}
+const RUN_TIMEOUT_MS = 10000
+const KEPT_LINES = 20000
+const MOST_REDUCTION_TRIALS = 3000
+
+const INTEGERS = {"u8", "u32", "i32", "u64", "i64"}
+const SCALARS = {"u8", "u32", "i32", "u64", "i64", "f64"}
+const RELATIONS = {"<", "<=", ">", ">=", "==", "!="}
+const SIGNED = {u8 = false, u32 = false, i32 = true, u64 = false, i64 = true, f64 = true}
+const SMALL_VALUES = {
+  u8 = {"0", "1", "2", "3", "5", "7", "9"},
+  u32 = {"0", "1", "2", "3", "7", "10", "1000"},
+  i32 = {"0", "1", "2", "3", "-1", "-7", "10", "-1000"},
+  u64 = {"0", "1", "2", "3", "7", "10", "1000000"},
+  i64 = {"0", "1", "2", "3", "-1", "-7", "10", "-1000000"},
+  f64 = {"0.5", "1.5", "2.0", "3.0", "0.25", "-1.5", "10.0", "0.0"}
+}
+const EDGE_VALUES = {
+  u8 = {"100", "127", "128", "200", "254", "255"},
+  u32 = {"65535", "65536", "2147483648", "4294967294", "4294967295"},
+  i32 = {"46341", "-46341", "65536", "2147483646", "2147483647", "-2147483647", "-2147483648"},
+  u64 = {"4294967296", "9223372036854775807", "9223372036854775808", "18446744073709551614", "18446744073709551615"},
+  i64 = {"3037000500", "-3037000500", "4294967296", "9223372036854775806", "9223372036854775807", "-9223372036854775807", "-9223372036854775808"},
+  f64 = {"-0.0", "0.1", "0.3", "-7.75", "0.001", "1000000.0", "123456789.125", "9007199254740993.0", "0.000000000000000000001", "100000000000000000000000000000000000000000000000000.0"}
+}
+const WIDENS_FROM = {u8 = {}, u32 = {"u8"}, i32 = {"u8"}, u64 = {"u8", "u32"}, i64 = {"u8", "u32", "i32"}, f64 = {}}
+
+-- The generator. A generator g holds its random state (a linear congruence),
+-- the names it has made, the lines it has written and the functions it has
+-- defined. A scope is a list of entries, each a binding a program may name.
+
+function gen_rnd(g, n)
+  g.s = (g.s * 1103515245 + 12345) % 2147483648
+  return (g.s // 65536) % n
+end
+
+function gen_chance(g, percent)
+  return gen_rnd(g, 100) < percent
+end
+
+function gen_pick(g, l)
+  return l[gen_rnd(g, #l) + 1]
+end
+
+function gen_name(g, prefix)
+  g.names = g.names + 1
+  return prefix .. g.names
+end
+
+function gen_emit(g, depth, text)
+  push(g.lines, rep("  ", depth) .. text)
+  return nil
+end
+
+-- A literal where a whole value is declared (a binding's, an argument's, a
+-- return's, a store's, a push's, an expect's expected side): small values,
+-- or in about a third of the programs often a type's edges.
+function gen_literal(g, ty)
+  if gen_chance(g, g.small) then return gen_pick(g, SMALL_VALUES[ty]) end
+  return gen_pick(g, EDGE_VALUES[ty])
+end
+
+-- Inside an operation only 0, 1 and 2 stand bare, negated or not.
+function gen_small_literal(g, ty)
+  if ty == "f64" then return gen_pick(g, {"0.0", "1.0", "2.0", "-1.0"}) end
+  if SIGNED[ty] and gen_chance(g, 20) then return gen_pick(g, {"-1", "-2"}) end
+  return gen_pick(g, {"0", "1", "2"})
+end
+
+function gen_entry(name, ty, kind)
+  return {name = name, ty = ty, kind = kind, array = false, minlen = 0, over = "", assigned = true}
+end
+
+function gen_scalars(sc, ty)
+  local found = {}
+  for v in sc do
+    if not v.array and v.ty == ty then push(found, v) end
+  end
+  return found
+end
+
+-- ty "" is every element type.
+function gen_arrays(sc, ty)
+  local found = {}
+  for v in sc do
+    if v.array and (ty == "" or v.ty == ty) then push(found, v) end
+  end
+  return found
+end
+
+-- The arrays of element ty (or every one, for "") worth indexing: one that
+-- may be empty is indexed a fifth of the time, since its index traps.
+function gen_indexable(g, sc, ty)
+  local found = {}
+  local risky = gen_chance(g, 20)
+  for v in gen_arrays(sc, ty) do
+    local counted = false
+    for c in sc do
+      if c.kind == "counter" and c.over == v.name then counted = true end
+    end
+    if risky or counted or v.minlen > 0 then push(found, v) end
+  end
+  return found
+end
+
+function gen_copied(l)
+  local c = {}
+  for x in l do push(c, x) end
+  return c
+end
+
+function gen_value(t, lit)
+  return {t = t, lit = lit, bin = false}
+end
+
+-- Every expression, by what is wanted: "expr" (an expression of ty, d deep),
+-- "declared" (a whole value, which may be any literal), "nonliteral" (one
+-- that has a type of its own), "typed" (a name), "leaf", "cmp" (a
+-- comparison of any type), "array" (an array argument of element ty),
+-- "call" (ty is the function) and "index" (ty is the array). One function,
+-- since Shale's functions can't call each other.
+function gen_ex(g, sc, what, ty, d)
+  if what == "typed" then
+    local vars = gen_scalars(sc, ty)
+    if #vars == 0 then fail(WHO .. ": the generator has no " .. ty .. " in scope") end
+    return gen_value(gen_pick(g, vars).name, false)
+  end
+  if what == "nonliteral" then
+    local e = gen_ex(g, sc, "expr", ty, d)
+    if e.lit then return gen_ex(g, sc, "typed", ty, 0) end
+    return e
+  end
+  if what == "declared" then
+    if gen_chance(g, 25) then return gen_value(gen_literal(g, ty), true) end
+    return gen_ex(g, sc, "nonliteral", ty, d)
+  end
+  if what == "cmp" then
+    local t = gen_pick(g, SCALARS)
+    local l = gen_ex(g, sc, "expr", t, d)
+    local r = gen_ex(g, sc, "expr", t, d)
+    if l.lit and r.lit then l = gen_ex(g, sc, "typed", t, 0) end
+    return gen_value(l.t .. " " .. gen_pick(g, RELATIONS) .. " " .. r.t, false)
+  end
+  if what == "array" then
+    local arrays = gen_arrays(sc, ty)
+    local a = gen_pick(g, arrays).name
+    if gen_chance(g, 15) then
+      return gen_value(gen_ex(g, sc, "cmp", "", d - 1).t .. " ? " .. a .. " : " .. gen_pick(g, arrays).name, false)
+    end
+    return gen_value(a, false)
+  end
+  if what == "call" then
+    local args = {}
+    for p in ty.params do
+      if p.array then
+        push(args, gen_ex(g, sc, "array", p.ty, d).t)
+      else
+        push(args, gen_ex(g, sc, "declared", p.ty, d - 1).t)
+      end
+    end
+    return gen_value(ty.name .. "(" .. join(args, ", ") .. ")", false)
+  end
+  if what == "index" then
+    local safe = {}
+    for v in sc do
+      if v.kind == "counter" and v.over == ty.name then push(safe, v.name) end
+    end
+    if #safe > 0 and gen_chance(g, 70) then return gen_value(gen_pick(g, safe), false) end
+    if ty.minlen > 0 and gen_chance(g, 95) then return gen_value(tostring(gen_rnd(g, ty.minlen)), true) end
+    if gen_chance(g, 50) or d <= 0 then return gen_value(ty.name .. ".length - 1", false) end
+    return gen_ex(g, sc, "nonliteral", "i64", d - 1)
+  end
+  if what == "leaf" then
+    local r = gen_rnd(g, 100)
+    local vars = gen_scalars(sc, ty)
+    if r < 45 and #vars > 0 then return gen_value(gen_pick(g, vars).name, false) end
+    if r < 62 then
+      local arrays = gen_indexable(g, sc, ty)
+      if #arrays > 0 then
+        local a = gen_pick(g, arrays)
+        return gen_value(a.name .. "[" .. gen_ex(g, sc, "index", a, d).t .. "]", false)
+      end
+    end
+    if r < 68 and ty == "i64" then
+      local arrays = gen_arrays(sc, "")
+      if #arrays > 0 then return gen_value(gen_pick(g, arrays).name .. ".length", false) end
+    end
+    if r < 78 and d > 0 then
+      local fs = {}
+      for f in g.funcs do
+        if f.ret == ty then push(fs, f) end
+      end
+      if #fs > 0 then return gen_ex(g, sc, "call", gen_pick(g, fs), d) end
+    end
+    if r < 90 and d > 0 then
+      local sub = d - 1
+      if ty == "f64" then
+        local k = gen_rnd(g, 8)
+        if k == 0 or k == 7 then return gen_value("to_f64(" .. gen_ex(g, sc, "nonliteral", gen_pick(g, INTEGERS), sub).t .. ")", false) end
+        if k == 6 then return gen_value("PI", false) end
+        if k == 5 then return gen_value("atan2(" .. gen_ex(g, sc, "declared", "f64", sub).t .. ", " .. gen_ex(g, sc, "declared", "f64", sub).t .. ")", false) end
+        local f = gen_pick(g, {"sqrt", "sin", "cos", "acos", "sqrt"})
+        return gen_value(f .. "(" .. gen_ex(g, sc, "declared", "f64", sub).t .. ")", false)
+      end
+      if ty == "i64" and gen_chance(g, 25) then
+        return gen_value("round_to_i64(" .. gen_ex(g, sc, "declared", "f64", sub).t .. ")", false)
+      end
+      if #WIDENS_FROM[ty] > 0 then
+        return gen_value("to_" .. ty .. "(" .. gen_ex(g, sc, "nonliteral", gen_pick(g, WIDENS_FROM[ty]), sub).t .. ")", false)
+      end
+    end
+    if #vars > 0 and gen_chance(g, 50) then return gen_value(gen_pick(g, vars).name, false) end
+    return gen_value(gen_small_literal(g, ty), true)
+  end
+  if d <= 0 then return gen_ex(g, sc, "leaf", ty, 0) end
+  local r = gen_rnd(g, 100)
+  if r < 45 then
+    local ops = {"+", "-", "*", "+", "-", "+", "/", "%"}
+    if not SIGNED[ty] then ops = {"+", "-", "*", "+", "+", "+", "/", "%", "+", "-"} end
+    if ty == "u8" then ops = {"+", "-", "+", "+", "/", "%", "+", "*", "/"} end
+    if ty == "f64" then ops = {"+", "-", "*", "/", "+", "-"} end
+    local op = gen_pick(g, ops)
+    local l = gen_ex(g, sc, "expr", ty, d - 1)
+    local rt = gen_ex(g, sc, "expr", ty, d - 1)
+    if (op == "/" or op == "%") and ty ~= "f64" and (rt.lit or gen_chance(g, 60)) then rt = gen_value(gen_pick(g, {"1", "2"}), true) end
+    if op == "-" and not SIGNED[ty] and gen_chance(g, 70) then rt = gen_value(gen_pick(g, {"0", "1"}), true) end
+    if l.lit and rt.lit then l = gen_ex(g, sc, "typed", ty, 0) end
+    local lt = l.t
+    if l.bin then lt = "(" .. lt .. ")" end
+    local rtt = rt.t
+    if rt.bin or (op == "-" and starts_with(rtt, "-")) then rtt = "(" .. rtt .. ")" end
+    return {t = lt .. " " .. op .. " " .. rtt, lit = false, bin = true}
+  end
+  if r < 53 and SIGNED[ty] then
+    local o = gen_ex(g, sc, "nonliteral", ty, d - 1)
+    local t = o.t
+    if o.bin or starts_with(t, "-") then t = "(" .. t .. ")" end
+    return gen_value("-" .. t, o.lit)
+  end
+  if r < 61 then
+    local a = gen_ex(g, sc, "expr", ty, d - 1)
+    local b = gen_ex(g, sc, "expr", ty, d - 1)
+    if a.lit and b.lit then a = gen_ex(g, sc, "typed", ty, 0) end
+    return gen_value("(" .. gen_ex(g, sc, "cmp", "", d - 1).t .. " ? " .. a.t .. " : " .. b.t .. ")", false)
+  end
+  return gen_ex(g, sc, "leaf", ty, d - 1)
+end
+
+-- A return as the last step of a branch: never in an if's final else, so no
+-- if returns on every path and nothing after one is unreachable.
+function gen_return(g, sc, ctx, depth)
+  if ctx.ret == "void" then
+    gen_emit(g, depth, "return;")
+  else
+    gen_emit(g, depth, "return " .. gen_ex(g, sc, "declared", ctx.ret, g.depth).t .. ";")
+  end
+  return nil
+end
+
+-- One statement at level "block" (main's or a function's own), "loop" (a
+-- loop's body: consts and steps) or "if" (a branch: steps alone). A while
+-- loop's bound is a const the generator chose, its counter a let only its
+-- last line assigns; a range runs over an array's length or two small consts.
+function gen_st(g, sc, ctx, level, depth)
+  local r = gen_rnd(g, 100)
+  if level == "loop" then r = 24 + gen_rnd(g, 76) end
+  if level == "if" then r = 32 + gen_rnd(g, 68) end
+  if level == "block" and r < 8 then
+    local ty = gen_pick(g, SCALARS)
+    local w = gen_name(g, "w")
+    local m = gen_name(g, "m")
+    local lo = gen_pick(g, {"0", "1", "2"})
+    local hi = gen_pick(g, {"0", "2", "3", "5"})
+    local one = "1"
+    if ty == "f64" then
+      lo = gen_pick(g, {"0.0", "0.5", "-1.5"})
+      hi = gen_pick(g, {"0.0", "2.0", "3.5", "4.0"})
+      one = "1.0"
+    elseif SIGNED[ty] then
+      lo = gen_pick(g, {"-2", "0", "1"})
+    end
+    gen_emit(g, depth, "const " .. m .. ": " .. ty .. " = " .. hi .. ";")
+    gen_emit(g, depth, "let " .. w .. ": " .. ty .. " = " .. lo .. ";")
+    push(sc, gen_entry(m, ty, "const"))
+    push(sc, gen_entry(w, ty, "counter"))
+    gen_emit(g, depth, "while (" .. w .. " < " .. m .. ") {")
+    local body = gen_copied(sc)
+    for k = 1, 1 + gen_rnd(g, 3) do gen_st(g, body, ctx, "loop", depth + 1) end
+    gen_emit(g, depth + 1, w .. " = " .. w .. " + " .. one .. ";")
+    gen_emit(g, depth, "}")
+    return nil
+  end
+  if level == "block" and r < 16 then
+    local i = gen_name(g, "k")
+    local arrays = gen_arrays(sc, "")
+    local counter = gen_entry(i, "i64", "counter")
+    if #arrays > 0 and gen_chance(g, 50) then
+      local a = gen_pick(g, arrays)
+      counter.over = a.name
+      gen_emit(g, depth, "for (const " .. i .. " of range(0, " .. a.name .. ".length)) {")
+    else
+      local ty = gen_pick(g, INTEGERS)
+      counter.ty = ty
+      local lo = gen_pick(g, {"0", "1", "2"})
+      if SIGNED[ty] then lo = gen_pick(g, {"-3", "-1", "0", "2"}) end
+      local hi = gen_pick(g, {"0", "1", "3", "4", "6"})
+      local m = gen_name(g, "m")
+      gen_emit(g, depth, "const " .. m .. ": " .. ty .. " = " .. hi .. ";")
+      push(sc, gen_entry(m, ty, "const"))
+      local from = "0"
+      if lo ~= "0" or gen_chance(g, 50) then
+        from = gen_name(g, "m")
+        gen_emit(g, depth, "const " .. from .. ": " .. ty .. " = " .. lo .. ";")
+        push(sc, gen_entry(from, ty, "const"))
+      end
+      gen_emit(g, depth, "for (const " .. i .. " of range(" .. from .. ", " .. m .. ")) {")
+    end
+    local body = gen_copied(sc)
+    push(body, counter)
+    for k = 1, 1 + gen_rnd(g, 3) do gen_st(g, body, ctx, "loop", depth + 1) end
+    gen_emit(g, depth, "}")
+    return nil
+  end
+  if level == "block" and r < 24 then
+    local ty = gen_pick(g, SCALARS)
+    local l = gen_name(g, "l")
+    gen_emit(g, depth, "let " .. l .. ": " .. ty .. " = " .. gen_ex(g, sc, "declared", ty, g.depth).t .. ";")
+    local e = gen_entry(l, ty, "let")
+    e.assigned = false
+    push(sc, e)
+    push(ctx.lets, e)
+    return nil
+  end
+  if level ~= "if" and r < 32 then
+    local ty = gen_pick(g, SCALARS)
+    local c = gen_name(g, "c")
+    gen_emit(g, depth, "const " .. c .. ": " .. ty .. " = " .. gen_ex(g, sc, "declared", ty, g.depth).t .. ";")
+    push(sc, gen_entry(c, ty, "const"))
+    return nil
+  end
+  if r < 42 and ctx.ifs < 2 then
+    ctx.ifs = ctx.ifs + 1
+    gen_emit(g, depth, "if (" .. gen_ex(g, sc, "cmp", "", g.depth).t .. ") {")
+    for k = 1, 1 + gen_rnd(g, 2) do gen_st(g, sc, ctx, "if", depth + 1) end
+    if ctx.ret ~= "" and gen_chance(g, 20) then gen_return(g, sc, ctx, depth + 1) end
+    local more = gen_rnd(g, 4)
+    if more == 3 then
+      gen_emit(g, depth, "} else if (" .. gen_ex(g, sc, "cmp", "", g.depth).t .. ") {")
+      for k = 1, 1 + gen_rnd(g, 2) do gen_st(g, sc, ctx, "if", depth + 1) end
+      if ctx.ret ~= "" and gen_chance(g, 20) then gen_return(g, sc, ctx, depth + 1) end
+    end
+    if more >= 2 then
+      gen_emit(g, depth, "} else {")
+      for k = 1, 1 + gen_rnd(g, 2) do gen_st(g, sc, ctx, "if", depth + 1) end
+    end
+    gen_emit(g, depth, "}")
+    ctx.ifs = ctx.ifs - 1
+    return nil
+  end
+  if r < 52 then
+    local lets = {}
+    for v in sc do
+      if v.kind == "let" then push(lets, v) end
+    end
+    if #lets > 0 then
+      local v = gen_pick(g, lets)
+      gen_emit(g, depth, v.name .. " = " .. gen_ex(g, sc, "declared", v.ty, g.depth).t .. ";")
+      v.assigned = true
+      return nil
+    end
+  end
+  if r < 62 then
+    local arrays = gen_arrays(sc, "")
+    if #arrays > 0 then
+      local a = gen_pick(g, arrays)
+      if gen_chance(g, 50) or #gen_indexable(g, {a}, "") == 0 then
+        gen_emit(g, depth, a.name .. ".push(" .. gen_ex(g, sc, "declared", a.ty, g.depth).t .. ");")
+      else
+        gen_emit(g, depth, a.name .. "[" .. gen_ex(g, sc, "index", a, 1).t .. "] = " .. gen_ex(g, sc, "declared", a.ty, g.depth).t .. ";")
+      end
+      return nil
+    end
+  end
+  if r < 70 then
+    local voids = {}
+    for f in g.funcs do
+      if f.ret == "void" then push(voids, f) end
+    end
+    if #voids > 0 then
+      gen_emit(g, depth, gen_ex(g, sc, "call", gen_pick(g, voids), g.depth).t .. ";")
+      return nil
+    end
+  end
+  if r < 75 then
+    local ty = gen_pick(g, SCALARS)
+    local a = gen_ex(g, sc, "nonliteral", ty, 2)
+    if gen_chance(g, 92) then
+      gen_emit(g, depth, "expect " .. a.t .. " " .. gen_pick(g, {"==", "<=", ">="}) .. " " .. a.t .. ";")
+    else
+      gen_emit(g, depth, "expect " .. a.t .. " " .. gen_pick(g, RELATIONS) .. " " .. gen_ex(g, sc, "declared", ty, g.depth).t .. ";")
+    end
+    return nil
+  end
+  local printer = "print_line"
+  if gen_chance(g, 20) then printer = "print" end
+  local valued = {}
+  for f in g.funcs do
+    if f.ret ~= "void" then push(valued, f) end
+  end
+  if #valued > 0 and gen_chance(g, 30) then
+    gen_emit(g, depth, printer .. "(" .. gen_ex(g, sc, "call", gen_pick(g, valued), g.depth).t .. ");")
+    return nil
+  end
+  gen_emit(g, depth, printer .. "(" .. gen_ex(g, sc, "nonliteral", gen_pick(g, SCALARS), g.depth).t .. ");")
+  return nil
+end
+
+-- A let that nothing assigns again is refused, so each gets an assignment.
+function gen_finish_lets(g, sc, ctx, depth)
+  for e in ctx.lets do
+    if not e.assigned then
+      gen_emit(g, depth, e.name .. " = " .. gen_ex(g, sc, "declared", e.ty, g.depth).t .. ";")
+      e.assigned = true
+    end
+  end
+  return nil
+end
+
+-- A function of scalar and array parameters, valued or void. A recursive one
+-- counts its first parameter, a u8, down to 0, calling itself once a level.
+function gen_function(g, globals)
+  local name = gen_name(g, "fn")
+  local f = {name = name, params = {}, ret = "void"}
+  if gen_chance(g, 75) then f.ret = gen_pick(g, SCALARS) end
+  local recursive = gen_chance(g, 20)
+  local sc = gen_copied(globals)
+  local texts = {}
+  local names = {}
+  local arrays = gen_arrays(globals, "")
+  local count = gen_rnd(g, 4)
+  if gen_chance(g, 20) then count = 4 + gen_rnd(g, 6) end
+  if recursive and count == 0 then count = 1 end
+  for k = 1, count do
+    local p = gen_name(g, "p")
+    local e = gen_entry(p, gen_pick(g, SCALARS), "param")
+    if recursive and k == 1 then
+      e.ty = "u8"
+    elseif #arrays > 0 and gen_chance(g, 25) then
+      e.array = true
+      e.ty = gen_pick(g, arrays).ty
+      e.minlen = 1000000
+      for a in arrays do
+        if a.ty == e.ty and a.minlen < e.minlen then e.minlen = a.minlen end
+      end
+    end
+    push(sc, e)
+    push(names, p)
+    push(f.params, {ty = e.ty, array = e.array})
+    if e.array then push(texts, p .. ": " .. e.ty .. "[]") else push(texts, p .. ": " .. e.ty) end
+  end
+  gen_emit(g, 0, "function " .. name .. "(" .. join(texts, ", ") .. "): " .. f.ret .. " {")
+  local ctx = {ret = f.ret, lets = {}, ifs = 0}
+  if recursive then
+    gen_emit(g, 1, "if (" .. names[1] .. " == 0) {")
+    gen_return(g, sc, ctx, 2)
+    gen_emit(g, 1, "}")
+    local args = {names[1] .. " - 1"}
+    for k = 2, #f.params do
+      local p = f.params[k]
+      if p.array then push(args, gen_ex(g, sc, "array", p.ty, 1).t) else push(args, gen_ex(g, sc, "declared", p.ty, 1).t) end
+    end
+    local call = name .. "(" .. join(args, ", ") .. ")"
+    if f.ret == "void" then
+      gen_emit(g, 1, call .. ";")
+    else
+      local c = gen_name(g, "c")
+      gen_emit(g, 1, "const " .. c .. ": " .. f.ret .. " = " .. call .. ";")
+      push(sc, gen_entry(c, f.ret, "const"))
+    end
+  end
+  for k = 1, 1 + gen_rnd(g, 4) do gen_st(g, sc, ctx, "block", 1) end
+  gen_finish_lets(g, sc, ctx, 1)
+  if f.ret ~= "void" then gen_return(g, sc, ctx, 1) end
+  gen_emit(g, 0, "}")
+  push(g.funcs, f)
+  return nil
+end
+
+-- Program k of the run: a const of each scalar type, a few arrays, a few
+-- functions, then main's statements.
+function gen_program(seed, k)
+  local g = {s = (seed * 7919 + k * 104729 + 1) % 2147483648, names = 0, lines = {}, funcs = {}, small = 85, depth = 2}
+  if gen_chance(g, 30) then g.depth = 3 end
+  if gen_chance(g, 30) then g.small = 50 end
+  gen_emit(g, 0, "// differential_programs seed=" .. seed .. " program " .. k)
+  local globals = {}
+  for ty in SCALARS do
+    local c = gen_name(g, "c")
+    gen_emit(g, 0, "const " .. c .. ": " .. ty .. " = " .. gen_literal(g, ty) .. ";")
+    push(globals, gen_entry(c, ty, "const"))
+  end
+  for n = 1, gen_rnd(g, 4) do
+    local ty = gen_pick(g, SCALARS)
+    local a = gen_name(g, "a")
+    local items = {}
+    for j = 1, gen_rnd(g, 5) do push(items, gen_literal(g, ty)) end
+    gen_emit(g, 0, "const " .. a .. ": " .. ty .. "[] = [" .. join(items, ", ") .. "];")
+    local e = gen_entry(a, ty, "const")
+    e.array = true
+    e.minlen = #items
+    push(globals, e)
+  end
+  for n = 1, gen_rnd(g, 5) do gen_function(g, globals) end
+  local sc = gen_copied(globals)
+  local ctx = {ret = "", lets = {}, ifs = 0}
+  for n = 1, 4 + gen_rnd(g, 10) do gen_st(g, sc, ctx, "block", 0) end
+  gen_finish_lets(g, sc, ctx, 0)
+  for f in g.funcs do
+    if f.ret == "void" then
+      gen_emit(g, 0, gen_ex(g, sc, "call", f, g.depth).t .. ";")
+    else
+      gen_emit(g, 0, "print_line(" .. gen_ex(g, sc, "call", f, g.depth).t .. ");")
+    end
+  end
+  gen_emit(g, 0, "print_line(" .. gen_ex(g, sc, "nonliteral", gen_pick(g, SCALARS), g.depth).t .. ");")
+  return g.lines
+end
+
+-- The comparison.
+
+function case_compile(source, dir)
+  local found = {all_ok = true, refused = 0, texts = {}, same = true}
+  for t in TARGETS do
+    local r = run({KAVA, t, source, dir .. "/program." .. EXTENSIONS[t]}, {timeout_ms = 60000, whole = 1000000, want = "differential_programs: the kava compiler the build made"})
+    local text = "exit " .. tostring(r.code) .. " (" .. r.ended .. ")\n" .. r.out
+    found.texts[t] = text
+    if r.ended ~= "exit" or r.code ~= 0 then found.all_ok = false end
+    if r.ended == "exit" and r.code == REFUSED_EXIT then found.refused = found.refused + 1 end
+    if text ~= found.texts.vm then found.same = false end
+  end
+  return found
+end
+
+function case_run(dir)
+  local outcomes = {}
+  local vm = run({KAVA_VM, dir .. "/program.kvm"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: the kava VM the build made"})
+  local wasm = run({"wasmtime", dir .. "/program.wasm"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES})
+  local x86 = run({"./" .. dir .. "/program.x86"}, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: the x86 executable kava just wrote"})
+  for pair in {{"vm", vm}, {"wasm", wasm}, {"x86", x86}} do
+    local r = pair[2]
+    outcomes[pair[1]] = "exit " .. tostring(r.code) .. " (" .. r.ended .. ")\n" .. r.out
+  end
+  outcomes.agree = outcomes.vm == outcomes.wasm and outcomes.wasm == outcomes.x86
+  outcomes.ended = vm.ended
+  outcomes.code = vm.code
+  return outcomes
+end
+
+-- A program and its outcome: refused, compile_failure, timed_out, trapped,
+-- agreed or disagreed.
+function case_judge(lines, dir)
+  replace(dir .. "/program.kava", join(lines, "\n") .. "\n")
+  local c = case_compile(dir .. "/program.kava", dir)
+  if c.refused == 3 and c.same then return {kind = "refused", texts = c.texts} end
+  if not c.all_ok or not c.same then return {kind = "compile_failure", texts = c.texts} end
+  local o = case_run(dir)
+  if not o.agree then return {kind = "disagreed", texts = o} end
+  if o.ended ~= "exit" then return {kind = "timed_out", texts = o} end
+  if o.code ~= 0 then return {kind = "trapped", texts = o} end
+  return {kind = "agreed", texts = o}
+end
+
+function case_save(dir, prefix, lines, texts)
+  mkdir(dir)
+  replace(dir .. "/" .. prefix .. "kava", join(lines, "\n") .. "\n")
+  for t in TARGETS do replace(dir .. "/" .. prefix .. t .. ".out", texts[t]) end
+  return nil
+end
+
+-- The reduction: delete a line, a block (an opening line through its closing
+-- brace) or an else branch, keeping each deletion after which all three
+-- targets still compile it and still disagree, until no deletion is kept.
+function reduce_block_end(lines, i)
+  local depth = 0
+  for j = i, #lines do
+    local s = trim(lines[j])
+    local opens = ends_with(s, "{")
+    local closes = starts_with(s, "}")
+    if j == i then
+      depth = 1
+    elseif opens and not closes then
+      depth = depth + 1
+    elseif closes and not opens then
+      depth = depth - 1
+    end
+    if depth == 0 then return j end
+  end
+  return 0
+end
+
+function reduce_cuts(lines)
+  local cuts = {}
+  for i = 1, #lines do
+    local s = trim(lines[i])
+    local opens = ends_with(s, "{")
+    local closes = starts_with(s, "}")
+    if opens then
+      local j = reduce_block_end(lines, i)
+      if j > 0 and not closes then
+        if i > 2 then push(cuts, {from = i - 2, to = j}) end
+        if i > 1 then push(cuts, {from = i - 1, to = j}) end
+        push(cuts, {from = i, to = j})
+      end
+      if j > 0 and closes then push(cuts, {from = i, to = j - 1}) end
+    elseif not closes then
+      push(cuts, {from = i, to = i})
+      if i < #lines and not ends_with(trim(lines[i + 1]), "{") and not starts_with(trim(lines[i + 1]), "}") then push(cuts, {from = i, to = i + 1}) end
+    end
+  end
+  return cuts
+end
+
+function reduce_without(lines, from, to)
+  local kept = {}
+  for i = 1, #lines do
+    if i < from or i > to then push(kept, lines[i]) end
+  end
+  return kept
+end
+
+function reduce(lines, dir)
+  local current = lines
+  local start = 1
+  local trials = 0
+  while trials < MOST_REDUCTION_TRIALS do
+    local found = false
+    for cut in reduce_cuts(current) do
+      if cut.from >= start and trials < MOST_REDUCTION_TRIALS then
+        local trial = reduce_without(current, cut.from, cut.to)
+        trials = trials + 1
+        if case_judge(trial, dir).kind == "disagreed" then
+          current = trial
+          start = cut.from
+          found = true
+          break
+        end
+      end
+    end
+    if not found then
+      if start == 1 then break end
+      start = 1
+    end
+    yield()
+  end
+  return {lines = current, trials = trials}
+end
+
+function refusal_kind(text)
+  local t = re_replace(text, "\\(line \\d+, column \\d+\\)", "(line L, column C)")
+  t = re_replace(t, "`[^`]*`", "`x`")
+  return trim(re_replace(t, "^exit \\S+ \\(exit\\)\\n", ""))
+end
+
+for p in {KAVA, KAVA_VM} do
+  if not exists(p) then fail(WHO .. ": " .. p .. " is missing: build first (quality_assurance/gate.shale's build)") end
+end
+if exists(OUT) then remove_tree(OUT) end
+mkdir(OUT .. "/work")
+mkdir(OUT .. "/reduce")
+
+local started = now()
+local counts = {refused = 0, compile_failure = 0, timed_out = 0, trapped = 0, agreed = 0, disagreed = 0}
+local refusals = {}
+local traps = {}
+local trap_order = {}
+local refusal_order = {}
+local reduced = {}
+local failures = {}
+local compared = 0
+for k = 1, COUNT do
+  local program = gen_program(SEED, k)
+  local judged = case_judge(program, OUT .. "/work")
+  counts[judged.kind] = counts[judged.kind] + 1
+  if judged.kind == "trapped" or judged.kind == "agreed" then compared = compared + #lines(judged.texts.vm) - 1 end
+  if judged.kind == "trapped" then
+    local said = last(lines(judged.texts.vm), 1)[1]
+    local at = find(said, "kava: ")
+    if at ~= nil then said = sub(said, at) end
+    local kind = refusal_kind(said)
+    if not has_key(traps, kind) then
+      traps[kind] = 0
+      push(trap_order, kind)
+    end
+    traps[kind] = traps[kind] + 1
+  end
+  if judged.kind == "refused" then
+    local stem = OUT .. "/refused_" .. k
+    replace(stem .. ".kava", join(program, "\n") .. "\n")
+    replace(stem .. ".refused", judged.texts.vm)
+    local kind = refusal_kind(judged.texts.vm)
+    if not has_key(refusals, kind) then
+      refusals[kind] = {count = 0, first = stem .. ".kava"}
+      push(refusal_order, kind)
+    end
+    refusals[kind].count = refusals[kind].count + 1
+  elseif judged.kind == "timed_out" then
+    replace(OUT .. "/timed_out_" .. k .. ".kava", join(program, "\n") .. "\n")
+  elseif judged.kind == "compile_failure" then
+    case_save(OUT .. "/compile_failure_" .. k, "program.", program, judged.texts)
+    push(failures, OUT .. "/compile_failure_" .. k)
+  elseif judged.kind == "disagreed" then
+    local dir = OUT .. "/disagreement_" .. k
+    case_save(dir, "program.", program, judged.texts)
+    local r = reduce(program, OUT .. "/reduce")
+    local again = case_judge(r.lines, OUT .. "/reduce")
+    case_save(dir, "reduced.", r.lines, again.texts)
+    push(reduced, dir .. "/reduced.kava (" .. #r.lines .. " lines from " .. #program .. ", " .. r.trials .. " trials)")
+  end
+  if k % 100 == 0 then
+    print("program " .. k .. " of " .. COUNT .. ", " .. (now() - started) .. " s: " .. counts.disagreed .. " disagreed, " .. counts.refused .. " refused")
+  end
+  yield()
+end
+
+print("seed " .. SEED .. ": " .. COUNT .. " programs generated in " .. (now() - started) .. " s")
+for kind in {"refused", "compile_failure", "timed_out", "trapped", "agreed", "disagreed"} do
+  print("  " .. pad(kind, 16) .. counts[kind])
+end
+print("  lines compared on all three targets, past each exit status: " .. compared)
+for line in reduced do print("disagreement: " .. line) end
+for dir in failures do print("compile failure: " .. dir) end
+for kind in trap_order do print("trapped, " .. traps[kind] .. ": " .. kind) end
+for kind in refusal_order do
+  print("refusal, " .. refusals[kind].count .. " like " .. refusals[kind].first .. ":\n  " .. kind)
+end
