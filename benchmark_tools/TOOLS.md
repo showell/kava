@@ -48,6 +48,12 @@ all the caveats."
   time on CPU 1 under the timing lock, and its F(N) held to node BigInt's.
   Run it as `shale benchmark_tools/run_fib_race.shale n=20000`; with no `n` it
   runs the full size, 740000. It prints each contestant's median.
+- **`run_rocco_race.shale`**, the same for the rocco race, one frame of
+  Rocco's 3D game math in f64 run ROUNDS times, its checksum held to the known
+  one at the full size and, below it, to Roc's own, from an untimed run of
+  Roc's contestant. Run it as
+  `shale benchmark_tools/run_rocco_race.shale rounds=3000`; with no `rounds` it
+  runs the full size, 60000.
 - **`hot_loop.shale`**, where the instructions go: a contestant under
   callgrind, its totals, its instructions a pass of the hot loop, and the hot
   code disassembled with each instruction's count and simulated
@@ -114,8 +120,11 @@ all the caveats."
 - **`contestants.shale`**, the library the racing, timing and counting tools
   use: the gate first, a program's size set in its one copy (`sized`), a
   kava program compiled (`kava_compiled`), how a .wasm runs on each host,
-  a kava program's contestants on each engine, and the fib race's, Roc's
-  added.
+  a kava program's contestants on each engine, the fib race's and the
+  rocco race's, Roc's added, and the timing loop both races share
+  (`timed_runs`): each contestant on CPU 1 under the timing lock, the first
+  line it prints held to the race's oracle, its median given back for the
+  race to record under its own name.
 - **`verify_fibonacci.js`**, the oracle: F(N) by node's BigInt.
 - **`wasm_under_node.mjs`**, the V8 host: a kava .wasm run by node's WASI.
   `contestants.shale` races kava-wasm under it twice, as `kava-wasm-v8`

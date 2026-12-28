@@ -1,4 +1,4 @@
--- budget: arena_bytes=134217728 programs=2000 steps=8000000
+-- budget: arena_bytes=134217728 programs=2000 steps=10000000
 -- quality_assurance/gate.shale: kava's one gate (WORKING.md, "One fast gate, no
 -- ceremony"), run from the repository's root before every commit and push:
 --
@@ -9,6 +9,11 @@
 -- kava_programs/benchmarks/<name>.wasm.code and .x86.code, from this build,
 -- where the gate otherwise holds the build to them: a change in a benchmark's
 -- code is meant, and its commit says what it measured.
+--
+-- The steps budget grows with the benchmarks' code: each one's x86 listing is
+-- read line by line and its frozen text compared. rocco (12-28) took the gate
+-- from 5.4M steps to 6.9M, its listing's lines alone taking re_find from 3,380
+-- calls to 8,041, so the budget moved from 8M to 10M.
 --
 -- A kava program writes its output to stdout and its diagnostics to stderr,
 -- and Shale's run combines the two into one stream in the order they were

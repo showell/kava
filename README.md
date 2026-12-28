@@ -58,8 +58,9 @@ the three (`pascal_backend/`).
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.
 - `benchmark_tools/`: the tools that race and measure the benchmarks: the
-  fib race, kava against its Roc twin (`shale benchmark_tools/run_fib_race.shale`,
-  its header has the rules), and what each other tool answers, in
+  fib race and the rocco race, each kava against its Roc twin
+  (`shale benchmark_tools/run_fib_race.shale`, `shale benchmark_tools/run_rocco_race.shale`,
+  each header has the rules), and what each other tool answers, in
   `benchmark_tools/TOOLS.md`.
 - `scripts/deploy.shale`: the playground page to
   https://kava.lynrummy.com/playground/, with `ops/kava.lynrummy.com.caddy`,

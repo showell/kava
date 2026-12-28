@@ -3,9 +3,13 @@
 -- runs the gate, so the compiler is this checkout's; sized sets a program's
 -- size by replacing its one line that holds it; kava_compiled and wasm_argv
 -- compile a kava program and say how a .wasm runs on each host;
--- kava_contestants are one kava program's builds on each engine; and
+-- kava_contestants are one kava program's builds on each engine;
 -- fib_contestants adds Roc's to fib's for an N, which run_fib_race.shale,
--- hot_loop.shale and loop_cycles.shale race and measure.
+-- hot_loop.shale and loop_cycles.shale race and measure; and
+-- rocco_contestants adds Roc's to rocco's for a number of rounds, which
+-- run_rocco_race.shale races; timed_runs times contestants and gives each
+-- one's median, which both races record with perf_record; and perf_median is
+-- the median of a list of times.
 --
 -- kava's is kava_programs/benchmarks/fibonacci_bignum.kava, its one copy, with
 -- its steps(lo, hi, 999) given N - 1 steps (Steve 12-27, option A), compiled
@@ -13,13 +17,22 @@
 -- the pinned Roc with --opt=speed, N its argument (Roc runs at compile time
 -- any call whose arguments are all known then). The gate runs first, so the
 -- compiler is this checkout's and fibonacci_bignum still prints F(1000).
+--
+-- rocco's is kava_programs/benchmarks/rocco.kava, its one copy, with its
+-- ROUNDS line, read from it as NODES and POINTS are, given the race's rounds, compiled to x86 and to wasm. Roc's is
+-- kava_programs/benchmarks/rocco.roc, built as fib's twin is, with ROUNDS,
+-- NODES and POINTS its arguments, NODES and POINTS read from rocco.kava's
+-- consts, their one home.
 
 const FIB_SOURCE = "kava_programs/benchmarks/fibonacci_bignum.kava"
 const FIB_STEPS = "steps(lo, hi, 999);"
 const FIB_ROC_SOURCE = "kava_programs/benchmarks/fibonacci_bignum.roc"
-const FIB_ROC = "tools:roc-0.1.0_RC1/roc"
+const ROCCO_SOURCE = "kava_programs/benchmarks/rocco.kava"
+const ROCCO_ROC_SOURCE = "kava_programs/benchmarks/rocco.roc"
+const ROC = "tools:roc-0.1.0_RC1/roc"
 const KAVA_COMPILER = "_build/default/command_line_tools/kava.exe"
 const NODE_HOST = "benchmark_tools/wasm_under_node.mjs"
+const RACE_TIMEOUT_MS = 600000
 
 function contestants_fail(what)
   fail("contestants.shale: " .. what)
@@ -78,6 +91,13 @@ function kava_contestants(x86, wasm)
   }
 end
 
+-- A Roc twin built by the pinned Roc with --opt=speed into out.
+function roc_built(source, out)
+  local rb = run({real(ROC), "build", "--opt=speed", "--output=" .. out, source}, {timeout_ms = 600000, tail = 40, want = "race: the pinned Roc builds the Roc twin"})
+  if rb.code ~= 0 then contestants_fail("roc build: " .. rb.out) end
+  return out
+end
+
 -- The fib race's contestants for F(n), built in dir: kava's, and Roc's, whose
 -- listing is "elf".
 function fib_contestants(n, dir)
@@ -89,8 +109,7 @@ function fib_contestants(n, dir)
   local x86 = kava_compiled("x86", source, dir .. "/fibonacci_bignum.x86")
   local wasm = kava_compiled("wasm", source, dir .. "/fibonacci_bignum.wasm")
   local roc = dir .. "/fibonacci_bignum_roc"
-  local rb = run({real(FIB_ROC), "build", "--opt=speed", "--output=" .. roc, FIB_ROC_SOURCE}, {timeout_ms = 600000, tail = 40, want = "race: the pinned Roc builds the Roc twin"})
-  if rb.code ~= 0 then contestants_fail("roc build: " .. rb.out) end
+  roc_built(FIB_ROC_SOURCE, roc)
   local all = kava_contestants(x86, wasm)
   push(all, {name = "roc", argv = {roc, "" .. n}, want = "race: Roc's contestant", image = roc, listing = "elf"})
   return all
@@ -104,4 +123,71 @@ function fib_contestant(n, dir, who)
     names = names .. " " .. c.name
   end
   contestants_fail("who=" .. who .. ": one of" .. names)
+end
+
+-- rocco's const of this name, the one line that holds it.
+function rocco_const(text, name)
+  local m = re_find(text, "\nconst " .. name .. ": i64 = (\\d+);\n")
+  if m == nil then contestants_fail(ROCCO_SOURCE .. " must hold const " .. name .. ": i64 on a line of its own") end
+  return m.groups[1]
+end
+
+-- The rocco race's contestants for rounds frames, built in dir: kava's, and
+-- Roc's, whose listing is "elf".
+function rocco_contestants(rounds, dir)
+  if rounds < 1 then contestants_fail("rounds=" .. rounds .. ": the race needs at least 1") end
+  gate_first()
+  mkdir(dir)
+  local text = read(ROCCO_SOURCE)
+  local source = dir .. "/rocco.kava"
+  replace(source, sized(ROCCO_SOURCE, text, "const ROUNDS: i64 = " .. rocco_const(text, "ROUNDS") .. ";", "const ROUNDS: i64 = " .. rounds .. ";"))
+  local x86 = kava_compiled("x86", source, dir .. "/rocco.x86")
+  local wasm = kava_compiled("wasm", source, dir .. "/rocco.wasm")
+  local roc = roc_built(ROCCO_ROC_SOURCE, dir .. "/rocco_roc")
+  local all = kava_contestants(x86, wasm)
+  push(all, {name = "roc", argv = {roc, "" .. rounds, rocco_const(text, "NODES"), rocco_const(text, "POINTS")}, want = "race: Roc's contestant", image = roc, listing = "elf"})
+  return all
+end
+
+function perf_median(xs)
+  local rows = {}
+  for x in xs do push(rows, {v = x}) end
+  sort(rows, "v")
+  return rows[(#rows + 1) // 2].v
+end
+
+-- A program's output up to its first newline.
+function first_line(text)
+  local at = find(text, "\n")
+  if at == nil then return text end
+  return sub(text, 1, at - 1)
+end
+
+-- Each of contestants run runs times, one after the other, each run timed on
+-- CPU 1 under the timing lock, the first line it prints held to wanted, the
+-- race's oracle, which what names; each run is printed, and the answer maps
+-- each contestant's name to its median wall time in ms. A mismatch names the
+-- oracle, never its value, which can be far too long to print (F(740000) has
+-- 154651 digits). Wall time on this box is a sanity check, not a measure:
+-- TOOLS.md says what to trust.
+function timed_runs(who, contestants, runs, what, wanted)
+  local walls = {}
+  for c in contestants do walls[c.name] = {} end
+  for round = 1, runs do
+    for c in contestants do
+      local r = run(c.argv, {timeout_ms = RACE_TIMEOUT_MS, whole = 4000000, timing = true, want = c.want})
+      if r.code ~= 0 then fail(who .. ": " .. c.name .. " exited " .. r.code .. ": " .. sub(r.out, 1, 2000)) end
+      local verdict = "matched"
+      if first_line(r.out) ~= wanted then verdict = "WRONG" end
+      print(c.name .. ": " .. r.ms .. " ms wall, " .. r.cpu_ms .. " ms cpu, " .. what .. " " .. verdict)
+      if verdict ~= "matched" then fail(who .. ": " .. c.name .. "'s " .. what .. " is not the oracle's") end
+      push(walls[c.name], r.ms)
+    end
+  end
+  local medians = {}
+  for c in contestants do
+    medians[c.name] = perf_median(walls[c.name])
+    print(c.name .. ": median " .. medians[c.name] .. " ms wall over " .. runs .. " run(s)")
+  end
+  return medians
 end

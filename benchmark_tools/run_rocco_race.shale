@@ -1,0 +1,46 @@
+-- benchmark_tools/run_rocco_race.shale: the rocco race, kava against Roc,
+-- from the repository's root:
+--
+--   shale benchmark_tools/run_rocco_race.shale                -- 60000 rounds, the full size
+--   shale benchmark_tools/run_rocco_race.shale rounds=3000    -- a quick check
+--   shale benchmark_tools/run_rocco_race.shale runs=3         -- three runs each
+--
+-- The contestants are contestants.shale's, timed by its timed_runs, and each
+-- median set in the bar by perf_record, n the rounds. At the full size each
+-- checksum is held to the known one, -42564921633626 (roc-js-interpreter's
+-- rocco.js and rocco.roc, checked independently); below it, the oracle is
+-- Roc's own checksum, from one untimed run of Roc's contestant before the
+-- race. The run prints the race's asymmetry: Roc's twin reads ROUNDS, NODES
+-- and POINTS from its arguments at run time, so Roc's compiler can't
+-- specialise on them, while kava's are constants in rocco.kava, since kava
+-- has no arguments.
+
+use("./contestants.shale")
+use("./perf_record.shale")
+
+const WHO = "run_rocco_race.shale"
+const FULL_ROUNDS = 60000
+const FULL_CHECKSUM = "-42564921633626"
+
+local rounds = arg("rounds", FULL_ROUNDS)
+local runs = arg("runs", 1)
+local contestants = rocco_contestants(rounds, "_build/race")
+
+local wanted = FULL_CHECKSUM
+local oracle_is = "the known checksum"
+if rounds ~= FULL_ROUNDS then
+  local roc = nil
+  for c in contestants do
+    if c.name == "roc" then roc = c end
+  end
+  local oracle = run(roc.argv, {timeout_ms = RACE_TIMEOUT_MS, whole = 10000, want = "race: Roc's checksum, the oracle below the full size"})
+  if oracle.code ~= 0 then fail(WHO .. ": roc: " .. oracle.out) end
+  wanted = first_line(oracle.out)
+  oracle_is = "Roc's own, from an untimed run"
+end
+print("race: rocco, " .. rounds .. " rounds, checksum " .. wanted .. " (" .. oracle_is .. "), " .. runs .. " run(s)")
+print("race: Roc reads ROUNDS, NODES and POINTS at run time; kava's are constants, since kava has no arguments")
+local medians = timed_runs(WHO, contestants, runs, "checksum", wanted)
+for c in contestants do
+  perf_record("run_rocco_race", c.name, rounds, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. medians[c.name]}})
+end
