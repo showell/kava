@@ -180,7 +180,8 @@ function ocaml_file(path)
   return {path = path, nodes = f.nodes, items = top_items(f.nodes)}
 end
 
--- A trap no program can be the test of, and why.
+-- A trap no program can be the test of, and why. Steve 12-28, on
+-- Out_of_memory: "keep the exemption. The honesty principle is good here."
 const UNTESTED_TRAPS = {
   Out_of_memory = "a program reaches it only by filling the machine's memory (wasm's 4 GiB, x86's brk, the VM's OCaml heap), which no fast gate can do and which differs by machine",
 }
