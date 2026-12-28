@@ -93,6 +93,7 @@ type instr =
   | Load_element of { into : reg; elements : elements; pointer : reg; index : reg; load : load }
   | Store_element of { elements : elements; pointer : reg; index : reg; from : reg; width : width }
   | Load_f64_element of { into : xmm; elements : elements; pointer : reg; index : reg }
+  | Store_f64_element of { elements : elements; pointer : reg; index : reg; from : xmm }
   | Copy_elements of { header : reg; block : reg; pointer : reg; counter : reg; value : reg; width : width }
   | Add of reg * reg
   | Sub of reg * reg
@@ -626,13 +627,21 @@ let rec step base returning h next = function
         @ [ Add_imm (Rsp, 32) ],
         next )
   | Check.Assign { local; value } -> store h next local value
-  | Check.Assign_index { held; index; value } ->
-      let index, next = arithmetic h next index in
-      let side = match value with Check.Arithmetic a -> right_side h a | Check.Choose _ -> Through_rax in
-      let code, next = pair next index side (fun next -> expr h next value) in
-      ( code @ within Rax held
-        @ [ Store_element { elements = elements_after_within h held; pointer = Rdx; index = Rax; from = Rcx; width = held_width held } ],
-        next )
+  | Check.Assign_index { held; index; value } -> (
+      match (Check.held_scalar held, value) with
+      | Check.F64_scalar, Check.Arithmetic (Check.Binary _ as tree) ->
+          let index, next = arithmetic h next index in
+          let value, next = f64_tree h next tree in
+          ( index @ [ Push Rax ] @ value @ [ Pop Rax ] @ within Rax held
+            @ [ Store_f64_element { elements = elements_after_within h held; pointer = Rdx; index = Rax; from = h.target } ],
+            next )
+      | (Check.F64_scalar | Check.Integer_scalar _), (Check.Arithmetic (Check.Operand _ | Check.Binary _) | Check.Choose _) ->
+          let index, next = arithmetic h next index in
+          let side = match value with Check.Arithmetic a -> right_side h a | Check.Choose _ -> Through_rax in
+          let code, next = pair next index side (fun next -> expr h next value) in
+          ( code @ within Rax held
+            @ [ Store_element { elements = elements_after_within h held; pointer = Rdx; index = Rax; from = Rcx; width = held_width held } ],
+            next ))
   | Check.Assign_proved { proof; value } ->
       let held = Check.Proof.held proof in
       let value, next = expr h next value in
@@ -905,11 +914,11 @@ let homes code =
         ( Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _
         | Unhalved _ | Converted _ | Printed _ | Epilogue ) ->
         (span, heat, entered, found)
-    | Load (_, s) | Store (s, _) | Load_element { elements = Hoisted s; _ } | Store_element { elements = Hoisted s; _ } | Load_f64_element { elements = Hoisted s; _ } ->
+    | Load (_, s) | Store (s, _) | Load_element { elements = Hoisted s; _ } | Store_element { elements = Hoisted s; _ } | Load_f64_element { elements = Hoisted s; _ } | Store_f64_element { elements = Hoisted s; _ } ->
         (span, heat, entered, (s, span, heat) :: found)
     | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
   | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
-  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Load_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
+  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Load_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Store_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
@@ -951,9 +960,11 @@ let homed held i =
       match List.assoc_opt s held with Some home -> Store_element { l with elements = Hoisted_home home } | None -> i)
   | Load_f64_element ({ elements = Hoisted s; _ } as l) -> (
       match List.assoc_opt s held with Some home -> Load_f64_element { l with elements = Hoisted_home home } | None -> i)
+  | Store_f64_element ({ elements = Hoisted s; _ } as l) -> (
+      match List.assoc_opt s held with Some home -> Store_f64_element { l with elements = Hoisted_home home } | None -> i)
   | Here _ | Mov_imm _ | Mov _ | Load_argument _ | Store_global _ | Load_global _ | Lea_array _ | Load_memory _ | Store_memory _
   | Cmp_memory _ | Load_element { elements = Hoisted_home _ | Behind_header _; _ }
-  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Load_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
+  | Store_element { elements = Hoisted_home _ | Behind_header _; _ } | Load_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Store_f64_element { elements = Hoisted_home _ | Behind_header _; _ } | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _
   | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _
   | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
@@ -1340,6 +1351,15 @@ let rec instruction i =
         byte ((scale Eight lsl 6) lor (number index lsl 3) lor number pointer);
         byte 0;
         None
+    | Store_f64_element { elements; pointer; index; from } ->
+        encoded (loaded pointer elements);
+        byte 0xf2;
+        byte 0x0f;
+        byte 0x11;
+        byte (0x44 lor (xmm from lsl 3));
+        byte ((scale Eight lsl 6) lor (number index lsl 3) lor number pointer);
+        byte 0;
+        None
     | Copy_elements { header; block; pointer; counter; value; width = w } ->
         encoded (Load_memory (pointer, Elements_at header));
         encoded (Zero counter);
@@ -1466,7 +1486,7 @@ let here = function
   | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
-  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
+  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Load_home _ | Store_home _ | Save_home _ | Restore_home _ | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
   | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       None
