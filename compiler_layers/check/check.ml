@@ -1659,9 +1659,13 @@ module Walk_fixed_loop_body_to_mark_each_range_loop_inside_as_fixed_outside = st
   let walk body = List.map looped body
 end
 
+let never_negative value =
+  match signedness (value_integer value) with Unsigned -> true | Signed -> Int64.compare (value_bits value) 0L >= 0
+
 let proof_of counter lo hi =
   match (lo, hi) with
-  | Operand (Constant _ | Length _), Operand (Length held) -> Proved (Proof.make counter held)
+  | Operand (Length _), Operand (Length held) -> Proved (Proof.make counter held)
+  | Operand (Constant value), Operand (Length held) -> if never_negative value then Proved (Proof.make counter held) else Unproved counter
   | Operand (Constant _ | Length _), Operand (Constant _ | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _ | Negate _ | Chosen _)
   | Operand (Constant _ | Length _), Binary _
   | Operand (Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Widened _ | Rounded_to_i64 _ | Negate _ | Chosen _), (Operand _ | Binary _)
