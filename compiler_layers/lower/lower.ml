@@ -393,28 +393,15 @@ let giving env lowered =
   let gives = lowered (nested env) defs in
   { computed = List.rev !defs; gives }
 
-type _ small_added = Small_added : Small.t -> integer_valued small_added | Not_small_added : 'k small_added
+type _ right_operand = Constant_right : value -> integer_valued right_operand | Not_constant_right : 'k right_operand
 
-let small_added : type k. k operator -> k Check.arithmetic -> k small_added =
- fun operator right ->
-  match operator with
-  | Subtract | Multiply | Divide | Remainder -> Not_small_added
-  | Add -> (
-      match right with
-      | Check.Operand (Check.Constant value) -> ( match Small.of_value value with Some by -> Small_added by | None -> Not_small_added)
-      | Check.Operand
-          ( Check.F64_constant _ | Check.Read _ | Check.Read_global _ | Check.Call _ | Check.Index _ | Check.Index_proved _ | Check.Length _ | Check.Sqrt _
-          | Check.To_f64 _ | Check.Widened _ | Check.Rounded_to_i64 _ | Check.Negate _ | Check.Chosen _ )
-      | Check.Binary _ ->
-          Not_small_added)
-
-let constant_of : type k. k Check.arithmetic -> value option = function
-  | Check.Operand (Check.Constant value) -> Some value
+let right_operand : type k. k Check.arithmetic -> k right_operand = function
+  | Check.Operand (Check.Constant value) -> Constant_right value
   | Check.Operand
       ( Check.F64_constant _ | Check.Read _ | Check.Read_global _ | Check.Call _ | Check.Index _ | Check.Index_proved _ | Check.Length _ | Check.Sqrt _
       | Check.To_f64 _ | Check.Widened _ | Check.Rounded_to_i64 _ | Check.Negate _ | Check.Chosen _ )
   | Check.Binary _ ->
-      None
+      Not_constant_right
 
 let passed env left by =
   match (Value.scalar left, known env left) with
@@ -422,6 +409,11 @@ let passed env left by =
   | Integer_scalar integer, None ->
       if integer <> Small.integer by then None
       else Option.bind (Operands.find_opt (Temporary (Value.index left)) env.established.checks) (fun arrays -> Option.map snd (Arrays.choose_opt arrays))
+
+let offset env operator left value =
+  match operator with
+  | Subtract | Multiply | Divide | Remainder -> None
+  | Add -> Option.bind (Small.of_value value) (fun by -> Option.map (fun index -> Offset { index; by }) (passed env left by))
 
 let i64_folded : integer_valued operator -> Int64.t -> Int64.t -> Int64.t option =
  fun operator a b ->
@@ -490,22 +482,14 @@ and arithmetic : type k. env -> defs -> k Check.arithmetic -> k Value.t =
   | Check.Operand o -> operand env defs o
   | Check.Binary (operator, left, right) -> (
       let left = arithmetic env defs left in
-      let general () =
-        let finish right = match folded env defs operator left right with Some value -> value | None -> emit env defs (Arithmetic { operator; left; right }) in
-        match constant_of right with
-        | Some value -> reused env operator left (Known_value value) (fun () -> finish (arithmetic env defs right))
-        | None ->
-            let right = arithmetic env defs right in
-            reused env operator left (operand_key env right) (fun () -> finish right)
-      in
-      match small_added operator right with
-      | Small_added by -> (
-          match passed env left by with
-          | Some index ->
-              let by_value = value_of (Small.integer by) (Int64.of_int (Small.int by)) in
-              reused env operator left (Known_value by_value) (fun () -> emit env defs (Offset { index; by }))
-          | None -> general ())
-      | Not_small_added -> general ())
+      let finish right = match folded env defs operator left right with Some value -> value | None -> emit env defs (Arithmetic { operator; left; right }) in
+      match right_operand right with
+      | Constant_right value ->
+          reused env operator left (Known_value value) (fun () ->
+              match offset env operator left value with Some offset -> emit env defs offset | None -> finish (arithmetic env defs right))
+      | Not_constant_right ->
+          let right = arithmetic env defs right in
+          reused env operator left (operand_key env right) (fun () -> finish right))
 
 and expr : type k. env -> defs -> k Check.expr -> k Value.t =
  fun env defs found ->
