@@ -203,7 +203,6 @@ type ('r, 'x) instr =
   | Enter_frame of Stack_bytes.t
   | Enter_main_frame of Stack_bytes.t
   | Leave_frame
-  | Here of label
   | Call of callee
   | Ret
   | Syscall
@@ -214,6 +213,13 @@ type float_virtual = Float_temporary of int | Float_variable of int
 type virtual_register = Fixed of reg | Virtual of integer_virtual
 type selected = (virtual_register, float_virtual) instr
 type machine = (reg, xmm) instr
+type ('r, 'x) step = Op of ('r, 'x) instr | Mark of label
+
+let ops instrs = List.map (fun i -> Op i) instrs
+let marking label instrs = Mark label :: ops instrs
+
+type selected_step = (virtual_register, float_virtual) step
+type machine_step = (reg, xmm) step
 
 let remake r = function Constant bits -> Mov_imm (r, bits) | Inline_elements k -> Lea_elements (r, k)
 let index_mapped f = function By_register r -> By_register (f r) | By_constant k -> By_constant k
@@ -226,7 +232,7 @@ let address_mapped f = function
 let address_reads = function Indexed { elements; index } -> elements :: index_reads index | Static { array = _; at = _ } -> []
 
 type entry = Main | Entry of callee
-type program = { blocks : (entry * machine list) list; messages : string list; globals : int; arrays : room list }
+type program = { blocks : (entry * machine_step list) list; messages : string list; globals : int; arrays : room list }
 type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot | Array_place of int | Element_place of { array : int; displacement : int }
 
 let buffer_bytes = 32
@@ -337,10 +343,11 @@ let mapped f g = function
   | Enter_frame n -> Enter_frame n
   | Enter_main_frame n -> Enter_main_frame n
   | Leave_frame -> Leave_frame
-  | Here l -> Here l
   | Call c -> Call c
   | Ret -> Ret
   | Syscall -> Syscall
+
+let step_mapped f g = function Op i -> Op (mapped f g i) | Mark l -> Mark l
 
 type ('r, 'x) uses = { reads : 'r list; writes : 'r list; float_reads : 'x list; float_writes : 'x list }
 
@@ -374,7 +381,9 @@ let uses = function
   | Movq_from_xmm (r, x) | Cvttsd2si (r, x) -> { (writing [ r ]) with float_reads = [ x ] }
   | Addsd (a, c) | Subsd (a, c) | Mulsd (a, c) | Divsd (a, c) -> { untouched with float_reads = [ a; c ]; float_writes = [ a ] }
   | Ucomisd (a, c) -> { untouched with float_reads = [ a; c ] }
-  | Cqo | Store_dl_at_rsi | Jump _ | Jump_equality _ | Trap_if _ | Here _ | Call _ | Ret | Syscall | Grow_stack _ | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame -> untouched
+  | Cqo | Store_dl_at_rsi | Jump _ | Jump_equality _ | Trap_if _ | Call _ | Ret | Syscall | Grow_stack _ | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame -> untouched
+
+let step_uses = function Op i -> uses i | Mark _ -> untouched
 
 let exit_with fixed code = [ Mov_imm (fixed Rax, 60L); Mov_imm (fixed Rdi, Int64.of_int code); Syscall ]
 let stream_fd = function Stdout -> 1L | Stderr -> 2L
@@ -388,14 +397,16 @@ type selection = {
   mutable next_label : int;
   integers : (int, virtual_register) Hashtbl.t;
   floats : (int, float_virtual) Hashtbl.t;
-  mutable code : selected list;
+  mutable code : selected_step list;
 }
 
 type _ held_in = In_integer : virtual_register -> Vocabulary.integer_valued held_in | In_float : float_virtual -> Vocabulary.f64_valued held_in
 
 let selection () = { next_virtual = 0; next_label = 0; integers = Hashtbl.create 64; floats = Hashtbl.create 16; code = [] }
-let put s i = s.code <- i :: s.code
+let put s i = s.code <- Op i :: s.code
 let puts s instrs = List.iter (put s) instrs
+let mark s l = s.code <- Mark l :: s.code
+let steps s list = List.iter (fun step -> s.code <- step :: s.code) list
 
 let label s =
   let k = s.next_label in
@@ -512,9 +523,10 @@ let unless s (Lower.Compare (relation, left, right)) target =
   | In_float l, In_float r ->
       let j = label s in
       f64_jump s relation l r (Held_true j);
-      puts s [ Jump (Always, target); Here (Held_true j) ]
+      put s (Jump (Always, target));
+      mark s (Held_true j)
 
-type integer_code = In_place of selected list | Through_rax of selected list
+type integer_code = In_place of selected list | Through_rax of selected_step list
 
 let integer_code k integer operator t r =
   let overflow = Vocabulary.Overflow integer in
@@ -525,12 +537,9 @@ let integer_code k integer operator t r =
   let small = [ Cmp_imm (t, imm 255); Trap_if (Above, overflow) ] in
   let nonzero = [ Test (rcx, rcx); Trap_if (Equal, Vocabulary.Division_by_zero) ] in
   let signed_divide by_minus_one machine =
-    nonzero
-    @ [ Cmp_imm (rcx, imm (-1)); Jump (Not_zero, Divides k) ]
-    @ by_minus_one
-    @ [ Jump (Always, Divided k); Here (Divides k); Cqo; Idiv rcx ]
-    @ machine
-    @ [ Here (Divided k) ]
+    ops (nonzero @ [ Cmp_imm (rcx, imm (-1)); Jump (Not_zero, Divides k) ] @ by_minus_one @ [ Jump (Always, Divided k) ])
+    @ marking (Divides k) ([ Cqo; Idiv rcx ] @ machine)
+    @ [ Mark (Divided k) ]
   in
   match (integer, operator) with
   | Vocabulary.I64, Vocabulary.Add -> In_place [ Add (t, r); Trap_if (Overflow, overflow) ]
@@ -546,13 +555,13 @@ let integer_code k integer operator t r =
   | Vocabulary.U32, Vocabulary.Subtract -> In_place [ Sub32 (t, r); Trap_if (Below, overflow) ]
   | Vocabulary.U64, Vocabulary.Add -> In_place [ Add (t, r); Trap_if (Below, overflow) ]
   | Vocabulary.U64, Vocabulary.Subtract -> In_place [ Sub (t, r); Trap_if (Below, overflow) ]
-  | Vocabulary.U32, Vocabulary.Multiply -> Through_rax [ Mul32 rcx; Trap_if (Overflow, overflow) ]
-  | Vocabulary.U64, Vocabulary.Multiply -> Through_rax [ Mul rcx; Trap_if (Overflow, overflow) ]
+  | Vocabulary.U32, Vocabulary.Multiply -> Through_rax (ops [ Mul32 rcx; Trap_if (Overflow, overflow) ])
+  | Vocabulary.U64, Vocabulary.Multiply -> Through_rax (ops [ Mul rcx; Trap_if (Overflow, overflow) ])
   | Vocabulary.I64, Vocabulary.Divide -> Through_rax (signed_divide [ Neg rax; Trap_if (Overflow, overflow) ] [])
   | (Vocabulary.I64 | Vocabulary.I32), Vocabulary.Remainder -> Through_rax (signed_divide [ Zero rax ] [ Mov (rax, rdx) ])
-  | Vocabulary.I32, Vocabulary.Divide -> Through_rax (signed_divide [ Neg rax ] [] @ narrow rax)
-  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Divide -> Through_rax (nonzero @ [ Zero rdx; Div rcx ])
-  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Remainder -> Through_rax (nonzero @ [ Zero rdx; Div rcx; Mov (rax, rdx) ])
+  | Vocabulary.I32, Vocabulary.Divide -> Through_rax (signed_divide [ Neg rax ] [] @ ops (narrow rax))
+  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Divide -> Through_rax (ops (nonzero @ [ Zero rdx; Div rcx ]))
+  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Remainder -> Through_rax (ops (nonzero @ [ Zero rdx; Div rcx; Mov (rax, rdx) ]))
 
 let immediate_in_place integer operator t n =
   let overflow = Vocabulary.Overflow integer in
@@ -575,7 +584,7 @@ let integer_arithmetic s kind operator t left right =
       | Through_rax code ->
           put s (Mov (rax, l));
           put s (match constant_bits r with Some bits -> Mov_imm (rcx, bits) | None -> Mov (rcx, r));
-          puts s code;
+          steps s code;
           put s (Mov (t, rax)))
 
 let f64_binary (operator : Vocabulary.f64_valued Vocabulary.operator) a b =
@@ -621,7 +630,7 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
           | In_place code -> puts s (Zero t :: code)
           | Through_rax code ->
               puts s [ Zero rax; Mov (rcx, x) ];
-              puts s code;
+              steps s code;
               put s (Mov (t, rax)))
       | In_float t -> puts s [ Movq_from_xmm (rax, float s negated); Mov_imm (rcx, Int64.min_int); Xor (rax, rcx); Movq_to_xmm (t, rax) ])
   | Lower.Call { func; arguments } ->
@@ -636,7 +645,10 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
           let k = label s in
           puts s
             [ Mov (rax, a); Test (rax, rax); Jump (Not_negative, Unhalved k); Mov (rcx, rax); Shr_imm (rax, 1); And_imm (rcx, imm 1); Or (rax, rcx);
-              Cvtsi2sd (t, rax); Addsd (t, t); Jump (Always, Converted k); Here (Unhalved k); Cvtsi2sd (t, rax); Here (Converted k) ]
+              Cvtsi2sd (t, rax); Addsd (t, t); Jump (Always, Converted k) ];
+          mark s (Unhalved k);
+          put s (Cvtsi2sd (t, rax));
+          mark s (Converted k)
       | Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.I64) -> put s (Cvtsi2sd (t, a)))
   | Lower.Widened { argument; wider = _ } -> alias s (Lower.Value.index defined) (integer s argument)
   | Lower.Rounded_to_i64 { argument; rounding } ->
@@ -669,9 +681,11 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
       let k = label s in
       unless s condition (Otherwise k);
       List.iter (definition s) chosen.computed;
-      puts s [ Mov (t, header s chosen.gives); Jump (Always, Joined k); Here (Otherwise k) ];
+      puts s [ Mov (t, header s chosen.gives); Jump (Always, Joined k) ];
+      mark s (Otherwise k);
       List.iter (definition s) otherwise.computed;
-      puts s [ Mov (t, header s otherwise.gives); Here (Joined k) ]
+      put s (Mov (t, header s otherwise.gives));
+      mark s (Joined k)
   | Lower.Length found -> put s (Load_memory (integer s defined, Length_at (header s found)))
   | Lower.Elements_pointer found -> put s (Load_memory (elements s defined, Elements_at (header s found)))
   | Lower.Fixed_elements global -> define_remade s (Lower.Elements.index defined) (Inline_elements (Lower.Array_global.index global))
@@ -695,10 +709,11 @@ and branches : type k. selection -> k held_in -> Lower.comparison -> k Lower.Val
   unless s condition (Otherwise k);
   List.iter (definition s) chosen.computed;
   moved_into s into (held_in s chosen.gives);
-  puts s [ Jump (Always, Joined k); Here (Otherwise k) ];
+  put s (Jump (Always, Joined k));
+  mark s (Otherwise k);
   List.iter (definition s) otherwise.computed;
   moved_into s into (held_in s otherwise.gives);
-  put s (Here (Joined k))
+  mark s (Joined k)
 
 and invoke s index arguments =
   List.iter
@@ -753,32 +768,35 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
       in
       puts s (List.concat_map piece (Vocabulary.expect_message at relation));
       puts s (exit_with (fun r -> Fixed r) Vocabulary.failure_status);
-      put s (Here (Passed k))
+      mark s (Passed k)
   | Lower.Run { func; arguments } -> invoke s (Lower.Func.index func) arguments
   | Lower.If { condition; chosen; otherwise } ->
       let k = label s in
       unless s condition (Otherwise k);
       List.iter (statement s returned) chosen;
-      puts s [ Jump (Always, Joined k); Here (Otherwise k) ];
+      put s (Jump (Always, Joined k));
+      mark s (Otherwise k);
       List.iter (statement s returned) otherwise;
-      put s (Here (Joined k))
+      mark s (Joined k)
   | Lower.While { computed; condition; body } ->
       let k = label s in
-      put s (Here (Loop_top k));
+      mark s (Loop_top k);
       List.iter (definition s) computed;
       unless s condition (Loop_exit k);
       List.iter (statement s returned) body;
-      puts s [ Jump (Always, Loop_top k); Here (Loop_exit k) ]
+      put s (Jump (Always, Loop_top k));
+      mark s (Loop_exit k)
   | Lower.Range { counter; lo; hi; proved; body } ->
       let k = label s in
       let c = integer s counter in
       put s (Mov (c, integer s lo));
       List.iter (fun at -> alias s (Lower.Bounded.index at) c) proved;
-      put s (Here (Loop_top k));
+      mark s (Loop_top k);
       compared s counter hi;
       put s (Jump (holding (integer_of (Lower.Value.scalar counter)) Vocabulary.Greater_equal, Loop_exit k));
       List.iter (statement s returned) body;
-      puts s [ Inc c; Jump (Always, Loop_top k); Here (Loop_exit k) ]
+      puts s [ Inc c; Jump (Always, Loop_top k) ];
+      mark s (Loop_exit k)
   | Lower.Return r -> returned s r
 
 let never_returned _ n = Vocabulary.never n
@@ -849,8 +867,6 @@ type ('r, 'x) shape =
   | Float_move of 'x * 'x
   | Defines_only of 'r
   | Argument_loaded of 'r * int
-  | Marks_top of int
-  | Marks_exit of int
   | Calls_defined
   | Other
 
@@ -859,12 +875,7 @@ let shape = function
   | Movsd (d, s) -> Float_move (d, s)
   | Mov_imm (r, _) | Lea_array (r, _) | Lea_elements (r, _) | Load_global (r, _) | Load_memory (r, _) -> Defines_only r
   | Load_argument (r, k) -> Argument_loaded (r, k)
-  | Here (Loop_top k) -> Marks_top k
-  | Here (Loop_exit k) -> Marks_exit k
   | Call (Defined _) -> Calls_defined
-  | Here
-      ( Digit_loop | Digit_positive | Positive | Push_room | Copying_elements | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _ | Unhalved _ | Converted _
-      | Printed _ | Epilogue )
   | Call (Routine _)
   | Load _ | Store _ | Load_xmm _ | Store_xmm _ | Store_global _ | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _
   | Store_f64_element _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
@@ -873,6 +884,15 @@ let shape = function
   | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall | Grow_stack _
   | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame ->
       Other
+
+type loop_bound = Opens_loop of int | Closes_loop of int | Not_a_loop_bound
+
+let loop_bound = function
+  | Loop_top k -> Opens_loop k
+  | Loop_exit k -> Closes_loop k
+  | Digit_loop | Digit_positive | Positive | Push_room | Copying_elements | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _ | Unhalved _ | Converted _
+  | Printed _ | Epilogue ->
+      Not_a_loop_bound
 
 type integer_location = In_register of reg | Integer_spilled of slot | Remade of remade
 type float_location = In_xmm of xmm | Float_spilled of slot
@@ -912,7 +932,7 @@ let read_anywhere code =
   let integers = Hashtbl.create 64 and floats = Hashtbl.create 16 in
   List.iter
     (fun i ->
-      let { reads; writes = _; float_reads; float_writes = _ } = uses i in
+      let { reads; writes = _; float_reads; float_writes = _ } = step_uses i in
       List.iter (fun v -> Hashtbl.replace integers v ()) (virtuals_of reads);
       List.iter (fun x -> Hashtbl.replace floats x ()) float_reads)
     code;
@@ -922,11 +942,13 @@ let unread_dropped code =
   let integers, floats = read_anywhere code in
   let unread = function Virtual v -> not (Hashtbl.mem integers v) | Fixed _ -> false in
   List.filter
-    (fun i ->
-      match shape i with
-      | Defines_only r | Integer_move (r, _) -> not (unread r)
-      | Float_move (x, _) -> Hashtbl.mem floats x
-      | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other -> true)
+    (function
+      | Mark _ -> true
+      | Op i -> (
+          match shape i with
+          | Defines_only r | Integer_move (r, _) -> not (unread r)
+          | Float_move (x, _) -> Hashtbl.mem floats x
+          | Argument_loaded _ | Calls_defined | Other -> true))
     code
 
 let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
@@ -941,8 +963,10 @@ let forwardable = function
   | Integer_move ((Virtual (Integer_variable _ | Integer_remade _) | Fixed _), Virtual (Integer_variable _))
   | Float_move (Float_temporary _, Float_temporary _)
   | Float_move (Float_variable _, (Float_temporary _ | Float_variable _))
-  | Defines_only _ | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other ->
+  | Defines_only _ | Argument_loaded _ | Calls_defined | Other ->
       None
+
+let step_forwardable = function Op i -> forwardable (shape i) | Mark _ -> None
 
 let reads_forwarded code =
   let code = Array.of_list code in
@@ -950,7 +974,7 @@ let reads_forwarded code =
   let last = Hashtbl.create 64 and written = Hashtbl.create 64 in
   Array.iteri
     (fun p i ->
-      let { reads; writes; float_reads; float_writes } = uses i in
+      let { reads; writes; float_reads; float_writes } = step_uses i in
       List.iter (fun v -> Hashtbl.replace last (Integer_virtual v) p) (virtuals_of (reads @ writes));
       List.iter (fun x -> Hashtbl.replace last (Float_virtual x) p) (float_reads @ float_writes);
       List.iter (fun v -> Hashtbl.replace written (Integer_virtual v) ((match Hashtbl.find_opt written (Integer_virtual v) with Some k -> k | None -> 0) + 1)) (virtuals_of writes);
@@ -960,18 +984,18 @@ let reads_forwarded code =
   let clear p q key =
     let ok = ref true in
     for k = p + 1 to q do
-      (match shape code.(k) with
-      | Marks_top _ | Marks_exit _ -> ok := false
-      | Integer_move _ | Float_move _ | Defines_only _ | Argument_loaded _ | Calls_defined | Other -> ());
-      let { reads = _; writes; float_reads = _; float_writes } = uses code.(k) in
-      match key with
-      | Integer_virtual v -> if List.mem (Virtual v) writes then ok := false
-      | Float_virtual x -> if List.mem x float_writes then ok := false
+      match code.(k) with
+      | Mark l -> ( match loop_bound l with Opens_loop _ | Closes_loop _ -> ok := false | Not_a_loop_bound -> ())
+      | Op i -> (
+          let { reads = _; writes; float_reads = _; float_writes } = uses i in
+          match key with
+          | Integer_virtual v -> if List.mem (Virtual v) writes then ok := false
+          | Float_virtual x -> if List.mem x float_writes then ok := false)
     done;
     !ok
   in
   for p = 0 to n - 1 do
-    match forwardable (shape code.(p)) with
+    match step_forwardable code.(p) with
     | Some (Integer_forward (t, variable)) ->
         let temporary = Integer_temporary t in
         let q = Hashtbl.find last (Integer_virtual temporary) in
@@ -982,7 +1006,7 @@ let reads_forwarded code =
             | (Virtual (Integer_variable _ | Integer_remade _) | Fixed _) as r -> r
           in
           for k = p + 1 to q do
-            code.(k) <- mapped renamed Fun.id code.(k)
+            code.(k) <- step_mapped renamed Fun.id code.(k)
           done)
     | Some (Float_forward (t, variable)) ->
         let temporary = Float_temporary t in
@@ -991,7 +1015,7 @@ let reads_forwarded code =
           dropped.(p) <- true;
           let renamed = function Float_temporary u -> if u = t then variable else Float_temporary u | Float_variable u -> Float_variable u in
           for k = p + 1 to q do
-            code.(k) <- mapped Fun.id renamed code.(k)
+            code.(k) <- step_mapped Fun.id renamed code.(k)
           done)
     | None -> ()
   done;
@@ -1068,16 +1092,21 @@ let allocate code =
   let integer_hints = Hashtbl.create 64 and float_hints = Hashtbl.create 16 in
   let written = Hashtbl.create 64 and arguments = Hashtbl.create 8 in
   List.iteri
-    (fun p i ->
-      (match shape i with
-      | Marks_top k -> Hashtbl.replace tops k p
-      | Marks_exit k -> loops := (Hashtbl.find tops k, p) :: !loops
-      | Calls_defined -> calls := p :: !calls
-      | Integer_move (Virtual d, Virtual s) -> if not (Hashtbl.mem integer_hints d) then Hashtbl.replace integer_hints d s
-      | Float_move (d, s) -> if not (Hashtbl.mem float_hints d) then Hashtbl.replace float_hints d s
-      | Argument_loaded (Virtual v, k) -> Hashtbl.replace arguments v k
-      | Integer_move ((Virtual _ | Fixed _), _) | Argument_loaded (Fixed _, _) | Defines_only _ | Other -> ());
-      let { reads; writes; float_reads; float_writes } = uses i in
+    (fun p step ->
+      (match step with
+      | Mark l -> (
+          match loop_bound l with
+          | Opens_loop k -> Hashtbl.replace tops k p
+          | Closes_loop k -> loops := (Hashtbl.find tops k, p) :: !loops
+          | Not_a_loop_bound -> ())
+      | Op i -> (
+          match shape i with
+          | Calls_defined -> calls := p :: !calls
+          | Integer_move (Virtual d, Virtual s) -> if not (Hashtbl.mem integer_hints d) then Hashtbl.replace integer_hints d s
+          | Float_move (d, s) -> if not (Hashtbl.mem float_hints d) then Hashtbl.replace float_hints d s
+          | Argument_loaded (Virtual v, k) -> Hashtbl.replace arguments v k
+          | Integer_move ((Virtual _ | Fixed _), _) | Argument_loaded (Fixed _, _) | Defines_only _ | Other -> ()));
+      let { reads; writes; float_reads; float_writes } = step_uses step in
       List.iter (fun v -> touched integers v p) (virtuals_of (reads @ writes));
       List.iter (fun x -> touched floats x p) (float_reads @ float_writes);
       List.iter (fun v -> Hashtbl.replace written v ((match Hashtbl.find_opt written v with Some k -> k | None -> 0) + 1)) (virtuals_of writes))
@@ -1087,7 +1116,7 @@ let allocate code =
   let weighed key p = Hashtbl.replace weights key ((match Hashtbl.find_opt weights key with Some w -> w | None -> 0) + (1 lsl (3 * min 6 (depth p)))) in
   List.iteri
     (fun p i ->
-      let { reads; writes; float_reads; float_writes } = uses i in
+      let { reads; writes; float_reads; float_writes } = step_uses i in
       List.iter (fun v -> weighed (Integer_virtual v) p) (virtuals_of (reads @ writes));
       List.iter (fun x -> weighed (Float_virtual x) p) (float_reads @ float_writes))
     code;
@@ -1137,7 +1166,7 @@ let placed allocation i =
       | Float_spilled slot, In_xmm s -> [ Store_xmm (slot, s) ]
       | In_xmm d, Float_spilled slot -> [ Load_xmm (d, slot) ]
       | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
-  | Defines_only _ | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other ->
+  | Defines_only _ | Argument_loaded _ | Calls_defined | Other ->
       let { reads; writes; float_reads; float_writes } = uses i in
       let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ | Remade _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
       let float_spilled = List.filter (fun x -> match float_location x with Float_spilled _ -> true | In_xmm _ -> false) (distinct (float_reads @ float_writes)) in
@@ -1171,10 +1200,10 @@ let placed allocation i =
       @ List.filter_map (fun (v, r) -> if List.mem v written_virtuals then Some (stored v r) else None) scratch
       @ List.filter_map (fun (x, r) -> if List.mem x float_writes then Some (Store_xmm (float_slot_of x, r)) else None) float_scratch_of
 
-let assigned allocation code = List.concat_map (placed allocation) code
+let assigned allocation code = List.concat_map (function Op i -> ops (placed allocation i) | Mark l -> [ Mark l ]) code
 
 let saved_registers allocation code =
-  let used = List.concat_map (fun i -> let { reads; writes; float_reads = _; float_writes = _ } = uses i in virtuals_of (reads @ writes)) code in
+  let used = List.concat_map (fun i -> let { reads; writes; float_reads = _; float_writes = _ } = step_uses i in virtuals_of (reads @ writes)) code in
   List.filter (fun home -> List.exists (fun v -> Allocation.integer allocation v = In_register home) used) pool
 
 let kava_function f =
@@ -1182,13 +1211,12 @@ let kava_function f =
   let allocation = allocate code in
   let frame = Allocation.frame allocation in
   let saved = List.mapi (fun j home -> (Slot (frame + j), home)) (saved_registers allocation code) in
-  [ Enter_frame (Stack_bytes.of_int (8 * (frame + List.length saved))) ]
-  @ List.map (fun (s, home) -> Store (s, home)) saved
-  @ [ Inc Rbx; Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater, Vocabulary.Call_too_deep) ]
+  ops
+    ([ Enter_frame (Stack_bytes.of_int (8 * (frame + List.length saved))) ]
+    @ List.map (fun (s, home) -> Store (s, home)) saved
+    @ [ Inc Rbx; Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater, Vocabulary.Call_too_deep) ])
   @ assigned allocation code
-  @ [ Here Epilogue; Dec Rbx ]
-  @ List.map (fun (s, home) -> Load (home, s)) saved
-  @ [ Leave_frame; Ret ]
+  @ marking Epilogue ([ Dec Rbx ] @ List.map (fun (s, home) -> Load (home, s)) saved @ [ Leave_frame; Ret ])
 
 let function_index = function Lower.Valued { id; parameters = _; body = _ } -> Lower.Func.index id | Lower.Void { id; parameters = _; body = _ } -> Lower.Func.index id
 
@@ -1201,22 +1229,23 @@ let digits (signedness, channel) =
   let digit_loop =
     match signedness with
     | Vocabulary.Signed ->
-        [ Here Digit_loop; Cqo; Idiv Rcx; Test (Rdx, Rdx); Jump (Not_negative, Digit_positive); Neg Rdx;
-          Here Digit_positive; Add_imm (Rdx, imm 48); Dec Rsi; Store_dl_at_rsi;
-          Test (Rax, Rax); Jump (Not_zero, Digit_loop);
-          Test (Rdi, Rdi); Jump (Not_negative, Positive);
-          Dec Rsi; Mov_imm (Rdx, 45L); Store_dl_at_rsi; Here Positive ]
+        marking Digit_loop [ Cqo; Idiv Rcx; Test (Rdx, Rdx); Jump (Not_negative, Digit_positive); Neg Rdx ]
+        @ marking Digit_positive
+            [ Add_imm (Rdx, imm 48); Dec Rsi; Store_dl_at_rsi; Test (Rax, Rax); Jump (Not_zero, Digit_loop); Test (Rdi, Rdi); Jump (Not_negative, Positive);
+              Dec Rsi; Mov_imm (Rdx, 45L); Store_dl_at_rsi ]
+        @ [ Mark Positive ]
     | Vocabulary.Unsigned ->
-        [ Here Digit_loop; Zero Rdx; Div Rcx; Add_imm (Rdx, imm 48); Dec Rsi; Store_dl_at_rsi;
-          Test (Rax, Rax); Jump (Not_zero, Digit_loop) ]
+        marking Digit_loop [ Zero Rdx; Div Rcx; Add_imm (Rdx, imm 48); Dec Rsi; Store_dl_at_rsi; Test (Rax, Rax); Jump (Not_zero, Digit_loop) ]
   in
-  [ Grow_stack (Stack_bytes.of_int buffer_bytes); Lea_stack (Rsi, buffer_bytes) ]
-  @ start
-  @ (match signedness with Vocabulary.Signed -> [ Mov (Rdi, Rax) ] | Vocabulary.Unsigned -> [])
-  @ [ Mov_imm (Rcx, 10L) ]
+  ops
+    ([ Grow_stack (Stack_bytes.of_int buffer_bytes); Lea_stack (Rsi, buffer_bytes) ]
+    @ start
+    @ (match signedness with Vocabulary.Signed -> [ Mov (Rdi, Rax) ] | Vocabulary.Unsigned -> [])
+    @ [ Mov_imm (Rcx, 10L) ])
   @ digit_loop
-  @ [ Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
-      Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall; Shrink_stack (Stack_bytes.of_int buffer_bytes); Ret ]
+  @ ops
+      [ Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi); Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall;
+        Shrink_stack (Stack_bytes.of_int buffer_bytes); Ret ]
 
 
 
@@ -1232,65 +1261,65 @@ let f64_text =
   let billion = 1_000_000_000L in
   let fraction_mask = 0xFFFFFFFFFFFFFL in
   let go condition label = Jump (condition, Printed label) in
-  let here label = Here (Printed label) in
+  let printed_at label instrs = marking (Printed label) instrs in
   let put c = [ Mov_imm (Rdx, Int64.of_int (Char.code c)); Store_byte (Rsi, 0, Rdx); Inc Rsi ] in
   let put_text s = List.concat_map put (List.init (String.length s) (String.get s)) in
-  [ Grow_stack (Stack_bytes.of_int frame); Mov (Rdi, Rax) ]
-  @ [ Mov_imm (Rcx, 0x7FF0000000000000L); Mov (Rdx, Rdi); And (Rdx, Rcx); Cmp (Rdx, Rcx); go Not_zero Finite ]
-  @ [ Mov_imm (Rcx, fraction_mask); Test (Rdi, Rcx); go Not_zero Not_a_number ]
-  @ [ Test (Rdi, Rdi); go Not_negative Infinite ] @ put '-' @ [ here Infinite ] @ put_text "inf" @ [ go Always Finished ]
-  @ [ here Not_a_number ] @ put_text "nan" @ [ go Always Finished ]
-  @ [ here Finite; Test (Rdi, Rdi); go Not_negative Positive_value ] @ put '-' @ [ here Positive_value ]
-  @ [ Mov_imm (Rcx, Int64.max_int); And (Rdi, Rcx); Test (Rdi, Rdi); go Not_zero Nonzero ]
-  @ put_text "0.0000000000000000e+00" @ [ go Always Finished ]
-  @ [ here Nonzero; Mov (Rax, Rdi); Shr_imm (Rax, 52); Mov_imm (Rcx, fraction_mask); And (Rdi, Rcx);
-      Test (Rax, Rax); go Not_zero Normal; Mov_imm (Rax, -1074L); go Always Scaled;
-      here Normal; Mov_imm (Rcx, 0x10000000000000L); Or (Rdi, Rcx); Sub_imm (Rax, imm 1075);
-      here Scaled; Test (Rax, Rax); go Not_negative Doubling;
-      Neg Rax; Store_stack (count, Rax); Store_stack (shift, Rax); Mov_imm (Rcx, 5L); Store_stack (factor, Rcx); go Always Factor_chosen;
-      here Doubling; Store_stack (count, Rax); Zero Rcx; Store_stack (shift, Rcx); Mov_imm (Rcx, 2L); Store_stack (factor, Rcx);
-      here Factor_chosen; Store_stack (text, Rsi);
-      Mov (Rax, Rdi); Zero Rdx; Mov_imm (Rcx, billion); Div Rcx; Zero Rdi; Store_limb (Rdi, Rdx); Inc Rdi; Store_limb (Rdi, Rax);
-      Mov_imm (Rax, 2L); Store_stack (n, Rax);
-      here Scale_loop; Load_stack (Rax, count); Test (Rax, Rax); go Equal Scale_done; Dec Rax; Store_stack (count, Rax);
-      Zero Rdi; Zero Rsi;
-      here Limb_loop; Load_stack (Rax, n); Cmp (Rdi, Rax); go Above_or_equal Limb_done;
-      Load_limb (Rax, Rdi); Load_stack (Rcx, factor); Mul Rcx; Add (Rax, Rsi); Zero Rdx; Mov_imm (Rcx, billion); Div Rcx;
-      Store_limb (Rdi, Rdx); Mov (Rsi, Rax); Inc Rdi; go Always Limb_loop;
-      here Limb_done; Test (Rsi, Rsi); go Equal Scale_loop; Store_limb (Rdi, Rsi); Inc Rdi; Store_stack (n, Rdi); go Always Scale_loop;
-      here Scale_done; Lea_stack (Rsi, digits_at); Mov_imm (Rax, 48L); Store_byte (Rsi, 0, Rax); Inc Rsi; Load_stack (Rdi, n);
-      here Digit_limb; Test (Rdi, Rdi); go Equal Digits_done; Dec Rdi; Load_limb (Rax, Rdi); Store_stack (chunk, Rsi); Add_imm (Rsi, imm 9);
-      here Digit_byte; Dec Rsi; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rdx, imm 48); Store_byte (Rsi, 0, Rdx);
-      Load_stack (Rcx, chunk); Cmp (Rsi, Rcx); go Not_zero Digit_byte; Add_imm (Rsi, imm 9); go Always Digit_limb;
-      here Digits_done; Store_stack (stop, Rsi); Mov_imm (Rcx, 20L); Mov_imm (Rax, 48L);
-      here Padding; Store_byte (Rsi, 0, Rax); Inc Rsi; Dec Rcx; go Not_zero Padding;
-      Lea_stack (Rsi, digits_at + 1);
-      here Leading; Load_byte (Rax, Rsi, 0); Cmp_imm (Rax, imm 48); go Not_zero Led; Inc Rsi; go Always Leading;
-      here Led; Load_byte (Rax, Rsi, 17); Cmp_imm (Rax, imm 53); go Below Rounded; go Above Round_up;
-      Load_byte (Rdi, Rsi, 16); And_imm (Rdi, imm 1); Mov (Rcx, Rsi); Add_imm (Rcx, imm 18); Load_stack (Rdx, stop);
-      here Sticky; Cmp (Rcx, Rdx); go Above_or_equal Sticky_done; Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, imm 48); go Not_zero Round_up;
-      Inc Rcx; go Always Sticky;
-      here Sticky_done; Test (Rdi, Rdi); go Equal Rounded;
-      here Round_up; Mov (Rcx, Rsi); Add_imm (Rcx, imm 16);
-      here Carry; Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, imm 57); go Not_zero Carried; Mov_imm (Rax, 48L); Store_byte (Rcx, 0, Rax);
-      Dec Rcx; go Always Carry;
-      here Carried; Inc Rax; Store_byte (Rcx, 0, Rax); Cmp (Rcx, Rsi); go Above_or_equal Rounded; Mov (Rsi, Rcx);
-      here Rounded; Load_stack (Rax, stop); Sub (Rax, Rsi); Dec Rax; Load_stack (Rcx, shift); Sub (Rax, Rcx);
-      Store_stack (exponent, Rax); Mov (Rdi, Rsi); Load_stack (Rsi, text);
-      Load_byte (Rax, Rdi, 0); Store_byte (Rsi, 0, Rax); Inc Rsi ]
-  @ put '.'
-  @ [ Inc Rdi; Mov_imm (Rcx, 16L);
-      here Copying; Load_byte (Rax, Rdi, 0); Store_byte (Rsi, 0, Rax); Inc Rsi; Inc Rdi; Dec Rcx; go Not_zero Copying ]
-  @ put 'e'
-  @ [ Load_stack (Rax, exponent); Test (Rax, Rax); go Not_negative Exponent_positive; Neg Rax ]
-  @ put '-'
-  @ [ go Always Exponent_signed; here Exponent_positive ]
-  @ put '+'
-  @ [ here Exponent_signed; Cmp_imm (Rax, imm 100); go Below Small_exponent;
-      Zero Rdx; Mov_imm (Rcx, 100L); Div Rcx; Add_imm (Rax, imm 48); Store_byte (Rsi, 0, Rax); Inc Rsi; Mov (Rax, Rdx);
-      here Small_exponent; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rax, imm 48); Store_byte (Rsi, 0, Rax); Inc Rsi;
-      Add_imm (Rdx, imm 48); Store_byte (Rsi, 0, Rdx); Inc Rsi;
-      here Finished; Shrink_stack (Stack_bytes.of_int frame); Ret ]
+  ops
+    ([ Grow_stack (Stack_bytes.of_int frame); Mov (Rdi, Rax) ]
+    @ [ Mov_imm (Rcx, 0x7FF0000000000000L); Mov (Rdx, Rdi); And (Rdx, Rcx); Cmp (Rdx, Rcx); go Not_zero Finite ]
+    @ [ Mov_imm (Rcx, fraction_mask); Test (Rdi, Rcx); go Not_zero Not_a_number ]
+    @ [ Test (Rdi, Rdi); go Not_negative Infinite ]
+    @ put '-')
+  @ printed_at Infinite (put_text "inf" @ [ go Always Finished ])
+  @ printed_at Not_a_number (put_text "nan" @ [ go Always Finished ])
+  @ printed_at Finite ([ Test (Rdi, Rdi); go Not_negative Positive_value ] @ put '-')
+  @ printed_at Positive_value ([ Mov_imm (Rcx, Int64.max_int); And (Rdi, Rcx); Test (Rdi, Rdi); go Not_zero Nonzero ] @ put_text "0.0000000000000000e+00" @ [ go Always Finished ])
+  @ printed_at Nonzero [ Mov (Rax, Rdi); Shr_imm (Rax, 52); Mov_imm (Rcx, fraction_mask); And (Rdi, Rcx); Test (Rax, Rax); go Not_zero Normal; Mov_imm (Rax, -1074L); go Always Scaled ]
+  @ printed_at Normal [ Mov_imm (Rcx, 0x10000000000000L); Or (Rdi, Rcx); Sub_imm (Rax, imm 1075) ]
+  @ printed_at Scaled
+      [ Test (Rax, Rax); go Not_negative Doubling; Neg Rax; Store_stack (count, Rax); Store_stack (shift, Rax); Mov_imm (Rcx, 5L); Store_stack (factor, Rcx); go Always Factor_chosen ]
+  @ printed_at Doubling [ Store_stack (count, Rax); Zero Rcx; Store_stack (shift, Rcx); Mov_imm (Rcx, 2L); Store_stack (factor, Rcx) ]
+  @ printed_at Factor_chosen
+      [ Store_stack (text, Rsi); Mov (Rax, Rdi); Zero Rdx; Mov_imm (Rcx, billion); Div Rcx; Zero Rdi; Store_limb (Rdi, Rdx); Inc Rdi; Store_limb (Rdi, Rax);
+        Mov_imm (Rax, 2L); Store_stack (n, Rax) ]
+  @ printed_at Scale_loop [ Load_stack (Rax, count); Test (Rax, Rax); go Equal Scale_done; Dec Rax; Store_stack (count, Rax); Zero Rdi; Zero Rsi ]
+  @ printed_at Limb_loop
+      [ Load_stack (Rax, n); Cmp (Rdi, Rax); go Above_or_equal Limb_done; Load_limb (Rax, Rdi); Load_stack (Rcx, factor); Mul Rcx; Add (Rax, Rsi); Zero Rdx;
+        Mov_imm (Rcx, billion); Div Rcx; Store_limb (Rdi, Rdx); Mov (Rsi, Rax); Inc Rdi; go Always Limb_loop ]
+  @ printed_at Limb_done [ Test (Rsi, Rsi); go Equal Scale_loop; Store_limb (Rdi, Rsi); Inc Rdi; Store_stack (n, Rdi); go Always Scale_loop ]
+  @ printed_at Scale_done [ Lea_stack (Rsi, digits_at); Mov_imm (Rax, 48L); Store_byte (Rsi, 0, Rax); Inc Rsi; Load_stack (Rdi, n) ]
+  @ printed_at Digit_limb [ Test (Rdi, Rdi); go Equal Digits_done; Dec Rdi; Load_limb (Rax, Rdi); Store_stack (chunk, Rsi); Add_imm (Rsi, imm 9) ]
+  @ printed_at Digit_byte
+      [ Dec Rsi; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rdx, imm 48); Store_byte (Rsi, 0, Rdx); Load_stack (Rcx, chunk); Cmp (Rsi, Rcx); go Not_zero Digit_byte;
+        Add_imm (Rsi, imm 9); go Always Digit_limb ]
+  @ printed_at Digits_done [ Store_stack (stop, Rsi); Mov_imm (Rcx, 20L); Mov_imm (Rax, 48L) ]
+  @ printed_at Padding [ Store_byte (Rsi, 0, Rax); Inc Rsi; Dec Rcx; go Not_zero Padding; Lea_stack (Rsi, digits_at + 1) ]
+  @ printed_at Leading [ Load_byte (Rax, Rsi, 0); Cmp_imm (Rax, imm 48); go Not_zero Led; Inc Rsi; go Always Leading ]
+  @ printed_at Led
+      [ Load_byte (Rax, Rsi, 17); Cmp_imm (Rax, imm 53); go Below Rounded; go Above Round_up; Load_byte (Rdi, Rsi, 16); And_imm (Rdi, imm 1); Mov (Rcx, Rsi);
+        Add_imm (Rcx, imm 18); Load_stack (Rdx, stop) ]
+  @ printed_at Sticky [ Cmp (Rcx, Rdx); go Above_or_equal Sticky_done; Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, imm 48); go Not_zero Round_up; Inc Rcx; go Always Sticky ]
+  @ printed_at Sticky_done [ Test (Rdi, Rdi); go Equal Rounded ]
+  @ printed_at Round_up [ Mov (Rcx, Rsi); Add_imm (Rcx, imm 16) ]
+  @ printed_at Carry [ Load_byte (Rax, Rcx, 0); Cmp_imm (Rax, imm 57); go Not_zero Carried; Mov_imm (Rax, 48L); Store_byte (Rcx, 0, Rax); Dec Rcx; go Always Carry ]
+  @ printed_at Carried [ Inc Rax; Store_byte (Rcx, 0, Rax); Cmp (Rcx, Rsi); go Above_or_equal Rounded; Mov (Rsi, Rcx) ]
+  @ printed_at Rounded
+      ([ Load_stack (Rax, stop); Sub (Rax, Rsi); Dec Rax; Load_stack (Rcx, shift); Sub (Rax, Rcx); Store_stack (exponent, Rax); Mov (Rdi, Rsi); Load_stack (Rsi, text);
+         Load_byte (Rax, Rdi, 0); Store_byte (Rsi, 0, Rax); Inc Rsi ]
+      @ put '.'
+      @ [ Inc Rdi; Mov_imm (Rcx, 16L) ])
+  @ printed_at Copying
+      ([ Load_byte (Rax, Rdi, 0); Store_byte (Rsi, 0, Rax); Inc Rsi; Inc Rdi; Dec Rcx; go Not_zero Copying ]
+      @ put 'e'
+      @ [ Load_stack (Rax, exponent); Test (Rax, Rax); go Not_negative Exponent_positive; Neg Rax ]
+      @ put '-'
+      @ [ go Always Exponent_signed ])
+  @ printed_at Exponent_positive (put '+')
+  @ printed_at Exponent_signed
+      [ Cmp_imm (Rax, imm 100); go Below Small_exponent; Zero Rdx; Mov_imm (Rcx, 100L); Div Rcx; Add_imm (Rax, imm 48); Store_byte (Rsi, 0, Rax); Inc Rsi; Mov (Rax, Rdx) ]
+  @ printed_at Small_exponent
+      [ Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rax, imm 48); Store_byte (Rsi, 0, Rax); Inc Rsi; Add_imm (Rdx, imm 48); Store_byte (Rsi, 0, Rdx); Inc Rsi ]
+  @ printed_at Finished [ Shrink_stack (Stack_bytes.of_int frame); Ret ]
 
 let print_f64 channel =
   let ending =
@@ -1298,24 +1327,28 @@ let print_f64 channel =
     | Out Vocabulary.Newline -> [ Mov_imm (Rdx, 10L); Store_byte (Rsi, 0, Rdx); Inc Rsi ]
     | Out Vocabulary.Same_line | Diagnostic -> []
   in
-  [ Grow_stack (Stack_bytes.of_int text_bytes_of_any_f64); Lea_stack (Rsi, 0); Call (Routine F64_text) ]
-  @ ending
-  @ [ Mov (Rdx, Rsi); Lea_stack (Rsi, 0); Sub (Rdx, Rsi); Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall;
-      Shrink_stack (Stack_bytes.of_int text_bytes_of_any_f64); Ret ]
+  ops
+    ([ Grow_stack (Stack_bytes.of_int text_bytes_of_any_f64); Lea_stack (Rsi, 0); Call (Routine F64_text) ]
+    @ ending
+    @ [ Mov (Rdx, Rsi); Lea_stack (Rsi, 0); Sub (Rdx, Rsi); Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall;
+        Shrink_stack (Stack_bytes.of_int text_bytes_of_any_f64); Ret ])
 
 let push_routine w =
+  ops
   [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);
     Mov_imm (Rax, brk); Zero Rdi; Syscall; Mov (Rsi, Rax);
     Load_memory (Rdi, Capacity_at Rdx); Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx); Add_imm (Rdi, imm 7); And_imm (Rdi, imm (-8)); Add (Rdi, Rsi);
     Mov_imm (Rax, brk); Syscall; Cmp (Rax, Rdi); Trap_if (Below, Vocabulary.Out_of_memory);
-    Load_memory (Rdi, Elements_at Rdx); Zero Rcx;
-    Here Copying_elements; Load_element { into = Rax; address = Indexed { elements = Rdi; index = By_register Rcx }; load = width_load w };
+    Load_memory (Rdi, Elements_at Rdx); Zero Rcx ]
+  @ marking Copying_elements
+    [ Load_element { into = Rax; address = Indexed { elements = Rdi; index = By_register Rcx }; load = width_load w };
     Store_element { address = Indexed { elements = Rsi; index = By_register Rcx }; from = Rax; width = w }; Inc Rcx; Cmp_memory (Rcx, Length_at Rdx); Jump (Below, Copying_elements);
-    Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax);
-    Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax;
+    Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax) ]
+  @ marking Push_room
+    [ Load_memory (Rcx, Length_at Rdx); Pop Rax;
     Load_memory (Rdi, Elements_at Rdx); Store_element { address = Indexed { elements = Rdi; index = By_register Rcx }; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
 
-let trap_routine trap = write_text Fun.id Stderr (Vocabulary.trap_text trap) @ exit_with Fun.id (Vocabulary.trap_status trap)
+let trap_routine trap = ops (write_text Fun.id Stderr (Vocabulary.trap_text trap) @ exit_with Fun.id (Vocabulary.trap_status trap))
 
 let outputs =
   Vocabulary.listed (function Out Vocabulary.Newline -> Some (Out Vocabulary.Same_line) | Out Vocabulary.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Vocabulary.Newline)
@@ -1327,7 +1360,7 @@ let assembled { Lower.functions; main; messages; globals; arrays } =
   let allocation = allocate code in
   {
     blocks =
-      [ (Main, [ Enter_main_frame (Stack_bytes.of_int (8 * Allocation.frame allocation)); Zero Rbx ] @ assigned allocation code @ exit_with Fun.id 0) ]
+      [ (Main, ops [ Enter_main_frame (Stack_bytes.of_int (8 * Allocation.frame allocation)); Zero Rbx ] @ assigned allocation code @ ops (exit_with Fun.id 0)) ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
       @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Vocabulary.traps
       @ List.map (fun w -> (Entry (Routine (Array_push w)), push_routine w)) widths
@@ -1362,17 +1395,6 @@ type hardware_register = Stack_pointer | Frame_pointer | General of reg
 
 let hardware_low = function Stack_pointer -> 4 | Frame_pointer -> 5 | General reg -> low reg
 let hardware_high = function Stack_pointer | Frame_pointer -> 0 | General reg -> high reg
-
-let here = function
-  | Here label -> Some label
-  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
-  | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
-  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _ | Load_memory _
-  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Jump _ | Trap_if _ | Call _ | Ret
-  | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _
-  | Grow_stack _ | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame ->
-      None
 
 
 let condition_code = function
@@ -1847,7 +1869,6 @@ let rec instruction reach (i : machine) =
         stack_pointer_from_frame ();
         byte (0x58 lor hardware_low Frame_pointer);
         No_patch
-    | Here _ -> No_patch
     | Ret ->
         byte 0xc3;
         No_patch
@@ -1896,7 +1917,7 @@ let flow = function
   | Enter_main_frame _ ->
       Sets_fusible_flags
   | Jump _ | Jump_equality _ | Trap_if _ | Call _ | Ret -> Transfers
-  | Here _ | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Imul _ | Imul_imm _ | Cmov _ | Mul32 _ | Zero _ | Neg _ | Cqo
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Imul _ | Imul_imm _ | Cmov _ | Mul32 _ | Zero _ | Neg _ | Cqo
   | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _
   | Load_memory _ | Store_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Syscall | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _
   | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | Store_stack _ | Load_limb _ | Store_limb _
@@ -1908,7 +1929,8 @@ type encoded = { labels : label list; flow : flow; bytes : string; patch : patch
 let labelled machines =
   let rec marked held = function
     | [] -> if held = [] then [] else invalid_arg "encode: a label ends its block, marking no instruction"
-    | i :: rest -> ( match here i with Some l -> marked (l :: held) rest | None -> (List.rev held, i) :: marked [] rest)
+    | Mark l :: rest -> marked (l :: held) rest
+    | Op i :: rest -> (List.rev held, i) :: marked [] rest
   in
   marked [] machines
 
