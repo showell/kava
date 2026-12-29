@@ -1362,6 +1362,7 @@ let condition_code = function
 type displacement = No_displacement | Byte_displacement of int | Four_byte_displacement of int
 
 type reach = Near | Short
+type patch = No_patch | Rel32 of place | Rel8 of label
 
 let rec instruction reach (i : machine) =
   let b = Buffer.create 16 in
@@ -1405,7 +1406,7 @@ let rec instruction reach (i : machine) =
   in
   let relative place =
     int32 0;
-    Some place
+    Rel32 place
   in
   let displacement_of base disp =
     if disp = 0 && low base <> low Rbp then No_displacement
@@ -1474,10 +1475,10 @@ let rec instruction reach (i : machine) =
     match address with
     | Indexed { elements = base; index = By_register index } ->
         based_indexed field base index (scale w);
-        None
+        No_patch
     | Indexed { elements = base; index = By_constant k } ->
         based field base (Element_constant.displacement k (width_bytes w));
-        None
+        No_patch
     | Static { array; at } ->
         byte (0x05 lor (field lsl 3));
         relative (Element_place { array; displacement = Element_constant.displacement at (width_bytes w) })
@@ -1550,10 +1551,10 @@ let rec instruction reach (i : machine) =
     | Short ->
         byte (short_code condition);
         byte 0;
-        Some (Inner label)
+        Rel8 label
   in
   let inner_jump_length condition label = String.length (fst (instruction reach (Jump (condition, label)))) in
-  let target =
+  let patch =
     match i with
     | Mov_imm (reg, n) ->
         (if Int64.compare n 0L >= 0 && Int64.compare n 0xFFFFFFFFL <= 0 then (
@@ -1571,114 +1572,114 @@ let rec instruction reach (i : machine) =
                wide ~r:0 ~x:0 ~base:(high reg);
                byte (0xb8 lor low reg);
                Buffer.add_int64_le b n);
-        None
+        No_patch
     | Mov (dst, src) ->
         register_pair wide 0x89 dst src;
-        None
+        No_patch
     | Load (reg, s) ->
         frame_operand 0x8b reg s;
-        None
+        No_patch
     | Store (s, reg) ->
         frame_operand 0x89 reg s;
-        None
+        No_patch
     | Load_xmm (x, s) ->
         xmm_frame_operand 0x10 x s;
-        None
+        No_patch
     | Store_xmm (s, x) ->
         xmm_frame_operand 0x11 x s;
-        None
+        No_patch
     | Movsd (a, c) ->
         sse_pair 0xf2 0x10 a c;
-        None
+        No_patch
     | Load_argument (reg, k) ->
         frame_operand 0x8b reg (argument_slot k);
-        None
+        No_patch
     | Add (dst, src) ->
         register_pair wide 0x01 dst src;
-        None
+        No_patch
     | Sub (dst, src) ->
         register_pair wide 0x29 dst src;
-        None
+        No_patch
     | Imul (dst, src) ->
         two_byte_pair 0xaf dst src;
-        None
+        No_patch
     | Add32 (dst, src) ->
         register_pair narrow 0x01 dst src;
-        None
+        No_patch
     | Sub32 (dst, src) ->
         register_pair narrow 0x29 dst src;
-        None
+        No_patch
     | Mul32 reg ->
         extended narrow 0xf7 4 reg;
-        None
+        No_patch
     | Cmov (condition, dst, src) ->
         (match condition_code condition with None -> register_pair wide 0x89 dst src | Some code -> two_byte_pair (code - 0x40) dst src);
-        None
+        No_patch
     | Imul_imm (reg, n) ->
         wide ~r:(high reg) ~x:0 ~base:(high reg);
         sized_immediate ~short:0x6b ~long:0x69 ~field:(low reg) ~rm:(low reg) n;
-        None
+        No_patch
     | Add_imm (reg, n) ->
         immediate 0 reg n;
-        None
+        No_patch
     | Sub_imm (reg, n) ->
         immediate 5 reg n;
-        None
+        No_patch
     | And_imm (reg, n) ->
         immediate 4 reg n;
-        None
+        No_patch
     | Cmp (x, y) ->
         register_pair wide 0x39 x y;
-        None
+        No_patch
     | Cmp_imm (reg, n) ->
         immediate 7 reg n;
-        None
+        No_patch
     | Test (x, y) ->
         register_pair wide 0x85 x y;
-        None
+        No_patch
     | Zero reg ->
         register_pair narrow 0x31 reg reg;
-        None
+        No_patch
     | Inc reg ->
         extended wide 0xff 0 reg;
-        None
+        No_patch
     | Dec reg ->
         extended wide 0xff 1 reg;
-        None
+        No_patch
     | Neg reg ->
         extended wide 0xf7 3 reg;
-        None
+        No_patch
     | Cqo ->
         byte 0x48;
         byte 0x99;
-        None
+        No_patch
     | Idiv reg ->
         extended wide 0xf7 7 reg;
-        None
+        No_patch
     | Mul reg ->
         extended wide 0xf7 4 reg;
-        None
+        No_patch
     | Div reg ->
         extended wide 0xf7 6 reg;
-        None
+        No_patch
     | Push reg ->
         narrow ~r:0 ~x:0 ~base:(high reg);
         byte (0x50 lor low reg);
-        None
+        No_patch
     | Pop reg ->
         narrow ~r:0 ~x:0 ~base:(high reg);
         byte (0x58 lor low reg);
-        None
+        No_patch
     | Store_dl_at_rsi ->
         byte 0x88;
         byte (0x10 lor low Rsi);
-        None
+        No_patch
     | Load_stack (reg, disp) ->
         stack_relative 0x8b reg disp;
-        None
+        No_patch
     | Lea_stack (reg, disp) ->
         stack_relative 0x8d reg disp;
-        None
+        No_patch
     | Lea_message (reg, text) -> rip_relative 0x8d reg (Message text)
     | Load_global (reg, g) -> rip_relative 0x8b reg (Global_slot g)
     | Store_global (g, reg) -> rip_relative 0x89 reg (Global_slot g)
@@ -1686,13 +1687,13 @@ let rec instruction reach (i : machine) =
     | Lea_elements (reg, k) -> rip_relative 0x8d reg (Element_place { array = k; displacement = 0 })
     | Load_memory (reg, memory) ->
         addressed 0x8b reg memory;
-        None
+        No_patch
     | Store_memory (memory, reg) ->
         addressed 0x89 reg memory;
-        None
+        No_patch
     | Cmp_memory (reg, memory) ->
         addressed 0x3b reg memory;
-        None
+        No_patch
     | Load_element { into; address; load } -> load_element into address load
     | Store_element { address; from; width = w } -> store_element from address w
     | Load_f64_element { into; address } -> f64_element 0x10 into address
@@ -1710,31 +1711,31 @@ let rec instruction reach (i : machine) =
         inner_jump Always label
     | Movq_to_xmm (x, reg) ->
         sse_with_register 0x66 0x6e ~field:(xmm x) ~rm:(low reg) ~r:0 ~rm_high:(high reg);
-        None
+        No_patch
     | Movq_from_xmm (reg, x) ->
         sse_with_register 0x66 0x7e ~field:(xmm x) ~rm:(low reg) ~r:0 ~rm_high:(high reg);
-        None
+        No_patch
     | Addsd (a, c) ->
         sse_pair 0xf2 0x58 a c;
-        None
+        No_patch
     | Subsd (a, c) ->
         sse_pair 0xf2 0x5c a c;
-        None
+        No_patch
     | Mulsd (a, c) ->
         sse_pair 0xf2 0x59 a c;
-        None
+        No_patch
     | Divsd (a, c) ->
         sse_pair 0xf2 0x5e a c;
-        None
+        No_patch
     | Sqrtsd (a, c) ->
         sse_pair 0xf2 0x51 a c;
-        None
+        No_patch
     | Ucomisd (a, c) ->
         sse_pair 0x66 0x2e a c;
-        None
+        No_patch
     | Cvtsi2sd (x, reg) ->
         sse_with_register 0xf2 0x2a ~field:(xmm x) ~rm:(low reg) ~r:0 ~rm_high:(high reg);
-        None
+        No_patch
     | Roundsd (a, c) ->
         byte 0x66;
         byte 0x0f;
@@ -1742,57 +1743,57 @@ let rec instruction reach (i : machine) =
         byte 0x0b;
         direct (xmm a) (xmm c);
         byte 0x00;
-        None
+        No_patch
     | Cvttsd2si (reg, x) ->
         sse_with_register 0xf2 0x2c ~field:(low reg) ~rm:(xmm x) ~r:(high reg) ~rm_high:0;
-        None
+        No_patch
     | Shr_imm (reg, n) ->
         extended wide 0xc1 5 reg;
         byte n;
-        None
+        No_patch
     | Or (dst, src) ->
         register_pair wide 0x09 dst src;
-        None
+        No_patch
     | Xor (dst, src) ->
         register_pair wide 0x31 dst src;
-        None
+        No_patch
     | And (dst, src) ->
         register_pair wide 0x21 dst src;
-        None
+        No_patch
     | Store_stack (disp, reg) ->
         stack_relative 0x89 reg disp;
-        None
+        No_patch
     | Load_limb (reg, index) ->
         limb 0x8b reg index;
-        None
+        No_patch
     | Store_limb (index, reg) ->
         limb 0x89 reg index;
-        None
+        No_patch
     | Load_byte (reg, base, disp) ->
         narrow ~r:(high reg) ~x:0 ~base:(high base);
         byte 0x0f;
         byte 0xb6;
         based (low reg) base disp;
-        None
+        No_patch
     | Store_byte (base, disp, reg) ->
         byte_register_prefix ~r:(high reg) ~x:0 ~base:(high base) reg;
         byte 0x88;
         based (low reg) base disp;
-        None
+        No_patch
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
         byte 0xe8;
         relative (Callee callee)
-    | Here _ -> None
+    | Here _ -> No_patch
     | Ret ->
         byte 0xc3;
-        None
+        No_patch
     | Syscall ->
         byte 0x0f;
         byte 0x05;
-        None
+        No_patch
   in
-  (Buffer.contents b, target)
+  (Buffer.contents b, patch)
 
 module Erratum = struct
   let line = 32
@@ -1837,17 +1838,10 @@ let flow = function
   | Load_byte _ | Store_byte _ ->
       Falls_through
 
-type patch = No_patch | Rel32 of place | Rel8 of label
 type encoded = { label : label option; flow : flow; bytes : string; patch : patch }
 
 let encoded reach i =
-  let bytes, target = instruction reach i in
-  let patch =
-    match (reach, target) with
-    | Short, Some (Inner l) -> Rel8 l
-    | Near, Some place | Short, Some ((Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) as place) -> Rel32 place
-    | (Near | Short), None -> No_patch
-  in
+  let bytes, patch = instruction reach i in
   { label = here i; flow = flow i; bytes; patch }
 
 let fits_rel8 d = Option.is_some (Imm32.signed_byte (imm d))
@@ -1924,33 +1918,17 @@ let jumps_off_lines code_at blocks =
   in
   let block_settled at machines =
     let machines = Array.of_list machines in
-    let as_near = Array.map (encoded Near) machines in
-    let must_be_near = Array.make (Array.length machines) false in
-    let rec settled () =
-      let chosen =
-        Array.mapi
-          (fun k i ->
-            match as_near.(k).patch with
-            | Rel32 (Inner _) when not must_be_near.(k) -> encoded Short i
-            | Rel32 (Inner _ | Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) | Rel8 _ | No_patch -> as_near.(k))
-          machines
-      in
+    let as_short = Array.map (encoded Short) machines and as_near = Array.map (encoded Near) machines in
+    let rec settled reaches =
+      let chosen = Array.mapi (fun k reach -> match reach with Short -> as_short.(k) | Near -> as_near.(k)) reaches in
       let placed = block_placed at (Array.to_list chosen) in
       let label_at = Hashtbl.create 16 in
       Array.iteri (fun k { label; flow = _; bytes = _; patch = _ } -> Option.iter (fun l -> Hashtbl.replace label_at l placed.ends.(k)) label) chosen;
-      let out_of_reach = ref false in
-      Array.iteri
-        (fun k { patch; label = _; flow = _; bytes = _ } ->
-          match patch with
-          | Rel8 l ->
-              if not (fits_rel8 (Hashtbl.find label_at l - placed.ends.(k))) then (
-                must_be_near.(k) <- true;
-                out_of_reach := true)
-          | Rel32 _ | No_patch -> ())
-        chosen;
-      if !out_of_reach then settled () else placed
+      let in_reach k = match chosen.(k).patch with Rel8 l -> fits_rel8 (Hashtbl.find label_at l - placed.ends.(k)) | Rel32 _ | No_patch -> true in
+      let next = Array.mapi (fun k reach -> if in_reach k then reach else Near) reaches in
+      if next = reaches then placed else settled next
     in
-    settled ()
+    settled (Array.make (Array.length machines) Short)
   in
   let _, placed, loops =
     List.fold_left
@@ -2017,9 +1995,9 @@ let encode { blocks; messages; globals; arrays } =
               Buffer.add_string code (String.sub bytes 0 (String.length bytes - 4));
               Buffer.add_int32_le code (Int32.of_int (locate place - (Buffer.length code + 4)))
           | Instruction { patch = Rel8 label; bytes; label = _; flow = _ } ->
-              let d = locate (Inner label) - (Buffer.length code + String.length bytes) in
-              if not (fits_rel8 d) then invalid_arg "encode: a short jump out of reach";
               Buffer.add_string code (String.sub bytes 0 (String.length bytes - 1));
+              let d = locate (Inner label) - (Buffer.length code + 1) in
+              if not (fits_rel8 d) then invalid_arg "encode: a short jump out of reach";
               Buffer.add_int8 code d)
         pieces)
     encoded;
