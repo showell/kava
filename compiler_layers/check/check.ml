@@ -1421,22 +1421,9 @@ let function_body_lengths f =
   | Void { id = _; body = Void_returns_anywhere statements } -> walk (fun () -> []) statements
   | Void { id = _; body = Void_returns_at_end statements } -> walk never statements
 
-module Fixed_length : sig
-  type t
-
-  val make : int -> int -> t
-  val global : t -> int
-  val length : t -> int
-end = struct
-  type t = { global : int; length : int }
-
-  let make global length = { global; length }
-  let global { global; length = _ } = global
-  let length { global = _; length } = length
-end
-
+type fixed_length = { global : int; length : int }
+type frame = Main_frame | Function_frame of int
 type reach = Pushes of some_held | Passes of { callee : int; slot : int; held : some_held }
-type reaches = { in_functions : (int * reach list) list; in_main : reach list }
 
 module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
   let rec operand : type k. reach list -> k operand -> reach list =
@@ -1498,52 +1485,35 @@ module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
     | Void { id = _; body = Void_returns_anywhere statements } -> List.fold_left (statement (fun () -> [])) [] statements
     | Void { id = _; body = Void_returns_at_end statements } -> List.fold_left (statement never) [] statements
 
-  let walk { functions; main } = { in_functions = List.map (fun f -> (function_index f, func f)) functions; in_main = List.fold_left top [] main }
+  let walk { functions; main } =
+    List.map (fun reach -> (Main_frame, reach)) (List.fold_left top [] main)
+    @ List.concat_map (fun f -> List.map (fun reach -> (Function_frame (function_index f), reach)) (func f)) functions
 end
 
-let parameters_pushed in_functions =
-  let passed_on = Hashtbl.create 16 in
-  let pushed = Hashtbl.create 16 in
-  let work = Stack.create () in
-  let mark pair =
-    if not (Hashtbl.mem pushed pair) then (
-      Hashtbl.replace pushed pair ();
-      Stack.push pair work)
-  in
-  List.iter
-    (fun (index, reaches) ->
-      List.iter
-        (function
-          | Pushes (Some_held (Local_held local)) -> mark (index, array_local_slot local)
-          | Passes { callee; slot; held = Some_held (Local_held local) } -> Hashtbl.add passed_on (callee, slot) (index, array_local_slot local)
-          | Pushes (Some_held (Global_held _)) | Passes { callee = _; slot = _; held = Some_held (Global_held _) } -> ())
-        reaches)
-    in_functions;
-  let rec drain () =
-    match Stack.pop_opt work with
-    | None -> ()
-    | Some pair ->
-        List.iter mark (Hashtbl.find_all passed_on pair);
-        drain ()
-  in
-  drain ();
-  pushed
+type array_key = Global_array of int | Frame_array of frame * int
 
-let pushed_global pushed changed = function
-  | Pushes (Some_held (Global_held global)) -> Hashtbl.replace changed (Array_global.index global) ()
-  | Passes { callee; slot; held = Some_held (Global_held global) } -> if Hashtbl.mem pushed (callee, slot) then Hashtbl.replace changed (Array_global.index global) ()
-  | Pushes (Some_held (Local_held _)) | Passes { callee = _; slot = _; held = Some_held (Local_held _) } -> ()
+let array_key frame (Some_held held) =
+  match held with Global_held global -> Global_array (Array_global.index global) | Local_held local -> Frame_array (frame, array_local_slot local)
 
 let fixed_lengths ({ functions = _; main } as checked) =
-  let { in_functions; in_main } = Walk_program_to_list_each_array_a_push_or_an_argument_reaches.walk checked in
-  let pushed = parameters_pushed in_functions in
-  let changed = Hashtbl.create 16 in
-  List.iter (pushed_global pushed changed) in_main;
-  List.iter (fun (_, reaches) -> List.iter (pushed_global pushed changed) reaches) in_functions;
+  let reaches = Walk_program_to_list_each_array_a_push_or_an_argument_reaches.walk checked in
+  let passed_on = Hashtbl.create 16 in
+  let pushed = Hashtbl.create 16 in
+  let rec mark key =
+    if not (Hashtbl.mem pushed key) then (
+      Hashtbl.replace pushed key ();
+      List.iter mark (Hashtbl.find_all passed_on key))
+  in
+  List.iter
+    (function
+      | frame, Passes { callee; slot; held } -> Hashtbl.add passed_on (Frame_array (Function_frame callee, slot)) (array_key frame held) | _, Pushes _ -> ())
+    reaches;
+  List.iter (function frame, Pushes held -> mark (array_key frame held) | _, Passes _ -> ()) reaches;
   List.filter_map
     (function
       | Set_array_global { global; elements } ->
-          if Hashtbl.mem changed (Array_global.index global) then None else Some (Fixed_length.make (Array_global.index global) (List.length elements))
+          let global = Array_global.index global in
+          if Hashtbl.mem pushed (Global_array global) then None else Some { global; length = List.length elements }
       | Set_global _ | Statement _ -> None)
     main
 

@@ -212,7 +212,9 @@ let define : type t. numbering -> t operation -> t =
  fun numbering operation ->
   let index = fresh numbering in
   match operation with
-  | Constant value -> Value.make index (Integer_scalar (value_integer value))
+  | Constant value ->
+      numbering.known <- Slots.add index value numbering.known;
+      Value.make index (Integer_scalar (value_integer value))
   | F64_constant _ -> Value.make index F64_scalar
   | Get var -> Value.make index (Var.scalar var)
   | Read_global global -> Value.make index (Global.scalar global)
@@ -269,23 +271,18 @@ let emit : type t. env -> defs -> t operation -> t =
  fun env defs operation ->
   let defined = define env.numbering operation in
   defs := Define (defined, operation) :: !defs;
-  (match operation with
-  | Constant value -> env.numbering.known <- Slots.add (Value.index defined) value env.numbering.known
-  | F64_constant _ | Get _ | Read_global _ | Arithmetic _ | Negate _ | Call _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _ | Choose _ | Global_header _
-  | Choose_header _ | Length _ | Elements_pointer _ | Bounds_checked _ | Known_in_bounds _ | Element_at _ | Offset _ ->
-      ());
   defined
 
 let known env value = Slots.find_opt (Value.index value) env.numbering.known
 
 let within_fixed : type k. env -> k Check.held -> integer_valued Value.t -> bool =
  fun env held index ->
-  match (held, known env index) with
-  | Check.Global_held global, Some value -> (
-      match Slots.find_opt (Check.Array_global.index global) env.fixed with
-      | Some length -> Int64.unsigned_compare (value_bits value) (Int64.of_int length) < 0
-      | None -> false)
-  | Check.Global_held _, None | Check.Local_held _, (Some _ | None) -> false
+  match held with
+  | Check.Local_held _ -> false
+  | Check.Global_held global -> (
+      match (known env index, Slots.find_opt (Check.Array_global.index global) env.fixed) with
+      | Some value, Some length -> Int64.unsigned_compare (value_bits value) (Int64.of_int length) < 0
+      | None, _ | Some _, None -> false)
 
 let nested env = { env with checked = { passed = env.checked.passed } }
 
@@ -671,7 +668,7 @@ let main fixed tops =
 
 let program ~hoisting inlined =
   let ({ Check.functions; main = tops } as checked) = Check.Inlined.program inlined in
-  let fixed = List.fold_left (fun found fixed -> Slots.add (Check.Fixed_length.global fixed) (Check.Fixed_length.length fixed) found) Slots.empty (Check.fixed_lengths checked) in
+  let fixed = List.fold_left (fun found { Check.global; length } -> Slots.add global length found) Slots.empty (Check.fixed_lengths checked) in
   {
     functions = List.map (func hoisting fixed) functions;
     main = main fixed tops;

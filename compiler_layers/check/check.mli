@@ -197,14 +197,9 @@ val function_index : func -> int
 val function_parameters : func -> parameter list
 val function_body_lengths : func -> body_lengths
 
-module Fixed_length : sig
-  type t
+type fixed_length = private { global : int; length : int }
 
-  val global : t -> int
-  val length : t -> int
-end
-
-val fixed_lengths : checked -> Fixed_length.t list
+val fixed_lengths : checked -> fixed_length list
 val function_locals : func -> int
 val function_most_indexed : func -> int
 type parsed = { library : Parse.program; program : Parse.program }
