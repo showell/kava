@@ -137,6 +137,13 @@ end
 local build = kava_build(WHO)
 ok("the build, warnings as errors (" .. build.ms .. " ms)")
 
+local unit_tests = run({real("opam:bin") .. "/dune", "test", "--root", "."}, {timeout_ms = 300000, tail = 40, env = {PATH = real("opam:bin") .. ":/usr/bin:/bin", OPAM_SWITCH_PREFIX = real("opam:.")}, want = "gate: the opam switch's dune, running the OCaml unit tests"})
+if unit_tests.ended ~= "exit" or unit_tests.code ~= 0 then
+  print(unit_tests.out)
+  gate_fail("the OCaml unit tests failed (dune test)")
+end
+ok("the OCaml unit tests (dune test)")
+
 const OCAML_SOURCES = {"compiler_layers/**/*.ml*", "compiler_driver/*.ml*", "command_line_tools/*.ml*", "browser_based_playground/*.ml*", "pascal_backend/**/*.ml*"}
 
 for pattern in OCAML_SOURCES do

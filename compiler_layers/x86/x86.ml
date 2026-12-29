@@ -1802,9 +1802,25 @@ let instruction (i : machine) =
   in
   (Buffer.contents b, target)
 
+module Erratum = struct
+  let line = 32
+  let touches at length = at / line <> (at + length - 1) / line || (at + length) mod line = 0
+  let wrapped n = ((n mod line) + line) mod line
+
+  let shift ~top units =
+    let forbidden = Array.make line false in
+    List.iter
+      (fun (offset, length) ->
+        for k = 0 to min length line - 1 do
+          forbidden.(wrapped (line - 1 - k - top - offset)) <- true
+        done)
+      units;
+    let rec first s = if s >= line then None else if forbidden.(s) then first (s + 1) else Some s in
+    first 0
+end
+
 let base = 0x400000
 let page = 0x1000
-let erratum_line = 32
 
 let nop_table =
   [| "\x90"; "\x66\x90"; "\x0f\x1f\x00"; "\x0f\x1f\x40\x00"; "\x0f\x1f\x44\x00\x00"; "\x66\x0f\x1f\x44\x00\x00"; "\x0f\x1f\x80\x00\x00\x00\x00";
@@ -1833,39 +1849,73 @@ type piece = Instruction of encoded | Padding of string
 
 let piece_bytes = function Instruction { bytes; label = _; flow = _; target = _ } | Padding bytes -> bytes
 let transfers i = match i.flow with Transfers -> true | Sets_fusible_flags | Falls_through -> false
-let touches_line at length = at / erratum_line <> (at + length - 1) / erratum_line || (at + length) mod erratum_line = 0
+
+type loops_found = { in_loop : bool array; closed_at : int option array }
 
 let looped instructions =
-  let found = Array.make (Array.length instructions) false in
+  let n = Array.length instructions in
+  let in_loop = Array.make n false and closed_at = Array.make n None in
   let labels = Hashtbl.create 16 in
   Array.iteri
     (fun k { label; target; flow = _; bytes = _ } ->
       Option.iter (fun l -> Hashtbl.replace labels l k) label;
       match target with
-      | Some (Inner l) -> Option.iter (fun top -> for i = top to k do found.(i) <- true done) (Hashtbl.find_opt labels l)
+      | Some (Inner l) ->
+          Option.iter
+            (fun top ->
+              for i = top to k do
+                in_loop.(i) <- true
+              done;
+              closed_at.(top) <- Some k)
+            (Hashtbl.find_opt labels l)
       | Some (Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) | None -> ())
     instructions;
-  found
+  { in_loop; closed_at }
 
 let jumps_off_lines code_at blocks =
-  let rec placed in_loop at k pieces = function
-    | [] -> (at, List.rev pieces)
-    | first :: rest ->
-        let unit, rest =
-          match (first.flow, rest) with
-          | Sets_fusible_flags, second :: after when transfers second -> ([ first; second ], after)
-          | (Sets_fusible_flags | Transfers | Falls_through), _ -> ([ first ], rest)
-        in
-        let length = List.fold_left (fun total i -> total + String.length i.bytes) 0 unit in
-        let padding = if in_loop.(k) && List.exists transfers unit && touches_line (code_at + at) length then erratum_line - ((code_at + at) mod erratum_line) else 0 in
-        let pieces = if padding > 0 then Padding (nops padding) :: pieces else pieces in
-        placed in_loop (at + padding + length) (k + List.length unit) (List.rev_append (List.map (fun i -> Instruction i) unit) pieces) rest
+  let block_placed at instructions =
+    let instructions = Array.of_list instructions in
+    let n = Array.length instructions in
+    let { in_loop; closed_at } = looped instructions in
+    let unit_length k =
+      match instructions.(k).flow with
+      | Sets_fusible_flags when k + 1 < n && transfers instructions.(k + 1) -> 2
+      | Sets_fusible_flags | Transfers | Falls_through -> 1
+    in
+    let unit k = List.init (unit_length k) (fun i -> instructions.(k + i)) in
+    let length k = List.fold_left (fun total i -> total + String.length i.bytes) 0 (unit k) in
+    let padding at k = if in_loop.(k) && List.exists transfers (unit k) && Erratum.touches (code_at + at) (length k) then Erratum.line - ((code_at + at) mod Erratum.line) else 0 in
+    let innermost k last =
+      let rec none j = j > last || (Option.is_none closed_at.(j) && none (j + 1)) in
+      none (k + 1)
+    in
+    let rec jump_units last offset k =
+      if k > last then []
+      else
+        let rest = jump_units last (offset + length k) (k + unit_length k) in
+        if List.exists transfers (unit k) then (offset, length k) :: rest else rest
+    in
+    let shift at k =
+      match closed_at.(k) with
+      | Some last when innermost k last -> Option.value ~default:0 (Erratum.shift ~top:(code_at + at) (jump_units last 0 k))
+      | Some _ | None -> 0
+    in
+    let rec placed at k pieces =
+      if k >= n then (at, List.rev pieces)
+      else
+        let s = shift at k in
+        let at, pieces = if s > 0 then (at + s, Padding (nops s) :: pieces) else (at, pieces) in
+        let p = padding at k in
+        let pieces = if p > 0 then Padding (nops p) :: pieces else pieces in
+        placed (at + p + length k) (k + unit_length k) (List.rev_append (List.map (fun i -> Instruction i) (unit k)) pieces)
+    in
+    placed at 0 []
   in
   List.rev
     (snd
        (List.fold_left
           (fun (at, placed_blocks) (entry, instructions) ->
-            let at, pieces = placed (looped (Array.of_list instructions)) at 0 [] instructions in
+            let at, pieces = block_placed at instructions in
             (at, (entry, pieces) :: placed_blocks))
           (0, []) blocks))
 

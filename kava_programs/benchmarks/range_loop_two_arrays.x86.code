@@ -1,4 +1,4 @@
-sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every byte of the executable; objdump reads its messages as instructions too
+sha256 d785629e947873e9738d9f07c8a10e9928f9e7bfd6ea7037f7505a41fb164c68, every byte of the executable; objdump reads its messages as instructions too
   4000b0:	mov    rbp,rsp
   4000b3:	sub    rsp,0x0
   4000b7:	xor    ebx,ebx
@@ -27,57 +27,56 @@ sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every b
   400135:	mov    QWORD PTR [r9+0x10],r10
   400139:	mov    QWORD PTR [rip+0xf10],r8        # 0x401050
   400140:	mov    r8d,0x1
-  400146:	cmp    r8,0x3e8
-  40014d:	jge    0x40019a
-  400153:	lea    r9,[rip+0xebe]        # 0x401018
-  40015a:	mov    rax,r8
-  40015d:	mov    rdx,r9
-  400160:	call   0x400692
-  400165:	mov    r9,r8
-  400168:	add    r9,0x1
-  40016c:	jo     0x4004c3
-  400172:	lea    r10,[rip+0xebf]        # 0x401038
-  400179:	mov    rax,r9
-  40017c:	mov    rdx,r10
-  40017f:	nop
+  400146:	nop
+  400147:	cmp    r8,0x3e8
+  40014e:	jge    0x40019a
+  400154:	lea    r9,[rip+0xebd]        # 0x401018
+  40015b:	mov    rax,r8
+  40015e:	mov    rdx,r9
+  400161:	call   0x400692
+  400166:	mov    r9,r8
+  400169:	add    r9,0x1
+  40016d:	jo     0x4004c3
+  400173:	lea    r10,[rip+0xebe]        # 0x401038
+  40017a:	mov    rax,r9
+  40017d:	mov    rdx,r10
   400180:	call   0x400692
   400185:	mov    r9,r8
   400188:	add    r9,0x1
   40018c:	jo     0x4004c3
   400192:	mov    r8,r9
-  400195:	jmp    0x400146
+  400195:	jmp    0x400147
   40019a:	mov    r8d,0x0
-  4001a0:	cmp    r8,0x3
-  4001a4:	jge    0x4001de
-  4001aa:	lea    r9,[rip+0xe67]        # 0x401018
-  4001b1:	lea    r10,[rip+0xe80]        # 0x401038
-  4001b8:	push   r9
-  4001ba:	push   r10
-  4001bc:	nop    DWORD PTR [rax+0x0]
+  4001a0:	nop    DWORD PTR [rax+0x0]
+  4001a4:	cmp    r8,0x3
+  4001a8:	jge    0x4001de
+  4001ae:	lea    r9,[rip+0xe63]        # 0x401018
+  4001b5:	lea    r10,[rip+0xe7c]        # 0x401038
+  4001bc:	push   r9
+  4001be:	push   r10
   4001c0:	call   0x400710
   4001c5:	add    rsp,0x10
   4001c9:	mov    r9,r8
   4001cc:	add    r9,0x1
   4001d0:	jo     0x4004c3
   4001d6:	mov    r8,r9
-  4001d9:	jmp    0x4001a0
+  4001d9:	jmp    0x4001a4
   4001de:	mov    r8d,0x0
   4001e4:	mov    r9d,0x0
   4001ea:	lea    r10,[rip+0xe27]        # 0x401018
   4001f1:	mov    r12,QWORD PTR [r10]
   4001f4:	lea    r10,[rip+0xe1d]        # 0x401018
   4001fb:	mov    r13,QWORD PTR [r10+0x10]
-  4001ff:	nop
-  400200:	cmp    r9,r12
-  400203:	jge    0x400228
-  400209:	mov    r10,QWORD PTR [r13+r9*8+0x0]
-  40020e:	mov    r14,r8
-  400211:	add    r14,r10
-  400214:	jo     0x4004c3
-  40021a:	mov    r8,r14
-  40021d:	nop    DWORD PTR [rax]
+  4001ff:	nop    DWORD PTR [rax+0x0]
+  400203:	cmp    r9,r12
+  400206:	jge    0x400228
+  40020c:	mov    r10,QWORD PTR [r13+r9*8+0x0]
+  400211:	mov    r14,r8
+  400214:	add    r14,r10
+  400217:	jo     0x4004c3
+  40021d:	mov    r8,r14
   400220:	inc    r9
-  400223:	jmp    0x4001ff
+  400223:	jmp    0x400203
   400228:	mov    rax,r8
   40022b:	call   0x40023c
   400230:	mov    eax,0x3c
@@ -90,9 +89,9 @@ sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every b
   40024d:	mov    BYTE PTR [rsi],dl
   40024f:	mov    rdi,rax
   400252:	mov    ecx,0xa
-  400257:	cqo
-  400259:	idiv   rcx
-  40025c:	nop    DWORD PTR [rax+0x0]
+  400257:	nop    DWORD PTR [rax+0x0]
+  40025b:	cqo
+  40025d:	idiv   rcx
   400260:	test   rdx,rdx
   400263:	jns    0x40026c
   400269:	neg    rdx
@@ -100,7 +99,7 @@ sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every b
   400270:	dec    rsi
   400273:	mov    BYTE PTR [rsi],dl
   400275:	test   rax,rax
-  400278:	jne    0x400257
+  400278:	jne    0x40025b
   40027e:	test   rdi,rdi
   400281:	jns    0x400291
   400287:	dec    rsi
@@ -137,17 +136,17 @@ sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every b
   4002f6:	lea    rsi,[rsp+0x20]
   4002fb:	mov    rdi,rax
   4002fe:	mov    ecx,0xa
-  400303:	cqo
-  400305:	idiv   rcx
-  400308:	test   rdx,rdx
-  40030b:	jns    0x400314
-  400311:	neg    rdx
-  400314:	add    rdx,0x30
-  400318:	dec    rsi
-  40031b:	mov    BYTE PTR [rsi],dl
-  40031d:	nop    DWORD PTR [rax]
+  400303:	nop    DWORD PTR [rax]
+  400306:	cqo
+  400308:	idiv   rcx
+  40030b:	test   rdx,rdx
+  40030e:	jns    0x400317
+  400314:	neg    rdx
+  400317:	add    rdx,0x30
+  40031b:	dec    rsi
+  40031e:	mov    BYTE PTR [rsi],dl
   400320:	test   rax,rax
-  400323:	jne    0x400303
+  400323:	jne    0x400306
   400329:	test   rdi,rdi
   40032c:	jns    0x40033c
   400332:	dec    rsi
@@ -181,17 +180,17 @@ sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every b
   400397:	lea    rsi,[rsp+0x20]
   40039c:	mov    rdi,rax
   40039f:	mov    ecx,0xa
-  4003a4:	cqo
-  4003a6:	idiv   rcx
-  4003a9:	test   rdx,rdx
-  4003ac:	jns    0x4003b5
-  4003b2:	neg    rdx
-  4003b5:	add    rdx,0x30
-  4003b9:	dec    rsi
-  4003bc:	mov    BYTE PTR [rsi],dl
-  4003be:	xchg   ax,ax
+  4003a4:	xchg   ax,ax
+  4003a6:	cqo
+  4003a8:	idiv   rcx
+  4003ab:	test   rdx,rdx
+  4003ae:	jns    0x4003b7
+  4003b4:	neg    rdx
+  4003b7:	add    rdx,0x30
+  4003bb:	dec    rsi
+  4003be:	mov    BYTE PTR [rsi],dl
   4003c0:	test   rax,rax
-  4003c3:	jne    0x4003a4
+  4003c3:	jne    0x4003a6
   4003c9:	test   rdi,rdi
   4003cc:	jns    0x4003dc
   4003d2:	dec    rsi
@@ -431,30 +430,30 @@ sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every b
   40075a:	cmp    r14,r12
   40075d:	jl     0x40079b
   400763:	mov    r14d,0x0
-  400769:	cmp    r14,r12
-  40076c:	jge    0x400796
-  400772:	mov    r15,QWORD PTR [r8+r14*8]
-  400776:	mov    r10,QWORD PTR [r13+r14*8+0x0]
-  40077b:	nop    DWORD PTR [rax+rax*1+0x0]
+  400769:	nop    DWORD PTR [rax+rax*1+0x0]
+  40076e:	cmp    r14,r12
+  400771:	jge    0x400796
+  400777:	mov    r15,QWORD PTR [r8+r14*8]
+  40077b:	mov    r10,QWORD PTR [r13+r14*8+0x0]
   400780:	sub    r15,r10
   400783:	jo     0x4004c3
   400789:	mov    QWORD PTR [r13+r14*8+0x0],r15
   40078e:	inc    r14
-  400791:	jmp    0x400769
+  400791:	jmp    0x40076e
   400796:	jmp    0x4007d6
   40079b:	mov    r10d,0x0
-  4007a1:	cmp    r10,r12
-  4007a4:	jge    0x4007d6
-  4007aa:	cmp    r10,QWORD PTR [r9]
-  4007ad:	jae    0x40052f
-  4007b3:	mov    r14,QWORD PTR [r8+r10*8]
-  4007b7:	mov    r15,QWORD PTR [r13+r10*8+0x0]
-  4007bc:	nop    DWORD PTR [rax+0x0]
+  4007a1:	nop    DWORD PTR [rax+0x0]
+  4007a5:	cmp    r10,r12
+  4007a8:	jge    0x4007d6
+  4007ae:	cmp    r10,QWORD PTR [r9]
+  4007b1:	jae    0x40052f
+  4007b7:	mov    r14,QWORD PTR [r8+r10*8]
+  4007bb:	mov    r15,QWORD PTR [r13+r10*8+0x0]
   4007c0:	sub    r14,r15
   4007c3:	jo     0x4004c3
   4007c9:	mov    QWORD PTR [r13+r10*8+0x0],r14
   4007ce:	inc    r10
-  4007d1:	jmp    0x4007a1
+  4007d1:	jmp    0x4007a5
   4007d6:	dec    rbx
   4007d9:	mov    r8,QWORD PTR [rbp-0x8]
   4007dd:	mov    r9,QWORD PTR [rbp-0x10]
@@ -651,16 +650,16 @@ sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every b
   400aec:	mov    rax,QWORD PTR [rsp+rdi*8]
   400af0:	mov    QWORD PTR [rsp+0x648],rsi
   400af8:	add    rsi,0x9
-  400afc:	dec    rsi
-  400aff:	xor    edx,edx
-  400b01:	mov    ecx,0xa
-  400b06:	div    rcx
-  400b09:	add    rdx,0x30
-  400b0d:	mov    BYTE PTR [rsi],dl
-  400b0f:	mov    rcx,QWORD PTR [rsp+0x648]
-  400b17:	nop    WORD PTR [rax+rax*1+0x0]
+  400afc:	nop    WORD PTR [rax+rax*1+0x0]
+  400b05:	dec    rsi
+  400b08:	xor    edx,edx
+  400b0a:	mov    ecx,0xa
+  400b0f:	div    rcx
+  400b12:	add    rdx,0x30
+  400b16:	mov    BYTE PTR [rsi],dl
+  400b18:	mov    rcx,QWORD PTR [rsp+0x648]
   400b20:	cmp    rsi,rcx
-  400b23:	jne    0x400afc
+  400b23:	jne    0x400b05
   400b29:	add    rsi,0x9
   400b2d:	jmp    0x400adf
   400b32:	mov    QWORD PTR [rsp+0x630],rsi
@@ -671,12 +670,12 @@ sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every b
   400b49:	dec    rcx
   400b4c:	jne    0x400b44
   400b52:	lea    rsi,[rsp+0x2d1]
-  400b5a:	movzx  eax,BYTE PTR [rsi]
-  400b5d:	nop    DWORD PTR [rax]
+  400b5a:	nop    DWORD PTR [rax]
+  400b5d:	movzx  eax,BYTE PTR [rsi]
   400b60:	cmp    rax,0x30
   400b64:	jne    0x400b72
   400b6a:	inc    rsi
-  400b6d:	jmp    0x400b5a
+  400b6d:	jmp    0x400b5d
   400b72:	movzx  eax,BYTE PTR [rsi+0x11]
   400b76:	cmp    rax,0x35
   400b7a:	jb     0x400bfb
@@ -693,7 +692,7 @@ sha256 49ce8b79b4b088035a9425e6b63134f7ee682e82c24ae401f1d7b382c0f8ed38, every b
   400bac:	cmp    rax,0x30
   400bb0:	jne    0x400bc7
   400bb6:	inc    rcx
-  400bb9:	jmp    0x400b9d
+  400bb9:	jmp    0x400ba0
   400bbe:	test   rdi,rdi
   400bc1:	je     0x400bfb
   400bc7:	mov    rcx,rsi
