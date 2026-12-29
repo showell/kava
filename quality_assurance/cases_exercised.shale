@@ -1,12 +1,13 @@
 -- quality_assurance/cases_exercised.shale: the one gate's checks that every
--- refusal, trap, builtin and VM opcode is exercised by some program, run by the gate
+-- refusal, trap, builtin, VM opcode and Lower constructor is exercised by
+-- some program, run by the gate
 -- (quality_assurance/gate.shale, whose header says what each check holds and
 -- how) after it has written each program's VM code, named by kvm=:
 --
---   shale quality_assurance/cases_exercised.shale kvm=_build/gate/a.kvm,_build/gate/b.kvm
+--   shale quality_assurance/cases_exercised.shale kvm=_build/gate/a.kvm,_build/gate/b.kvm tests=kava_programs/test_programs/a.kava
 --
 -- A run of its own, so OCaml's trees fill this arena and not the gate's.
--- budget: arena_bytes=134217728 steps=4000000
+-- budget: arena_bytes=134217728 steps=8000000
 
 const WHO = "cases_exercised.shale"
 
@@ -29,6 +30,15 @@ end
 -- The top-level items of a file's tree: its types, its values bound to a
 -- name, by the node of each one's expression, and those of them that are a
 -- `function` of cases, each by name.
+-- A binding's pattern or expression with its type annotation set aside:
+-- `let f : type t. ... = function ...` wraps the name in Ppat_constraint
+-- and the function in Pexp_newtype and Pexp_constraint.
+function unannotated(nodes, k)
+  local j = k
+  while nodes[j].kind == "Ppat_constraint" or nodes[j].kind == "Pexp_newtype" or nodes[j].kind == "Pexp_constraint" do j = nodes[j].kids[1] end
+  return j
+end
+
 function top_items(nodes)
   local types = {}
   local values = {}
@@ -37,9 +47,11 @@ function top_items(nodes)
     for k in nodes[item].kids do
       local n = nodes[k]
       if n.kind == "type_declaration" then push_at(types, n.name, k) end
-      if n.kind == "value_binding" and #n.kids == 2 and nodes[n.kids[1]].kind == "Ppat_var" then
-        push_at(values, nodes[n.kids[1]].name, n.kids[2])
-        if nodes[n.kids[2]].kind == "Pexp_function" then push_at(functions, nodes[n.kids[1]].name, n.kids[2]) end
+      if n.kind == "value_binding" and #n.kids == 2 and nodes[unannotated(nodes, n.kids[1])].kind == "Ppat_var" then
+        local name = nodes[unannotated(nodes, n.kids[1])].name
+        local body = unannotated(nodes, n.kids[2])
+        push_at(values, name, body)
+        if nodes[body].kind == "Pexp_function" then push_at(functions, name, body) end
       end
     end
   end
@@ -292,6 +304,21 @@ function vm_opcodes()
   return {opcodes = opcodes, of_byte = of_byte}
 end
 
+-- lower.ml's constructors of the type type_name, each named by the function
+-- of cases name_of as its own name in a string literal, so a name written
+-- wrong fails here and not by passing silently.
+function lower_constructors(file, type_name, name_of)
+  local source_lines = split(read(file.path), "\n")
+  local cases = function_cases(file, name_of)
+  local found = type_constructors(file, type_name)
+  for c in found do
+    if not has_key(cases, c) or #cases[c] ~= 1 then gate_fail(file.path .. "'s " .. name_of .. " has no one case for " .. c) end
+    local n = file.nodes[cases[c][1]]
+    local written = sub(source_lines[n.line], n.column, n.end_column - 1)
+    if n.kind ~= "Pexp_constant" or written ~= "\"" .. c .. "\"" then gate_fail(file.path .. ":" .. n.line .. ": " .. name_of .. " gives " .. c .. " " .. written .. ", not its own name") end
+  end
+  return found
+end
 
 const KVM = arg("kvm", "")
 if KVM == "" then gate_fail("kvm= names the VM code the gate wrote, comma-separated") end
@@ -313,3 +340,24 @@ for o in vm_ops.opcodes do
 end
 none_missing(missing_opcodes, "opcodes no program's VM code holds")
 ok("every VM opcode in some program's VM code")
+
+-- 5. Every Lower operation and statement in some test program's lowered code
+-- (Steve 12-29: only test programs count, so each one has a test stating
+-- the rule it rests on, and no benchmark stands in for it).
+const TESTS = arg("tests", "")
+if TESTS == "" then gate_fail("tests= names the test programs the gate ran, comma-separated") end
+local lower_file = ocaml_file("compiler_layers/lower/lower.ml")
+local lower_names = lower_constructors(lower_file, "operation", "operation_name")
+for c in lower_constructors(lower_file, "statement", "statement_name") do push(lower_names, c) end
+local operations_argv = {"_build/default/command_line_tools/kava.exe", "operations"}
+for p in split(TESTS, ",") do push(operations_argv, p) end
+local operations = run(operations_argv, {timeout_ms = 120000, whole = 4000, want = "cases_exercised: the kava compiler the build just made, listing the Lower constructors the test programs lower to"})
+if operations.ended ~= "exit" or operations.code ~= 0 then gate_fail("kava operations: " .. operations.out) end
+local held_lower = {}
+for line in lines(operations.out) do held_lower[line] = true end
+local missing_lower = {}
+for c in lower_names do
+  if not has_key(held_lower, c) then push(missing_lower, "compiler_layers/lower/lower.ml: " .. c) end
+end
+none_missing(missing_lower, "Lower constructors no test program's lowered code holds")
+ok("every Lower operation and statement in some test program's lowered code")

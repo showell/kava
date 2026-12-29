@@ -88,6 +88,12 @@
 --    ('\NNN'), names the opcode of each byte. An opcode in a branch no run
 --    takes counts as held: the check is of the code each program lowers to,
 --    not a trace of its run.
+-- 5. Every Lower operation and statement is in some test program's lowered
+--    code: `kava operations` lowers each test program as wasm and as x86 do
+--    and prints each constructor it holds, by lower.ml's operation_name and
+--    statement_name, which the check holds to the constructors' own names.
+--    Benchmarks don't count (Steve 12-29): each constructor needs a test
+--    stating the rule it rests on. Held in the code, as in 4, not a trace.
 
 use("./programs.shale")
 
@@ -272,6 +278,7 @@ function held(what, r, code, wanted)
 end
 
 local vm_codes = {}
+local tests = {}
 for stem in programs do
   local source = stem .. ".kava"
   if has_key(have, stem .. ".tokens") then
@@ -291,6 +298,7 @@ for stem in programs do
     local code = expected.code
     local vm = OUT .. "/" .. name .. ".kvm"
     push(vm_codes, vm)
+    if starts_with(stem, "kava_programs/test_programs/") then push(tests, source) end
     local wasm = OUT .. "/" .. name .. ".wasm"
     local x86 = OUT .. "/" .. name .. ".x86"
     held(source .. " to vm", kava({"vm", source, vm}), 0, "")
@@ -312,11 +320,11 @@ end
 ok("every program held to its oracles on vm, wasm, x86 and the playground page, its Pascal button held to kava_pascal")
 if #keys(REFREEZE) == 0 then ok("each benchmark's wasm and x86 held to its frozen code") end
 
-local exercised_argv = {"shale", "quality_assurance/cases_exercised.shale", "kvm=" .. join(vm_codes, ",")}
-local exercised = run(exercised_argv, {timeout_ms = 60000, tail = 40, want = "gate: every refusal, trap, builtin and VM opcode exercised, in a run with its own arena for OCaml's trees"})
+local exercised_argv = {"shale", "quality_assurance/cases_exercised.shale", "kvm=" .. join(vm_codes, ","), "tests=" .. join(tests, ",")}
+local exercised = run(exercised_argv, {timeout_ms = 60000, tail = 40, want = "gate: every refusal, trap, builtin, VM opcode and Lower constructor exercised, in a run with its own arena for OCaml's trees"})
 if exercised.ended ~= "exit" or exercised.code ~= 0 then
   print(exercised.out)
-  gate_fail("some refusal, trap, builtin or VM opcode is exercised by no program (named above)")
+  gate_fail("some refusal, trap, builtin, VM opcode or Lower constructor is exercised by no program (named above)")
 end
 for line in lines(exercised.out) do
   if starts_with(line, "ok   ") then print(line) end

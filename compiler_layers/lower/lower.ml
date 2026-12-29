@@ -728,3 +728,74 @@ let program ~hoisting inlined =
     globals = Check.main_globals checked;
     arrays = Check.main_arrays checked;
   }
+
+let operation_name : type t. t operation -> string = function
+  | Constant _ -> "Constant"
+  | F64_constant _ -> "F64_constant"
+  | Get _ -> "Get"
+  | Read_global _ -> "Read_global"
+  | Arithmetic _ -> "Arithmetic"
+  | Negate _ -> "Negate"
+  | Call _ -> "Call"
+  | Sqrt _ -> "Sqrt"
+  | To_f64 _ -> "To_f64"
+  | Widened _ -> "Widened"
+  | Rounded_to_i64 _ -> "Rounded_to_i64"
+  | Choose _ -> "Choose"
+  | Global_header _ -> "Global_header"
+  | Choose_header _ -> "Choose_header"
+  | Length _ -> "Length"
+  | Elements_pointer _ -> "Elements_pointer"
+  | Fixed_elements _ -> "Fixed_elements"
+  | Bounds_checked _ -> "Bounds_checked"
+  | Known_in_bounds _ -> "Known_in_bounds"
+  | Element_at _ -> "Element_at"
+  | Offset _ -> "Offset"
+
+let statement_name : type r. r statement -> string = function
+  | Compute _ -> "Compute"
+  | Set _ -> "Set"
+  | Set_element _ -> "Set_element"
+  | Push _ -> "Push"
+  | Print _ -> "Print"
+  | Draw_line _ -> "Draw_line"
+  | Expect _ -> "Expect"
+  | Run _ -> "Run"
+  | If _ -> "If"
+  | While _ -> "While"
+  | Range _ -> "Range"
+  | Return _ -> "Return"
+
+let rec definitions_named found definitions = List.fold_left definition_named found definitions
+
+and definition_named found (Define (_, operation)) =
+  let found = operation_name operation :: found in
+  match operation with
+  | Choose { condition = _; chosen; otherwise } -> definitions_named (definitions_named found chosen.computed) otherwise.computed
+  | Choose_header { condition = _; chosen; otherwise } -> definitions_named (definitions_named found chosen.computed) otherwise.computed
+  | Constant _ | F64_constant _ | Get _ | Read_global _ | Arithmetic _ | Negate _ | Call _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _
+  | Global_header _ | Length _ | Elements_pointer _ | Fixed_elements _ | Bounds_checked _ | Known_in_bounds _ | Element_at _ | Offset _ ->
+      found
+
+let rec statements_named : type r. string list -> r statement list -> string list = fun found statements -> List.fold_left statement_named found statements
+
+and statement_named : type r. string list -> r statement -> string list =
+ fun found s ->
+  let found = statement_name s :: found in
+  match s with
+  | Compute d -> definition_named found d
+  | If { condition = _; chosen; otherwise } -> statements_named (statements_named found chosen) otherwise
+  | While { computed; condition = _; body } -> statements_named (definitions_named found computed) body
+  | Range { counter = _; lo = _; hi = _; proved = _; body } -> statements_named found body
+  | Set _ | Set_element _ | Push _ | Print _ | Draw_line _ | Expect _ | Run _ | Return _ -> found
+
+let constructors_held { functions; main; messages = _; globals = _; arrays = _ } =
+  let in_function found = function
+    | Valued { id = _; parameters = _; body } -> statements_named found body
+    | Void { id = _; parameters = _; body } -> statements_named found body
+  in
+  let in_top found = function
+    | Main_statement s -> statement_named found s
+    | Set_global _ | Set_array_global _ -> found
+  in
+  List.sort_uniq compare (List.fold_left in_top (List.fold_left in_function [] functions) main)

@@ -19,10 +19,17 @@ let compile target source =
   let lowered hoisting = Lower.program ~hoisting (Check.inlined checked) in
   match target with Vm -> Vm.run checked | Wasm -> Wasm.run (lowered Wasm.hoisting) | X86 -> X86.run (lowered X86.hoisting)
 
+let operations paths =
+  let held path =
+    let inlined = Check.inlined (checked (read path)) in
+    Lower.constructors_held (Lower.program ~hoisting:Wasm.hoisting inlined) @ Lower.constructors_held (Lower.program ~hoisting:X86.hoisting inlined)
+  in
+  List.iter print_endline (List.sort_uniq compare (List.concat_map held paths))
+
 let permissions = function Vm | Wasm -> 0o644 | X86 -> 0o755
 
 let usage () =
-  prerr_string "usage: kava tokens FILE | kava (vm|wasm|x86) FILE OUT\n";
+  prerr_string "usage: kava tokens FILE | kava operations FILE... | kava (vm|wasm|x86) FILE OUT\n";
   exit Driver.usage_status
 
 let () =
@@ -35,6 +42,7 @@ let () =
             (fun { Lex.kind; at = { Lex.line; column } } ->
               Printf.printf "%d:%d %s\n" line column (Lex.text kind))
             tokens)
+  | _ :: "operations" :: (_ :: _ as paths) -> operations paths
   | [ _; name; path; out ] -> (
       match target name with
       | None -> usage ()

@@ -50,7 +50,8 @@ targets: x86-64 executables, wasm, and kava's own VM, with Pascal a fourth
   thing it holds. `programs.shale` is what it shares with Pascal's gate: the
   build, which programs there are and what each is held to.
   `cases_exercised.shale`, which the gate runs, holds that every refusal,
-  trap, builtin and VM opcode is exercised by some program, and
+  trap, builtin and VM opcode is exercised by some program, and every
+  Lower operation and statement by some test program, and
   `ocaml_values_used.shale`, which it runs too, that every OCaml value is
   used. And
   `brief.shale`, which assembles a delegated agent's brief: a column's

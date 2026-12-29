@@ -127,3 +127,4 @@ val constant_given : 'k Value.t giving -> Int64.t option
 type hoisting = Per_range | Function_wide
 
 val program : hoisting:hoisting -> Check.Inlined.t -> program
+val constructors_held : program -> string list
