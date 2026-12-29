@@ -9,8 +9,10 @@
 -- which run_rocco_race.shale races; race_contestant picks one contestant of
 -- either race, which hot_loop.shale, loop_cycles.shale and
 -- routine_costs.shale measure; timed_runs times contestants and gives each
--- one's median, which both races record with perf_record; and perf_median is
--- the median of a list of times.
+-- one's wall times, timed_walls; and perf_median is the median of a list of
+-- times. It is also the bar's one writer, perf_record, and settled_record,
+-- which settles a race's figure for code that changed before the bar takes
+-- it (both below, by their own comments).
 --
 -- kava's is kava_programs/benchmarks/fibonacci_bignum.kava, its one copy, with
 -- its steps(lo, hi, 999) given N - 1 steps (Steve 12-27), compiled
@@ -183,11 +185,11 @@ end
 -- Each of contestants run runs times, one after the other, each run timed on
 -- CPU 1 under the timing lock, the first line it prints held to wanted, the
 -- race's oracle, which what names; each run is printed, and the answer maps
--- each contestant's name to its median wall time in ms. A mismatch names the
--- oracle, never its value, which can be far too long to print (F(740000) has
--- 154651 digits). Wall time on this box is a sanity check, not a measure:
--- TOOLS.md says what to trust.
-function timed_runs(who, contestants, runs, what, wanted)
+-- each contestant's name to its list of wall times in ms. A mismatch names
+-- the oracle, never its value, which can be far too long to print (F(740000)
+-- has 154651 digits). Wall time on this box is a sanity check, not a
+-- measure: TOOLS.md says what to trust.
+function timed_walls(who, contestants, runs, what, wanted)
   local walls = {}
   for c in contestants do walls[c.name] = {} end
   for round = 1, runs do
@@ -201,10 +203,174 @@ function timed_runs(who, contestants, runs, what, wanted)
       push(walls[c.name], r.ms)
     end
   end
-  local medians = {}
-  for c in contestants do
-    medians[c.name] = perf_median(walls[c.name])
-    print(c.name .. ": median " .. medians[c.name] .. " ms wall over " .. runs .. " run(s)")
+  return walls
+end
+
+-- The bar's one writer. perf_record(tool, who, n, image, figures) sets each
+-- figure in benchmark_tools/perf_bar.tsv, one line per tool, contestant, n and
+-- figure, n the size the tool ran (F(n) for the fib race's tools, ROUNDS, the
+-- frames run, for the rocco race, the arrays' length for
+-- time_range_loop_two_arrays.shale), image the file the contestant's code is
+-- in (its image above): the commit (HEAD's short hash), whether the tree had
+-- changes beyond the bar itself ("clean" or "changed"), the value, and the
+-- image's sha256, its code. Only a contestant whose code changed is recorded
+-- (Steve 12-29: "only record contestants whose code changed"): a figure
+-- already there with the same code is kept, and the new measure is printed
+-- beside it, so a run of unchanged code never moves the bar by the box's
+-- noise. A figure whose code changed, or with no code recorded, is replaced,
+-- and what it was is printed beside what it is, so a regression shows at
+-- once. The code is the image alone: a new wasmtime, node or Roc with the
+-- same image is not a change. Where we lead is the bar (WORKING.md); git
+-- keeps what it was. hot_loop.shale and loop_cycles.shale call it with their
+-- exact counts, and the races through settled_record.
+
+const PERF_BAR = "benchmark_tools/perf_bar.tsv"
+const PERF_HEADER = "commit\ttree\ttool\twho\tn\tfigure\tvalue\tcode"
+
+function perf_trimmed(s)
+  local t = s
+  while #t > 0 and (sub(t, #t, #t) == "\n" or sub(t, #t, #t) == " ") do t = sub(t, 1, #t - 1) end
+  return t
+end
+
+-- The sha256 of the file a contestant's code is in.
+function perf_code(image)
+  local r = run({"sha256sum", image}, {timeout_ms = 60000, whole = 2000})
+  if r.code ~= 0 then fail("perf_record.shale: sha256sum " .. image .. ": " .. r.out) end
+  return split(r.out, " ")[1]
+end
+
+function perf_record(tool, who, n, image, figures)
+  local head = perf_trimmed(run({"git", "rev-parse", "--short", "HEAD"}, {timeout_ms = 10000, whole = 1000}).out)
+  local status = run({"git", "status", "--porcelain"}, {timeout_ms = 10000, whole = 100000})
+  local tree = "clean"
+  for l in lines(status.out) do
+    if perf_trimmed(l) ~= "" and find(l, PERF_BAR) == nil then tree = "changed" end
   end
-  return medians
+  local code = perf_code(image)
+  local kept = {}
+  if exists(PERF_BAR) then
+    local first = true
+    for l in lines(read(PERF_BAR)) do
+      if first then first = false elseif l ~= "" then push(kept, l) end
+    end
+  end
+  for f in figures do
+    local key = tool .. "\t" .. who .. "\t" .. n .. "\t" .. f.name
+    local line = head .. "\t" .. tree .. "\t" .. key .. "\t" .. f.value .. "\t" .. code
+    local said = nil
+    for k = 1, #kept do
+      local p = split(kept[k], "\t")
+      if p[3] .. "\t" .. p[4] .. "\t" .. p[5] .. "\t" .. p[6] == key then
+        if #p >= 8 and p[8] == code then
+          said = "measured " .. f.value .. "; kept " .. p[7] .. " at " .. p[1] .. ", its code unchanged"
+        else
+          said = f.value .. " (was " .. p[7] .. " at " .. p[1] .. ")"
+          kept[k] = line
+        end
+      end
+    end
+    if said == nil then
+      push(kept, line)
+      said = f.value .. " (new)"
+    end
+    print("bar: " .. tool .. " " .. who .. " n=" .. n .. " " .. f.name .. " " .. said)
+  end
+  local text = PERF_HEADER .. "\n"
+  for l in kept do text = text .. l .. "\n" end
+  replace(PERF_BAR, text)
+end
+
+-- A race's wall time for code that changed is settled before the bar takes
+-- it (Steve 12-29: a rerun must agree, within 10%, at most 4 medians, and
+-- nothing is recorded if none agree). settled_record takes a contestant's
+-- walls from timed_walls: if the bar holds its code already, perf_record
+-- keeps the row as ever. Otherwise it times runs more at a time until two of
+-- its medians are within SETTLE_PERCENT of each other, and records the median
+-- of every run; after SETTLE_MEDIANS medians with no two agreeing it records
+-- nothing, so the bar keeps its row for the old code and the next race tries
+-- again, and it prints the medians and CPU 1's steal since the race began,
+-- since (from cpu1_jiffies): the share of CPU 1's time the hypervisor gave
+-- other tenants, the likeliest cause of noise on this droplet (Steve 12-29:
+-- "the most likely cause will still be that this box shares CPU cycles with
+-- other DO customers").
+const SETTLE_PERCENT = 10
+const SETTLE_MEDIANS = 4
+
+-- Whether the bar holds this figure for the code in image already.
+function perf_unchanged(tool, who, n, figure, image)
+  if not exists(PERF_BAR) then return false end
+  local code = perf_code(image)
+  for l in lines(read(PERF_BAR)) do
+    local p = split(l, "\t")
+    if #p >= 8 and p[3] == tool and p[4] == who and p[5] == "" .. n and p[6] == figure and p[8] == code then return true end
+  end
+  return false
+end
+
+-- CPU 1's jiffies so far from /proc/stat, the CPU timed runs run on:
+-- {steal, total}, total its user, nice, system, idle, iowait, irq, softirq
+-- and steal.
+function cpu1_jiffies()
+  local r = run({"cat", "/proc/stat"}, {timeout_ms = 10000, whole = 200000, want = "settle: CPU 1's steal from /proc/stat, which no mount reaches"})
+  for l in lines(r.out) do
+    local f = split(l, " ")
+    if f[1] == "cpu1" then
+      local total = 0
+      for k = 2, 9 do total = total + tonumber(f[k]) end
+      return {steal = tonumber(f[9]), total = total}
+    end
+  end
+  fail("contestants.shale: /proc/stat has no cpu1 line")
+end
+
+-- Whether some two of medians are within SETTLE_PERCENT of each other.
+function medians_agree(medians)
+  for i = 1, #medians do
+    for j = i + 1, #medians do
+      local lo = medians[i]
+      local hi = medians[j]
+      if lo > hi then
+        lo = medians[j]
+        hi = medians[i]
+      end
+      if hi * 100 <= lo * (100 + SETTLE_PERCENT) then return true end
+    end
+  end
+  return false
+end
+
+-- Each number of numbers as text.
+function map_text(numbers)
+  local texts = {}
+  for x in numbers do push(texts, "" .. x) end
+  return texts
+end
+
+function settled_record(who, tool, c, n, runs, what, wanted, walls, since)
+  local figure = "median_wall_ms_" .. runs .. "_rounds"
+  local all = {}
+  for w in walls do push(all, w) end
+  if perf_unchanged(tool, c.name, n, figure, c.image) then
+    print(c.name .. ": median " .. perf_median(all) .. " ms wall over " .. #all .. " run(s)")
+    perf_record(tool, c.name, n, c.image, {{name = figure, value = "" .. perf_median(all)}})
+    return nil
+  end
+  local medians = {perf_median(walls)}
+  while not medians_agree(medians) and #medians < SETTLE_MEDIANS do
+    print(c.name .. ": new code, medians " .. join(map_text(medians), ", ") .. " ms so far: timing " .. runs .. " more")
+    local more = timed_walls(who, {c}, runs, what, wanted)[c.name]
+    for w in more do push(all, w) end
+    push(medians, perf_median(more))
+  end
+  if medians_agree(medians) then
+    print(c.name .. ": settled, medians " .. join(map_text(medians), ", ") .. " ms; median " .. perf_median(all) .. " ms wall over " .. #all .. " run(s)")
+    perf_record(tool, c.name, n, c.image, {{name = figure, value = "" .. perf_median(all)}})
+    return nil
+  end
+  local now = cpu1_jiffies()
+  local steal = "unknown"
+  if now.total > since.total then steal = "" .. ((now.steal - since.steal) * 100 // (now.total - since.total)) .. "%" end
+  print("unsettled: " .. tool .. " " .. c.name .. " n=" .. n .. ": medians " .. join(map_text(medians), ", ") .. " ms, no two within " .. SETTLE_PERCENT .. "%; the bar keeps its row. CPU 1's steal since the race began: " .. steal)
+  return nil
 end

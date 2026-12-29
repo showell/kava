@@ -7,10 +7,9 @@
 --
 -- The contestants are contestants.shale's, timed by its timed_runs, each
 -- one's F(N) line held to node BigInt's (verify_fibonacci.js, untimed), and
--- each median set in the bar by perf_record.
+-- each median settled into the bar by settled_record.
 
 use("./contestants.shale")
-use("./perf_record.shale")
 
 const WHO = "run_fib_race.shale"
 
@@ -22,7 +21,8 @@ local oracle = run({"node", "benchmark_tools/verify_fibonacci.js", "" .. n}, {ti
 if oracle.code ~= 0 then fail(WHO .. ": verify_fibonacci.js: " .. oracle.out) end
 local wanted = first_line(oracle.out)
 print("race: F(" .. n .. "), " .. #wanted .. " digits, " .. runs .. " round(s)")
-local medians = timed_runs(WHO, contestants, runs, "F(N)", wanted)
+local since = cpu1_jiffies()
+local walls = timed_walls(WHO, contestants, runs, "F(N)", wanted)
 for c in contestants do
-  perf_record("run_fib_race", c.name, n, c.image, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. medians[c.name]}})
+  settled_record(WHO, "run_fib_race", c, n, runs, "F(N)", wanted, walls[c.name], since)
 end

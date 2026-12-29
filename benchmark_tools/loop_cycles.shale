@@ -27,7 +27,6 @@
 
 use("./contestants.shale")
 use("./hot_code.shale")
-use("./perf_record.shale")
 
 const WHO_CYCLES = "loop_cycles.shale"
 const CYCLES_DIR = "_build/loop_cycles"

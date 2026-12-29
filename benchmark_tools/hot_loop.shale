@@ -20,7 +20,6 @@
 
 use("./contestants.shale")
 use("./hot_code.shale")
-use("./perf_record.shale")
 
 local SIZES = {fib = 20000, rocco = 3000}
 local program = arg("program", "fib")

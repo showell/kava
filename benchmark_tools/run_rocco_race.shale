@@ -16,7 +16,6 @@
 -- has no arguments.
 
 use("./contestants.shale")
-use("./perf_record.shale")
 
 const WHO = "run_rocco_race.shale"
 const FULL_ROUNDS = 60000
@@ -40,7 +39,8 @@ if rounds ~= FULL_ROUNDS then
 end
 print("race: rocco, " .. rounds .. " rounds, checksum " .. wanted .. " (" .. oracle_is .. "), " .. runs .. " run(s)")
 print("race: Roc reads ROUNDS, NODES and POINTS at run time; kava's are constants, since kava has no arguments")
-local medians = timed_runs(WHO, contestants, runs, "checksum", wanted)
+local since = cpu1_jiffies()
+local walls = timed_walls(WHO, contestants, runs, "checksum", wanted)
 for c in contestants do
-  perf_record("run_rocco_race", c.name, rounds, c.image, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. medians[c.name]}})
+  settled_record(WHO, "run_rocco_race", c, rounds, runs, "checksum", wanted, walls[c.name], since)
 end

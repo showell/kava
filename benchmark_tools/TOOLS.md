@@ -100,10 +100,11 @@ all the caveats."
 - **`hot_code.shale`**, the library hot_loop.shale, loop_cycles.shale and
   routine_costs.shale use: the counting under callgrind.
 - **The bar**, `perf_bar.tsv`: each figure the tools above measure, one
-  line per tool, contestant, N and figure, set by `perf_record.shale` with
-  the commit, whether the tree had changes and its code's sha256. A figure
-  is replaced only when the contestant's code changed (perf_record.shale's
-  header says how), and prints what it was, so a regression shows at once. Commit it
+  line per tool, contestant, N and figure, set by `contestants.shale`'s
+  perf_record with the commit, whether the tree had changes and its code's
+  sha256. A figure is replaced only when the contestant's code changed, and
+  a race's wall time for changed code is settled first, by reruns that must
+  agree (its settled_record); its comments say how. Commit it
   with the change it measured (WORKING.md: where we lead is the bar).
 - **`ab_time.shale`**, whether a change made a build faster: two builds of one
   contestant, `a=` and `b=` (a .wasm runs under `host=`), alternating on
