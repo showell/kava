@@ -5,7 +5,7 @@
 --   shale benchmark_tools/run_fib_race.shale n=20000      -- a quick check
 --   shale benchmark_tools/run_fib_race.shale runs=3       -- three rounds
 --
--- The contestants are contestants.shale's, timed by its timed_runs, each
+-- The contestants are contestants.shale's, timed by its timed_walls, each
 -- one's F(N) line held to node BigInt's (verify_fibonacci.js, untimed), and
 -- each median settled into the bar by settled_record.
 

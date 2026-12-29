@@ -5,8 +5,8 @@
 --   shale benchmark_tools/run_rocco_race.shale rounds=3000    -- a quick check
 --   shale benchmark_tools/run_rocco_race.shale runs=3         -- three runs each
 --
--- The contestants are contestants.shale's, timed by its timed_runs, and each
--- median set in the bar by perf_record, n the rounds. At the full size each
+-- The contestants are contestants.shale's, timed by its timed_walls, and each
+-- median settled into the bar by settled_record, n the rounds. At the full size each
 -- checksum is held to the known one, -42564921633626 (roc-js-interpreter's
 -- rocco.js and rocco.roc, checked independently); below it, the oracle is
 -- Roc's own checksum, from one untimed run of Roc's contestant before the

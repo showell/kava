@@ -1827,13 +1827,13 @@ let encode { blocks; messages; globals; arrays } =
              Option.iter (fun l -> Hashtbl.replace labels l at) label;
              at + String.length bytes)
            (Buffer.length code) pieces);
-      let locate = function
+      let rec locate = function
         | Callee callee -> Hashtbl.find starts (Entry callee)
         | Inner label -> Hashtbl.find labels label
         | Message t -> Hashtbl.find placed t
         | Global_slot (Global k) -> globals_at - headers + (8 * k)
         | Array_place k -> globals_at - headers + List.nth array_starts k
-        | Element_place { array; displacement } -> globals_at - headers + List.nth array_starts array + header_bytes + displacement
+        | Element_place { array; displacement } -> locate (Array_place array) + header_bytes + displacement
       in
       List.iter
         (fun (_, (bytes, target)) ->

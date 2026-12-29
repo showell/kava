@@ -319,7 +319,7 @@ let bounds_checked env defs held index found =
     match Arrays.find_opt array arrays with
     | Some at -> at
     | None ->
-        let at = emit env defs (Bounds_checked { index; header = found }) in
+        let at = emit env defs (Bounds_checked { index; header = Lazy.force found }) in
         env.established.checks <- Operands.add operand (Arrays.add array at arrays) env.established.checks;
         at
 
@@ -371,12 +371,22 @@ let hoisted_elements : type k. env -> k Check.held -> k Elements.t option =
       else None)
     env.hoisted
 
-let elements_of : type k. env -> defs -> k Check.held -> k Header.t option -> k Elements.t =
+let elements_behind : type k. env -> defs -> k Check.held -> k Header.t Lazy.t -> k Elements.t =
  fun env defs held found ->
-  match (hoisted_elements env held, held) with
-  | Some elements, (Check.Global_held _ | Check.Local_held _) -> elements
-  | None, Check.Global_held global when Slots.mem (Check.Array_global.index global) env.fixed -> emit env defs (Fixed_elements (array_global_of global))
-  | None, (Check.Global_held _ | Check.Local_held _) -> emit env defs (Elements_pointer (match found with Some found -> found | None -> header env defs held))
+  match hoisted_elements env held with
+  | Some elements -> elements
+  | None -> (
+      match held with
+      | Check.Global_held global when Slots.mem (Check.Array_global.index global) env.fixed -> emit env defs (Fixed_elements (array_global_of global))
+      | Check.Global_held _ | Check.Local_held _ -> emit env defs (Elements_pointer (Lazy.force found)))
+
+let elements_of env defs held = elements_behind env defs held (lazy (header env defs held))
+
+let checked_element : type k. env -> defs -> k Check.held -> integer_valued Value.t -> k Elements.t * Bounded.t =
+ fun env defs held index ->
+  let found = lazy (header env defs held) in
+  let at = bounds_checked env defs held index found in
+  (elements_behind env defs held found, at)
 
 let proved_at env proof =
   let held = Check.Proof.held proof in
@@ -420,7 +430,8 @@ let offset env operator left value =
 
 let i64_folded : integer_valued operator -> Int64.t -> Int64.t -> Int64.t option =
  fun operator a b ->
-  let signs_differ x y = Int64.compare x 0L >= 0 <> (Int64.compare y 0L >= 0) in
+  let non_negative x = Int64.compare x 0L >= 0 in
+  let signs_differ x y = non_negative x <> non_negative y in
   match operator with
   | Add ->
       let sum = Int64.add a b in
@@ -455,14 +466,11 @@ let rec operand : type k. env -> defs -> k Check.operand -> k Value.t =
       let arguments = List.map (argument env defs) arguments in
       emit env defs (Call { func = func_of func; arguments })
   | Check.Index { held; index } ->
-      let index = arithmetic env defs index in
-      let found = header env defs held in
-      let at = bounds_checked env defs held index found in
-      let elements = elements_of env defs held (Some found) in
+      let elements, at = checked_element env defs held (arithmetic env defs index) in
       emit env defs (Element_at { elements; at })
   | Check.Index_proved proof ->
       let at = proved_at env proof in
-      let elements = elements_of env defs (Check.Proof.held proof) None in
+      let elements = elements_of env defs (Check.Proof.held proof) in
       emit env defs (Element_at { elements; at })
   | Check.Length held -> emit env defs (Length (header env defs held))
   | Check.Sqrt argument -> emit env defs (Sqrt (expr env defs argument))
@@ -580,15 +588,13 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
       lowered (fun defs ->
           let index = arithmetic env defs index in
           let value = expr env defs value in
-          let found = header env defs held in
-          let at = bounds_checked env defs held index found in
-          let elements = elements_of env defs held (Some found) in
+          let elements, at = checked_element env defs held index in
           [ Set_element { elements; at; value } ])
   | Check.Assign_proved { proof; value } ->
       lowered (fun defs ->
           let value = expr env defs value in
           let at = proved_at env proof in
-          let elements = elements_of env defs (Check.Proof.held proof) None in
+          let elements = elements_of env defs (Check.Proof.held proof) in
           [ Set_element { elements; at; value } ])
   | Check.Push { held; value } ->
       lowered (fun defs ->
@@ -626,7 +632,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
         match lengths with
         | Check.Lengths_of_its_body Check.Some_length_may_change -> []
         | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) ->
-            List.map (fun (Check.Some_held held) -> Hoisted (held, elements_of env defs held None)) indexed
+            List.map (fun (Check.Some_held held) -> Hoisted (held, elements_of env defs held)) indexed
         | Check.Lengths_fixed_outside -> env.hoisted
       in
       let env = { env with hoisted } in
@@ -677,7 +683,7 @@ let func hoisting fixed f =
   let hoisted =
     match (hoisting, Check.function_body_lengths f) with
     | Function_wide, Check.Every_length_fixed indexed ->
-        List.map (fun (Check.Some_held held) -> Hoisted (held, elements_of env entry held None)) indexed
+        List.map (fun (Check.Some_held held) -> Hoisted (held, elements_of env entry held)) indexed
     | Per_range, (Check.Every_length_fixed _ | Check.Some_length_may_change) | Function_wide, Check.Some_length_may_change -> []
   in
   let env = { env with hoisted } in

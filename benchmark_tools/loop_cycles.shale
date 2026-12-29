@@ -210,11 +210,11 @@ print(row)
 if routine ~= "" then
   print("routine " .. routine .. ": no bar, its address moves with every build")
 else
-local tool = "loop_cycles"
-if program ~= "fib" then tool = "loop_cycles_" .. program end
-perf_record(tool, who, n, image, {
-  {name = "uica_cycles_lowest", value = decimal(lowest)},
-  {name = "uica_cycles_highest", value = decimal(highest)},
-  {name = "taken_jumps_left_out", value = "" .. taken},
-})
+  local tool = "loop_cycles"
+  if program ~= "fib" then tool = "loop_cycles_" .. program end
+  perf_record(tool, who, n, image, {
+    {name = "uica_cycles_lowest", value = decimal(lowest)},
+    {name = "uica_cycles_highest", value = decimal(highest)},
+    {name = "taken_jumps_left_out", value = "" .. taken},
+  })
 end

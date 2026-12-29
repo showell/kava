@@ -9,7 +9,7 @@ type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
 
 type read = Local of int | Bits of Int64.t | Array_at of int
-type elements_at = Elements_local of int | Behind_header_local of int | Fixed_array of int
+type elements_at = Elements_local of int | Behind_header_local of int | Fixed_elements of int
 
 type instr =
   | I32_const of Int32.t
@@ -613,7 +613,7 @@ and define : type t. frame -> t -> t Lower.operation -> instr list =
   | Lower.Length found -> [ header f found; I32_wrap_i64; I64_load length_at; into f defined ]
   | Lower.Elements_pointer found -> [ header f found; I32_wrap_i64; I64_load elements_at; I32_wrap_i64; Local_set (pointer_for f (Lower.Elements.index defined)) ]
   | Lower.Fixed_elements global ->
-      Hashtbl.replace f.pointers (Lower.Elements.index defined) (Fixed_array (Lower.Array_global.index global));
+      Hashtbl.replace f.pointers (Lower.Elements.index defined) (Fixed_elements (Lower.Array_global.index global));
       []
   | Lower.Bounds_checked { index; header = found } ->
       alias f (Lower.Bounded.index defined) (read f (Lower.Value.index index));
@@ -715,7 +715,7 @@ let top f = function
       @ List.concat
           (List.mapi
              (fun k item ->
-               [ Element_address { elements = Fixed_array (Lower.Array_global.index global); index = Bits (Int64.of_int k); width = w };
+               [ Element_address { elements = Fixed_elements (Lower.Array_global.index global); index = Bits (Int64.of_int k); width = w };
                  value f item; stored w 0 ])
              items)
   | Lower.Main_statement s -> statement f never_returned s
@@ -831,8 +831,8 @@ let rec instr array_at scratch_at index scope bytes =
         (match (elements, i) with
         | Elements_local local, (Local _ | Bits _ | Array_at _) -> Local_get local :: scaled
         | Behind_header_local local, (Local _ | Bits _ | Array_at _) -> [ Local_get local; I64_load elements_at; I32_wrap_i64 ] @ scaled
-        | Fixed_array k, Bits at -> [ I32_const (Int32.of_int (array_at k + header_bytes + (Int64.to_int at * width_bytes w))) ]
-        | Fixed_array k, (Local _ | Array_at _) -> I32_const (Int32.of_int (array_at k + header_bytes)) :: scaled)
+        | Fixed_elements k, Bits at -> [ I32_const (Int32.of_int (array_at k + header_bytes + (Int64.to_int at * width_bytes w))) ]
+        | Fixed_elements k, (Local _ | Array_at _) -> I32_const (Int32.of_int (array_at k + header_bytes)) :: scaled)
   | Copy_elements { header; block; counter; length; width = w } ->
       List.iter (instr array_at scratch_at index scope bytes)
         [ I64_const 0L; Local_set counter;

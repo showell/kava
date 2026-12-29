@@ -8,8 +8,8 @@
 -- races; rocco_contestants adds Roc's to rocco's for a number of rounds,
 -- which run_rocco_race.shale races; race_contestant picks one contestant of
 -- either race, which hot_loop.shale, loop_cycles.shale and
--- routine_costs.shale measure; timed_runs times contestants and gives each
--- one's wall times, timed_walls; and perf_median is the median of a list of
+-- routine_costs.shale measure; timed_walls times contestants and gives each
+-- one's wall times; and perf_median is the median of a list of
 -- times. It is also the bar's one writer, perf_record, and settled_record,
 -- which settles a race's figure for code that changed before the bar takes
 -- it (both below, by their own comments).
@@ -236,7 +236,7 @@ end
 -- The sha256 of the file a contestant's code is in.
 function perf_code(image)
   local r = run({"sha256sum", image}, {timeout_ms = 60000, whole = 2000})
-  if r.code ~= 0 then fail("perf_record.shale: sha256sum " .. image .. ": " .. r.out) end
+  if r.code ~= 0 then fail("contestants.shale: sha256sum " .. image .. ": " .. r.out) end
   return split(r.out, " ")[1]
 end
 
