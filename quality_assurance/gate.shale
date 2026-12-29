@@ -143,7 +143,7 @@ function whole_run(argv)
 end
 
 function kava(args)
-  local argv = {"_build/default/command_line_tools/kava.exe"}
+  local argv = {KAVA_EXE}
   for a in args do push(argv, a) end
   return run(argv, {timeout_ms = 60000, whole = 1000000, want = "gate: the kava compiler the build just made"})
 end
@@ -151,7 +151,7 @@ end
 local build = kava_build(WHO)
 ok("the build, warnings as errors (" .. build.ms .. " ms)")
 
-local unit_tests = run({real("opam:bin") .. "/dune", "test", "--root", "."}, {timeout_ms = 300000, tail = 40, env = {PATH = real("opam:bin") .. ":/usr/bin:/bin", OPAM_SWITCH_PREFIX = real("opam:.")}, want = "gate: the opam switch's dune, running the OCaml unit tests"})
+local unit_tests = run({real("opam:bin") .. "/dune", "test", "--root", "."}, {timeout_ms = 300000, tail = 40, env = opam_env(), want = "gate: the opam switch's dune, running the OCaml unit tests"})
 if unit_tests.ended ~= "exit" or unit_tests.code ~= 0 then
   print(unit_tests.out)
   gate_fail("the OCaml unit tests failed (dune test)")
@@ -376,7 +376,7 @@ for stem in programs do
     local refused = read(stem .. ".refused")
     held_on_page(source, re_find(stem, "[^/]+$").text, REFUSED_EXIT, refused)
     pascal_held_on_page(source, re_find(stem, "[^/]+$").text, refused)
-    for target in {"vm", "wasm", "x86"} do
+    for target in KAVA_TARGETS do
       held(source .. " refused on " .. target, kava({target, source, OUT .. "/refused"}), REFUSED_EXIT, refused)
     end
   else

@@ -52,12 +52,13 @@ use("./programs.shale")
 
 const WHO = "differential_programs.shale"
 const REFUSED_EXIT = ocaml_status(WHO, "compiler_driver/driver.ml", "refused_status")
-const KAVA = "_build/default/command_line_tools/kava.exe"
 const KAVA_VM = "_build/default/command_line_tools/kava_vm.exe"
 const OUT = "_build/differential_programs/" .. SEED
 function targets(pascal)
-  if pascal then return {"vm", "wasm", "x86", "pascal"} end
-  return {"vm", "wasm", "x86"}
+  local all = {}
+  for t in KAVA_TARGETS do push(all, t) end
+  if pascal then push(all, "pascal") end
+  return all
 end
 const TARGETS = targets(PASCAL)
 const PASCAL_UNITS = OUT .. "/pascal_units"
@@ -660,7 +661,7 @@ function case_compile(source, dir)
         found.all_ok = false
       end
     else
-      r = run({KAVA, t, source, dir .. "/program." .. EXTENSIONS[t]}, {timeout_ms = 60000, whole = 1000000, want = "differential_programs: the kava compiler the build made"})
+      r = run({KAVA_EXE, t, source, dir .. "/program." .. EXTENSIONS[t]}, {timeout_ms = 60000, whole = 1000000, want = "differential_programs: the kava compiler the build made"})
       text = "exit " .. tostring(r.code) .. " (" .. r.ended .. ")\n" .. r.out
     end
     found.texts[t] = text
@@ -819,7 +820,7 @@ function refusal_kind(text)
   return trim(re_replace(t, "^exit \\S+ \\(exit\\)\\n", ""))
 end
 
-local needed = {KAVA, KAVA_VM}
+local needed = {KAVA_EXE, KAVA_VM}
 if PASCAL then push(needed, KAVA_PASCAL) end
 for p in needed do
   if not exists(p) then fail(WHO .. ": " .. p .. " is missing: build first (quality_assurance/gate.shale's build)") end

@@ -8,15 +8,24 @@
 -- who, for the line a failure stops with.
 
 const BENCHMARKS = "kava_programs/benchmarks"
+const KAVA_EXE = "_build/default/command_line_tools/kava.exe"
 const KAVA_PASCAL = "_build/default/pascal_backend/kava_pascal/kava_pascal.exe"
+-- The targets command_line_tools/kava.ml's `target` names, each a file kava
+-- writes: kava (vm|wasm|x86) FILE OUT. Pascal is kava_pascal's.
+const KAVA_TARGETS = {"vm", "wasm", "x86"}
 
 function programs_fail(who, what)
   fail(who .. ": " .. what)
 end
 
+-- The environment the opam switch's dune runs in.
+function opam_env()
+  return {PATH = real("opam:bin") .. ":/usr/bin:/bin", OPAM_SWITCH_PREFIX = real("opam:.")}
+end
+
 -- The opam switch's dune builds everything, warnings as errors.
 function kava_build(who)
-  local build = run({real("opam:bin") .. "/dune", "build", "--root", "."}, {timeout_ms = 300000, tail = 40, env = {PATH = real("opam:bin") .. ":/usr/bin:/bin", OPAM_SWITCH_PREFIX = real("opam:.")}, want = "gate: the opam switch's dune, which builds wasm_of_ocaml's playground"})
+  local build = run({real("opam:bin") .. "/dune", "build", "--root", "."}, {timeout_ms = 300000, tail = 40, env = opam_env(), want = "gate: the opam switch's dune, which builds wasm_of_ocaml's playground"})
   if build.ended ~= "exit" or build.code ~= 0 then
     print(build.out)
     programs_fail(who, "the build failed")
