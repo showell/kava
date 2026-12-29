@@ -290,8 +290,13 @@ end
 -- 32-byte boundaries"). The loops are the compiler's, from `kava loops`
 -- (each one's top and the address after its backward jump), so what a loop
 -- is has one home; the bytes are objdump's, read here, and each listed loop
--- must start on an instruction and end on a jump back to its top. The answer
--- names each offending jump by its address and its loop's top.
+-- must start on an instruction and end on a jump back to its top. The list
+-- must be whole too: every backward jmp, the jump each kava loop closes with,
+-- goes to a listed loop's top, so a loop the compiler misses fails here
+-- rather than going unpadded and unchecked alike (a trap's backward jcc is no
+-- loop; the messages after the code decode as junk, but ASCII holds no jmp
+-- opcode). The answer names each offending jump by its address and its
+-- loop's top.
 function jumps_on_32_byte_lines(stem, text, loops_listing)
   local at = {}
   local written = {}
@@ -318,6 +323,14 @@ function jumps_on_32_byte_lines(stem, text, loops_listing)
       push(bad, stem .. ".x86.code: kava loops lists " .. line .. ", which is no loop in the bytes")
     else
       push(loops, {top = hex_number(top), after = hex_number(m.groups[2]), written = top})
+    end
+  end
+  local tops = {}
+  for l in loops do tops[l.written] = true end
+  for k = 1, #at do
+    local j = re_find(texts[k], "^jmp\\s+0x([0-9a-f]+)")
+    if j ~= nil and hex_number(j.groups[1]) <= at[k] and not has_key(tops, j.groups[1]) then
+      push(bad, stem .. ".x86.code: " .. trim(texts[k]) .. " at " .. written[k] .. " jumps back to no loop kava loops lists")
     end
   end
   for k = 2, #at - 1 do
@@ -414,8 +427,8 @@ end
 ok("every program held to its oracles on vm, wasm, x86 and the playground page, its Pascal button held to kava_pascal")
 if #keys(REFREEZE) == 0 then ok("each benchmark's wasm and x86 held to its frozen code") end
 if #jumps_on_lines > 0 then
-  for b in jumps_on_lines do print("on a 32-byte line: " .. b) end
-  gate_fail("jumps in benchmark loops cross or end on a 32-byte line (the JCC erratum; named above)")
+  for b in jumps_on_lines do print("the JCC erratum: " .. b) end
+  gate_fail("benchmark loops break the JCC erratum's rule: a jump on a 32-byte line, or a loop kava loops doesn't list or lists wrongly (named above)")
 end
 ok("each benchmark's x86 loops keep their jumps off 32-byte lines (the JCC erratum)")
 
