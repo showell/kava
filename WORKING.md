@@ -364,6 +364,16 @@ don't want to regress."). Every benchmark races, at least against its past
 self, and its race is the only writer of its frozen code, stopping at a
 slowdown past the box's noise (benchmark_tools/TOOLS.md says how).
 
+**A refactor changes no byte; a behaviour change is a commit of its own.**
+A commit that changes types, names or the shape of code, a refactor or a
+tidy, leaves what every backend emits as it was: the plain gate passes it,
+holding each benchmark's frozen code, and no race runs. A commit that
+changes what a backend emits carries nothing else; it argues its change,
+and its race writes the new frozen code. A refactor that turns up something
+worth changing lands first as it is, and the change follows in its own
+commit (Steve 12-29: "It's not clear to me why these type refactorings
+would have led to different executables.").
+
 **Inlining: small functions only, on wasm and x86.** Inlining strikes the
 mainstream balance. A function is inlined when it does at most 45
 operations (LLVM's default threshold of 225 at its cost of 5 an
@@ -504,6 +514,8 @@ Steve 12-27: "A fib program should say fib! Also, I originally set a plan to hav
 #### 7. The fact behind it
 
 The brief names the column's program and the rules of this file the change applies. Any part of the diff with no fact behind it is a finding.
+
+Does the diff change what a backend emits? If it does, everything else it carries (a type change, a rename, a tidy) is a finding: the rule "A refactor changes no byte" (section 6).
 
 #### 8. What came from kava-compiler
 
