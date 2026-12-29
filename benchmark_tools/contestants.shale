@@ -240,6 +240,15 @@ function perf_code(image)
   return split(r.out, " ")[1]
 end
 
+-- A bar row's key: its tool, contestant, n and figure, columns 3 to 6.
+function perf_key(tool, who, n, figure)
+  return tool .. "\t" .. who .. "\t" .. n .. "\t" .. figure
+end
+
+function perf_row_key(p)
+  return perf_key(p[3], p[4], p[5], p[6])
+end
+
 function perf_record(tool, who, n, image, figures)
   local head = perf_trimmed(run({"git", "rev-parse", "--short", "HEAD"}, {timeout_ms = 10000, whole = 1000}).out)
   local status = run({"git", "status", "--porcelain"}, {timeout_ms = 10000, whole = 100000})
@@ -256,12 +265,12 @@ function perf_record(tool, who, n, image, figures)
     end
   end
   for f in figures do
-    local key = tool .. "\t" .. who .. "\t" .. n .. "\t" .. f.name
+    local key = perf_key(tool, who, n, f.name)
     local line = head .. "\t" .. tree .. "\t" .. key .. "\t" .. f.value .. "\t" .. code
     local said = nil
     for k = 1, #kept do
       local p = split(kept[k], "\t")
-      if p[3] .. "\t" .. p[4] .. "\t" .. p[5] .. "\t" .. p[6] == key then
+      if perf_row_key(p) == key then
         if #p >= 8 and p[8] == code then
           said = "measured " .. f.value .. "; kept " .. p[7] .. " at " .. p[1] .. ", its code unchanged"
         else
@@ -301,9 +310,10 @@ const SETTLE_MEDIANS = 4
 function perf_unchanged(tool, who, n, figure, image)
   if not exists(PERF_BAR) then return false end
   local code = perf_code(image)
+  local key = perf_key(tool, who, n, figure)
   for l in lines(read(PERF_BAR)) do
     local p = split(l, "\t")
-    if #p >= 8 and p[3] == tool and p[4] == who and p[5] == "" .. n and p[6] == figure and p[8] == code then return true end
+    if #p >= 8 and perf_row_key(p) == key and p[8] == code then return true end
   end
   return false
 end
@@ -372,5 +382,4 @@ function settled_record(who, tool, c, n, runs, what, wanted, walls, since)
   local steal = "unknown"
   if now.total > since.total then steal = "" .. ((now.steal - since.steal) * 100 // (now.total - since.total)) .. "%" end
   print("unsettled: " .. tool .. " " .. c.name .. " n=" .. n .. ": medians " .. join(map_text(medians), ", ") .. " ms, no two within " .. SETTLE_PERCENT .. "%; the bar keeps its row. CPU 1's steal since the race began: " .. steal)
-  return nil
 end

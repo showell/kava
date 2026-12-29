@@ -40,8 +40,10 @@ vector_cross = |memory, left, right, out| {
 	put(m1, out + 2, at(m1, left) * at(m1, right + 1) - at(m1, left + 1) * at(m1, right))
 }
 
-## A round: every point crossed with the axis, the crosses' numbers summed
-## into the sum given, then the axis nudged; the sum is the list's last.
+## A round: every point crossed with the axis, the crosses' numbers summed,
+## then the axis nudged. It gives back the list and the sum as a pair, a shape
+## kava's round doesn't have: Roc gives back the list it changed, where kava's
+## round changes its global arrays in place.
 round : List(F64), U64 -> (List(F64), F64)
 round = |memory, count| {
 	var $memory = memory

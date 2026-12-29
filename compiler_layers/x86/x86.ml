@@ -1884,5 +1884,6 @@ let encode { blocks; messages; globals; arrays } =
   Buffer.add_buffer elf code;
   Buffer.contents elf
 
+let hoisting = Lower.Per_range
 let run program = encode (assembled program)
 

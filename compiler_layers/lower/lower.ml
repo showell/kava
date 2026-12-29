@@ -681,10 +681,12 @@ let func hoisting fixed f =
   let parameters = List.rev parameters in
   let entry = ref [] in
   let hoisted =
-    match (hoisting, Check.function_body_lengths f) with
-    | Function_wide, Check.Every_length_fixed indexed ->
-        List.map (fun (Check.Some_held held) -> Hoisted (held, elements_of env entry held)) indexed
-    | Per_range, (Check.Every_length_fixed _ | Check.Some_length_may_change) | Function_wide, Check.Some_length_may_change -> []
+    match hoisting with
+    | Per_range -> []
+    | Function_wide -> (
+        match Check.function_body_lengths f with
+        | Check.Every_length_fixed indexed -> List.map (fun (Check.Some_held held) -> Hoisted (held, elements_of env entry held)) indexed
+        | Check.Some_length_may_change -> [])
   in
   let env = { env with hoisted } in
   match f with

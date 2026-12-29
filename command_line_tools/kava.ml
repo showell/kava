@@ -17,7 +17,7 @@ let checked source = match Driver.checked source with Error text -> refuse text 
 let compile target source =
   let checked = checked source in
   let lowered hoisting = Lower.program ~hoisting (Check.inlined checked) in
-  match target with Vm -> Vm.run checked | Wasm -> Wasm.run (lowered Lower.Function_wide) | X86 -> X86.run (lowered Lower.Per_range)
+  match target with Vm -> Vm.run checked | Wasm -> Wasm.run (lowered Wasm.hoisting) | X86 -> X86.run (lowered X86.hoisting)
 
 let permissions = function Vm | Wasm -> 0o644 | X86 -> 0o755
 
