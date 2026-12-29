@@ -52,21 +52,7 @@
    )
   )
   (i64.store32
-   (i32.add
-    (i32.wrap_i64
-     (i64.load offset=16
-      (i32.wrap_i64
-       (i64.const 296)
-      )
-     )
-    )
-    (i32.mul
-     (i32.wrap_i64
-      (i64.const 0)
-     )
-     (i32.const 4)
-    )
-   )
+   (i32.const 320)
    (i64.const 0)
   )
   (i64.store
@@ -91,21 +77,7 @@
    )
   )
   (i64.store32
-   (i32.add
-    (i32.wrap_i64
-     (i64.load offset=16
-      (i32.wrap_i64
-       (i64.const 328)
-      )
-     )
-    )
-    (i32.mul
-     (i32.wrap_i64
-      (i64.const 0)
-     )
-     (i32.const 4)
-    )
-   )
+   (i32.const 352)
    (i64.const 1)
   )
   (call $21
@@ -138,57 +110,15 @@
    )
   )
   (i64.store32
-   (i32.add
-    (i32.wrap_i64
-     (i64.load offset=16
-      (i32.wrap_i64
-       (i64.const 360)
-      )
-     )
-    )
-    (i32.mul
-     (i32.wrap_i64
-      (i64.const 0)
-     )
-     (i32.const 4)
-    )
-   )
+   (i32.const 384)
    (i64.const 0)
   )
   (i64.store32
-   (i32.add
-    (i32.wrap_i64
-     (i64.load offset=16
-      (i32.wrap_i64
-       (i64.const 360)
-      )
-     )
-    )
-    (i32.mul
-     (i32.wrap_i64
-      (i64.const 1)
-     )
-     (i32.const 4)
-    )
-   )
+   (i32.const 388)
    (i64.const 42)
   )
   (i64.store32
-   (i32.add
-    (i32.wrap_i64
-     (i64.load offset=16
-      (i32.wrap_i64
-       (i64.const 360)
-      )
-     )
-    )
-    (i32.mul
-     (i32.wrap_i64
-      (i64.const 2)
-     )
-     (i32.const 4)
-    )
-   )
+   (i32.const 392)
    (i64.const 5)
   )
   (call $23
@@ -216,21 +146,7 @@
    )
   )
   (i64.store32
-   (i32.add
-    (i32.wrap_i64
-     (i64.load offset=16
-      (i32.wrap_i64
-       (i64.const 400)
-      )
-     )
-    )
-    (i32.mul
-     (i32.wrap_i64
-      (i64.const 0)
-     )
-     (i32.const 4)
-    )
-   )
+   (i32.const 424)
    (i64.const 7)
   )
   (call $23

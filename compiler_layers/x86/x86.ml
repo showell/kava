@@ -105,6 +105,7 @@ type slot = Slot of int
 type global_slot = Global of int
 type 'r memory = Length_at of 'r | Capacity_at of 'r | Elements_at of 'r
 type 'r element_index = By_register of 'r | By_constant of Element_constant.t
+type 'r element_address = Indexed of { elements : 'r; index : 'r element_index } | Static of { array : int; at : Element_constant.t }
 
 type ('r, 'x) instr =
   | Mov_imm of 'r * Int64.t
@@ -118,13 +119,14 @@ type ('r, 'x) instr =
   | Load_global of 'r * global_slot
   | Store_global of global_slot * 'r
   | Lea_array of 'r * int
+  | Lea_elements of 'r * int
   | Load_memory of 'r * 'r memory
   | Store_memory of 'r memory * 'r
   | Cmp_memory of 'r * 'r memory
-  | Load_element of { into : 'r; elements : 'r; index : 'r element_index; load : load }
-  | Store_element of { elements : 'r; index : 'r element_index; from : 'r; width : width }
-  | Load_f64_element of { into : 'x; elements : 'r; index : 'r element_index }
-  | Store_f64_element of { elements : 'r; index : 'r element_index; from : 'x }
+  | Load_element of { into : 'r; address : 'r element_address; load : load }
+  | Store_element of { address : 'r element_address; from : 'r; width : width }
+  | Load_f64_element of { into : 'x; address : 'r element_address }
+  | Store_f64_element of { address : 'r element_address; from : 'x }
   | Copy_elements of { header : 'r; block : 'r; pointer : 'r; counter : 'r; value : 'r; width : width }
   | Add of 'r * 'r
   | Sub of 'r * 'r
@@ -182,7 +184,7 @@ type ('r, 'x) instr =
   | Ret
   | Syscall
 
-type integer_virtual = Integer_temporary of int | Integer_variable of int | Integer_constant of int * Int64.t
+type integer_virtual = Integer_temporary of int | Integer_variable of int | Integer_constant of int * Int64.t | Integer_elements of { id : int; array : int }
 type float_virtual = Float_temporary of int | Float_variable of int
 type virtual_register = Fixed of reg | Virtual of integer_virtual
 type selected = (virtual_register, float_virtual) instr
@@ -191,9 +193,15 @@ type machine = (reg, xmm) instr
 let index_mapped f = function By_register r -> By_register (f r) | By_constant k -> By_constant k
 let index_reads = function By_register r -> [ r ] | By_constant _ -> []
 
+let address_mapped f = function
+  | Indexed { elements; index } -> Indexed { elements = f elements; index = index_mapped f index }
+  | Static { array; at } -> Static { array; at }
+
+let address_reads = function Indexed { elements; index } -> elements :: index_reads index | Static { array = _; at = _ } -> []
+
 type entry = Main | Entry of callee
 type program = { blocks : (entry * machine list) list; messages : string list; globals : int; arrays : room list }
-type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot | Array_place of int
+type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot | Array_place of int | Element_place of { array : int; displacement : int }
 
 let buffer_bytes = 32
 let length_at = 0
@@ -239,13 +247,14 @@ let mapped f g = function
   | Load_global (r, k) -> Load_global (f r, k)
   | Store_global (k, r) -> Store_global (k, f r)
   | Lea_array (r, k) -> Lea_array (f r, k)
+  | Lea_elements (r, k) -> Lea_elements (f r, k)
   | Load_memory (r, m) -> Load_memory (f r, memory_mapped f m)
   | Store_memory (m, r) -> Store_memory (memory_mapped f m, f r)
   | Cmp_memory (r, m) -> Cmp_memory (f r, memory_mapped f m)
-  | Load_element { into; elements; index; load } -> Load_element { into = f into; elements = f elements; index = index_mapped f index; load }
-  | Store_element { elements; index; from; width } -> Store_element { elements = f elements; index = index_mapped f index; from = f from; width }
-  | Load_f64_element { into; elements; index } -> Load_f64_element { into = g into; elements = f elements; index = index_mapped f index }
-  | Store_f64_element { elements; index; from } -> Store_f64_element { elements = f elements; index = index_mapped f index; from = g from }
+  | Load_element { into; address; load } -> Load_element { into = f into; address = address_mapped f address; load }
+  | Store_element { address; from; width } -> Store_element { address = address_mapped f address; from = f from; width }
+  | Load_f64_element { into; address } -> Load_f64_element { into = g into; address = address_mapped f address }
+  | Store_f64_element { address; from } -> Store_f64_element { address = address_mapped f address; from = g from }
   | Copy_elements { header; block; pointer; counter; value; width } ->
       Copy_elements { header = f header; block = f block; pointer = f pointer; counter = f counter; value = f value; width }
   | Add (d, s) -> Add (f d, f s)
@@ -312,7 +321,7 @@ let updating r = { reads = [ r ]; writes = [ r ]; float_reads = []; float_writes
 let untouched = { reads = []; writes = []; float_reads = []; float_writes = [] }
 
 let uses = function
-  | Mov_imm (r, _) | Load (r, _) | Load_argument (r, _) | Load_global (r, _) | Lea_array (r, _) | Zero r | Pop r | Lea_stack (r, _) | Load_stack (r, _)
+  | Mov_imm (r, _) | Load (r, _) | Load_argument (r, _) | Load_global (r, _) | Lea_array (r, _) | Lea_elements (r, _) | Zero r | Pop r | Lea_stack (r, _) | Load_stack (r, _)
   | Lea_message (r, _) ->
       writing [ r ]
   | Mov (d, s) -> { (reading [ s ]) with writes = [ d ] }
@@ -322,10 +331,10 @@ let uses = function
   | Movsd (a, c) | Sqrtsd (a, c) | Roundsd (a, c) -> { untouched with float_reads = [ c ]; float_writes = [ a ] }
   | Load_memory (r, m) -> { (reading [ memory_base m ]) with writes = [ r ] }
   | Store_memory (m, r) | Cmp_memory (r, m) -> reading [ memory_base m; r ]
-  | Load_element { into; elements; index; load = _ } -> { (reading (elements :: index_reads index)) with writes = [ into ] }
-  | Store_element { elements; index; from; width = _ } -> reading ((elements :: index_reads index) @ [ from ])
-  | Load_f64_element { into; elements; index } -> { (reading (elements :: index_reads index)) with float_writes = [ into ] }
-  | Store_f64_element { elements; index; from } -> { (reading (elements :: index_reads index)) with float_reads = [ from ] }
+  | Load_element { into; address; load = _ } -> { (reading (address_reads address)) with writes = [ into ] }
+  | Store_element { address; from; width = _ } -> reading (address_reads address @ [ from ])
+  | Load_f64_element { into; address } -> { (reading (address_reads address)) with float_writes = [ into ] }
+  | Store_f64_element { address; from } -> { (reading (address_reads address)) with float_reads = [ from ] }
   | Copy_elements { header; block; pointer; counter; value; width = _ } -> { (reading [ header; block ]) with writes = [ pointer; counter; value ] }
   | Add (d, s) | Sub (d, s) | Imul (d, s) | Or (d, s) | Xor (d, s) | And (d, s) | Add32 (d, s) | Sub32 (d, s) | Cmov (_, d, s) ->
       { (reading [ d; s ]) with writes = [ d ] }
@@ -443,10 +452,16 @@ let holding integer relation =
   | Vocabulary.Signed, Vocabulary.Greater_equal -> Greater_or_equal
   | Vocabulary.Unsigned, Vocabulary.Greater_equal -> Above_or_equal
 
-let constant_bits = function Virtual (Integer_constant (_, bits)) -> Some bits | Virtual (Integer_temporary _ | Integer_variable _) | Fixed _ -> None
+let constant_bits = function Virtual (Integer_constant (_, bits)) -> Some bits | Virtual (Integer_temporary _ | Integer_variable _ | Integer_elements _) | Fixed _ -> None
 let immediate s v = Option.bind (constant_bits (integer s v)) Imm32.of_bits
 
 let element_index_of r = match Option.bind (constant_bits r) Element_constant.of_bits with Some k -> By_constant k | None -> By_register r
+
+let element_address e bounded_at =
+  match e with
+  | Virtual (Integer_elements { id = _; array }) -> (
+      match element_index_of bounded_at with By_constant at -> Static { array; at } | By_register _ as index -> Indexed { elements = e; index })
+  | Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _ -> Indexed { elements = e; index = element_index_of bounded_at }
 
 let compared s left right =
   let l = integer s left in
@@ -630,17 +645,21 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
       puts s [ Mov (t, header s otherwise.gives); Here (Joined k) ]
   | Lower.Length found -> put s (Load_memory (integer s defined, Length_at (header s found)))
   | Lower.Elements_pointer found -> put s (Load_memory (elements s defined, Elements_at (header s found)))
+  | Lower.Fixed_elements global ->
+      let k = Lower.Array_global.index global in
+      let r = Virtual (Integer_elements { id = fresh s; array = k }) in
+      alias s (Lower.Elements.index defined) r;
+      put s (Lea_elements (r, k))
   | Lower.Bounds_checked { index; header = found } ->
       let i = integer s index in
       puts s [ Cmp_memory (i, Length_at (header s found)); Trap_if (Above_or_equal, Vocabulary.Index_out_of_bounds) ];
       alias s (Lower.Bounded.index defined) i
   | Lower.Known_in_bounds index -> alias s (Lower.Bounded.index defined) (integer s index)
   | Lower.Element_at { elements = found; at } -> (
-      let e = elements s found in
-      let index = element_index_of (bounded s at) in
+      let address = element_address (elements s found) (bounded s at) in
       match held_in s defined with
-      | In_integer into -> put s (Load_element { into; elements = e; index; load = scalar_load (Lower.Elements.scalar found) })
-      | In_float into -> put s (Load_f64_element { into; elements = e; index }))
+      | In_integer into -> put s (Load_element { into; address; load = scalar_load (Lower.Elements.scalar found) })
+      | In_float into -> put s (Load_f64_element { into; address }))
   | Lower.Offset { index; by } ->
       let t = integer s defined in
       puts s [ Mov (t, bounded s index); Add_imm (t, imm (Lower.Small.int by)) ]
@@ -672,11 +691,10 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
   | Lower.Compute d -> definition s d
   | Lower.Set (var, value) -> moved_into s (var_in var) (held_in s value)
   | Lower.Set_element { elements = found; at; value } -> (
-      let e = elements s found in
-      let index = element_index_of (bounded s at) in
+      let address = element_address (elements s found) (bounded s at) in
       match held_in s value with
-      | In_integer from -> put s (Store_element { elements = e; index; from; width = scalar_width (Lower.Elements.scalar found) })
-      | In_float from -> put s (Store_f64_element { elements = e; index; from }))
+      | In_integer from -> put s (Store_element { address; from; width = scalar_width (Lower.Elements.scalar found) })
+      | In_float from -> put s (Store_f64_element { address; from }))
   | Lower.Push { header = found; value } ->
       into_rax s (held_in s value);
       puts s [ Mov (rdx, header s found); Call (Routine (Array_push (scalar_width (Lower.Header.scalar found)))) ]
@@ -740,19 +758,19 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
 
 let never_returned _ n = Vocabulary.never n
 
-let stored_item : type k. selection -> width -> virtual_register -> int -> k Lower.Value.t -> unit =
- fun s w e j item ->
-  let index =
+let stored_item : type k. selection -> width -> int -> virtual_register -> int -> k Lower.Value.t -> unit =
+ fun s w array e j item ->
+  let address =
     match Element_constant.of_bits (Int64.of_int j) with
-    | Some k -> By_constant k
+    | Some at -> Static { array; at }
     | None ->
         let r = fresh_integer s in
         put s (Mov_imm (r, Int64.of_int j));
-        By_register r
+        Indexed { elements = e; index = By_register r }
   in
   match held_in s item with
-  | In_integer from -> put s (Store_element { elements = e; index; from; width = w })
-  | In_float from -> put s (Store_f64_element { elements = e; index; from })
+  | In_integer from -> put s (Store_element { address; from; width = w })
+  | In_float from -> put s (Store_f64_element { address; from })
 
 let top s = function
   | Lower.Set_global { global; value } -> (
@@ -768,8 +786,8 @@ let top s = function
       let e = fresh_integer s in
       puts s
         [ Lea_array (h, k); Mov_imm (rax, Int64.of_int length); Store_memory (Length_at h, rax); Mov_imm (rax, Int64.of_int (reserved length));
-          Store_memory (Capacity_at h, rax); Mov (e, h); Add_imm (e, imm header_bytes); Store_memory (Elements_at h, e) ];
-      List.iteri (stored_item s w e) items
+          Store_memory (Capacity_at h, rax); Lea_elements (e, k); Store_memory (Elements_at h, e) ];
+      List.iteri (stored_item s w k e) items
   | Lower.Main_statement found -> statement s never_returned found
 
 let returned_value : type k. selection -> k Lower.Value.t -> unit =
@@ -814,7 +832,7 @@ type ('r, 'x) shape =
 let shape = function
   | Mov (d, s) -> Integer_move (d, s)
   | Movsd (d, s) -> Float_move (d, s)
-  | Mov_imm (r, _) | Lea_array (r, _) | Load_global (r, _) | Load_memory (r, _) -> Defines_only r
+  | Mov_imm (r, _) | Lea_array (r, _) | Lea_elements (r, _) | Load_global (r, _) | Load_memory (r, _) -> Defines_only r
   | Load_argument (r, k) -> Argument_loaded (r, k)
   | Here (Loop_top k) -> Marks_top k
   | Here (Loop_exit k) -> Marks_exit k
@@ -830,7 +848,7 @@ let shape = function
   | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall ->
       Other
 
-type integer_location = In_register of reg | Integer_spilled of slot | Constant of Int64.t
+type integer_location = In_register of reg | Integer_spilled of slot | Constant of Int64.t | Inline_elements of int
 type float_location = In_xmm of xmm | Float_spilled of slot
 
 module Allocation : sig
@@ -893,8 +911,8 @@ type forward = Integer_forward of int * integer_virtual | Float_forward of int *
 let forwardable = function
   | Integer_move (Virtual (Integer_temporary t), Virtual (Integer_variable v)) -> Some (Integer_forward (t, Integer_variable v))
   | Float_move (Float_temporary t, Float_variable v) -> Some (Float_forward (t, Float_variable v))
-  | Integer_move ((Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _), (Virtual (Integer_temporary _ | Integer_constant _) | Fixed _))
-  | Integer_move ((Virtual (Integer_variable _ | Integer_constant _) | Fixed _), Virtual (Integer_variable _))
+  | Integer_move ((Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _ | Integer_elements _) | Fixed _), (Virtual (Integer_temporary _ | Integer_constant _ | Integer_elements _) | Fixed _))
+  | Integer_move ((Virtual (Integer_variable _ | Integer_constant _ | Integer_elements _) | Fixed _), Virtual (Integer_variable _))
   | Float_move (Float_temporary _, Float_temporary _)
   | Float_move (Float_variable _, (Float_temporary _ | Float_variable _))
   | Defines_only _ | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other ->
@@ -935,7 +953,7 @@ let reads_forwarded code =
           dropped.(p) <- true;
           let renamed = function
             | Virtual (Integer_temporary u) -> if u = t then Virtual variable else Virtual (Integer_temporary u)
-            | (Virtual (Integer_variable _ | Integer_constant _) | Fixed _) as r -> r
+            | (Virtual (Integer_variable _ | Integer_constant _ | Integer_elements _) | Fixed _) as r -> r
           in
           for k = p + 1 to q do
             code.(k) <- mapped renamed Fun.id code.(k)
@@ -1051,12 +1069,13 @@ let allocate code =
   stretched !loops integers;
   stretched !loops floats;
   let crosses_call { start; finish } = List.exists (fun p -> start < p && p < finish) !calls in
-  let integer_weight v = match v with Integer_constant _ -> 0 | Integer_temporary _ | Integer_variable _ -> weight (Integer_virtual v) in
+  let integer_weight v = match v with Integer_constant _ | Integer_elements _ -> 0 | Integer_temporary _ | Integer_variable _ -> weight (Integer_virtual v) in
   let integer_homes, integer_spilled = scanned pool (fun _ -> false) integer_weight (Hashtbl.find_opt integer_hints) (by_start integers) in
   let float_homes, float_spilled = scanned [ Xmm2; Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] crosses_call (fun x -> weight (Float_virtual x)) (Hashtbl.find_opt float_hints) (by_start floats) in
   let slotless v =
     match v with
     | Integer_constant (_, bits) -> Some (Constant bits)
+    | Integer_elements { id = _; array } -> Some (Inline_elements array)
     | Integer_temporary _ | Integer_variable _ ->
         if Hashtbl.find_opt written v = Some 1 then Option.map (fun k -> Integer_spilled (argument_slot k)) (Hashtbl.find_opt arguments v) else None
   in
@@ -1076,7 +1095,7 @@ let placed allocation i =
   let location = function Fixed r -> In_register r | Virtual v -> Allocation.integer allocation v in
   let float_location = Allocation.float allocation in
   match shape i with
-  | Defines_only r when (match location r with Constant _ -> true | In_register _ | Integer_spilled _ -> false) -> []
+  | Defines_only r when (match location r with Constant _ | Inline_elements _ -> true | In_register _ | Integer_spilled _ -> false) -> []
   | Argument_loaded (r, k) when location r = Integer_spilled (argument_slot k) -> []
   | Integer_move (d, s) -> (
       match (location d, location s) with
@@ -1086,7 +1105,8 @@ let placed allocation i =
       | Integer_spilled d, Integer_spilled s -> [ Load (R11, s); Store (d, R11) ]
       | In_register d, Constant bits -> [ Mov_imm (d, bits) ]
       | Integer_spilled d, Constant bits -> [ Mov_imm (R11, bits); Store (d, R11) ]
-      | Constant _, (In_register _ | Integer_spilled _ | Constant _) -> invalid_arg "placed: a move into a constant")
+      | (In_register _ | Integer_spilled _), Inline_elements _ -> invalid_arg "placed: a move from an elements address"
+      | (Constant _ | Inline_elements _), (In_register _ | Integer_spilled _ | Constant _ | Inline_elements _) -> invalid_arg "placed: a move into a constant or an elements address")
   | Float_move (d, s) -> (
       match (float_location d, float_location s) with
       | In_xmm d, In_xmm s -> if d = s then [] else [ Movsd (d, s) ]
@@ -1095,7 +1115,7 @@ let placed allocation i =
       | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
   | Defines_only _ | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other ->
       let { reads; writes; float_reads; float_writes } = uses i in
-      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ | Constant _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
+      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ | Constant _ | Inline_elements _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
       let float_spilled = List.filter (fun x -> match float_location x with Float_spilled _ -> true | In_xmm _ -> false) (distinct (float_reads @ float_writes)) in
       let fixed = List.filter_map (function Fixed r -> Some r | Virtual _ -> None) (reads @ writes) in
       if spilled <> [] && List.exists (fun r -> List.mem r integer_scratch) fixed then invalid_arg "placed: a spilled operand beside a fixed scratch register";
@@ -1106,18 +1126,19 @@ let placed allocation i =
         match Allocation.integer allocation v with
         | Integer_spilled s -> Load (r, s)
         | Constant bits -> Mov_imm (r, bits)
+        | Inline_elements k -> Lea_elements (r, k)
         | In_register _ -> invalid_arg "placed: not spilled"
       in
       let stored v r =
         match Allocation.integer allocation v with
         | Integer_spilled s -> Store (s, r)
-        | Constant _ -> invalid_arg "placed: a write to a constant"
+        | Constant _ | Inline_elements _ -> invalid_arg "placed: a write to a constant or an elements address"
         | In_register _ -> invalid_arg "placed: not spilled"
       in
       let float_slot_of x = match float_location x with Float_spilled s -> s | In_xmm _ -> invalid_arg "placed: not spilled" in
       let register = function
         | Fixed r -> r
-        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ | Constant _ -> List.assoc v scratch)
+        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ | Constant _ | Inline_elements _ -> List.assoc v scratch)
       in
       let xmm_of x = match float_location x with In_xmm x -> x | Float_spilled _ -> List.assoc x float_scratch_of in
       let read_virtuals = virtuals_of reads and written_virtuals = virtuals_of writes in
@@ -1267,7 +1288,7 @@ let push_routine w =
     Copy_elements { header = Rdx; block = Rsi; pointer = Rdi; counter = Rcx; value = Rax; width = w };
     Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax);
     Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax;
-    Load_memory (Rdi, Elements_at Rdx); Store_element { elements = Rdi; index = By_register Rcx; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
+    Load_memory (Rdi, Elements_at Rdx); Store_element { address = Indexed { elements = Rdi; index = By_register Rcx }; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
 
 let trap_routine trap = write_text Fun.id Stderr (Vocabulary.trap_text trap) @ exit_with Fun.id (Vocabulary.trap_status trap)
 
@@ -1318,7 +1339,7 @@ let here = function
   | Here label -> Some label
   | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
-  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
+  | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
   | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
@@ -1401,18 +1422,29 @@ let rec instruction (i : machine) =
     if low base = low Rsp then byte 0x24;
     int32 disp
   in
-  let index_high = function By_register index -> high index | By_constant _ -> 0 in
-  let element_operand field base index w =
-    match index with
-    | By_register index ->
+  let address_highs = function
+    | Indexed { elements; index = By_register index } -> (high index, high elements)
+    | Indexed { elements; index = By_constant _ } -> (0, high elements)
+    | Static { array = _; at = _ } -> (0, 0)
+  in
+  let element_operand field address w =
+    match address with
+    | Indexed { elements = base; index = By_register index } ->
         byte (0x44 lor (field lsl 3));
         byte ((scale w lsl 6) lor (low index lsl 3) lor low base);
-        byte 0
-    | By_constant k -> displaced field base (Element_constant.displacement k (width_bytes w))
+        byte 0;
+        None
+    | Indexed { elements = base; index = By_constant k } ->
+        displaced field base (Element_constant.displacement k (width_bytes w));
+        None
+    | Static { array; at } ->
+        byte (0x05 lor (field lsl 3));
+        int32 0;
+        Some (Element_place { array; displacement = Element_constant.displacement at (width_bytes w) })
   in
   let encoded i = Buffer.add_string b (fst (instruction i)) in
-  let load_element into base index load =
-    let r = high into and x = index_high index and bb = high base in
+  let load_element into address load =
+    let r = high into and x, bb = address_highs address in
     (match load with
     | Zero_extended_byte ->
         wide ~r ~x ~base:bb;
@@ -1427,10 +1459,10 @@ let rec instruction (i : machine) =
     | Eight_bytes ->
         wide ~r ~x ~base:bb;
         byte 0x8b);
-    element_operand (low into) base index (load_width load)
+    element_operand (low into) address (load_width load)
   in
-  let store_element from base index w =
-    let r = high from and x = index_high index and bb = high base in
+  let store_element from address w =
+    let r = high from and x, bb = address_highs address in
     (match w with
     | One ->
         byte (rex ~w:0 ~r ~x ~base:bb);
@@ -1441,7 +1473,7 @@ let rec instruction (i : machine) =
     | Eight ->
         wide ~r ~x ~base:bb;
         byte 0x89);
-    element_operand (low from) base index w
+    element_operand (low from) address w
   in
   let xmm = function Xmm0 -> 0 | Xmm1 -> 1 | Xmm2 -> 2 | Xmm3 -> 3 | Xmm4 -> 4 | Xmm5 -> 5 | Xmm6 -> 6 | Xmm7 -> 7 in
   let sse_pair prefix op a c =
@@ -1457,12 +1489,13 @@ let rec instruction (i : machine) =
     byte op;
     byte (0xc0 lor (field lsl 3) lor rm)
   in
-  let f64_element op x base index =
+  let f64_element op x address =
+    let index_bit, base_bit = address_highs address in
     byte 0xf2;
-    narrow ~r:0 ~x:(index_high index) ~base:(high base);
+    narrow ~r:0 ~x:index_bit ~base:base_bit;
     byte 0x0f;
     byte op;
-    element_operand (xmm x) base index Eight
+    element_operand (xmm x) address Eight
   in
   let short_code condition = match condition_code condition with Some code -> code - 0x10 | None -> 0xeb in
   let jump condition place =
@@ -1627,6 +1660,7 @@ let rec instruction (i : machine) =
     | Load_global (reg, g) -> rip_relative 0x8b reg (Global_slot g)
     | Store_global (g, reg) -> rip_relative 0x89 reg (Global_slot g)
     | Lea_array (reg, k) -> rip_relative 0x8d reg (Array_place k)
+    | Lea_elements (reg, k) -> rip_relative 0x8d reg (Element_place { array = k; displacement = 0 })
     | Load_memory (reg, memory) ->
         addressed 0x8b reg memory;
         None
@@ -1636,24 +1670,16 @@ let rec instruction (i : machine) =
     | Cmp_memory (reg, memory) ->
         addressed 0x3b reg memory;
         None
-    | Load_element { into; elements; index; load } ->
-        load_element into elements index load;
-        None
-    | Store_element { elements; index; from; width = w } ->
-        store_element from elements index w;
-        None
-    | Load_f64_element { into; elements; index } ->
-        f64_element 0x10 into elements index;
-        None
-    | Store_f64_element { elements; index; from } ->
-        f64_element 0x11 from elements index;
-        None
+    | Load_element { into; address; load } -> load_element into address load
+    | Store_element { address; from; width = w } -> store_element from address w
+    | Load_f64_element { into; address } -> f64_element 0x10 into address
+    | Store_f64_element { address; from } -> f64_element 0x11 from address
     | Copy_elements { header; block; pointer; counter; value; width = w } ->
         encoded (Load_memory (pointer, Elements_at header));
         encoded (Zero counter);
         let top = Buffer.length b in
-        load_element value pointer (By_register counter) (width_load w);
-        store_element value block (By_register counter) w;
+        ignore (load_element value (Indexed { elements = pointer; index = By_register counter }) (width_load w));
+        ignore (store_element value (Indexed { elements = block; index = By_register counter }) w);
         encoded (Inc counter);
         encoded (Cmp_memory (counter, Length_at header));
         byte 0x0f;
@@ -1811,6 +1837,7 @@ let encode { blocks; messages; globals; arrays } =
         | Message t -> Hashtbl.find placed t
         | Global_slot (Global k) -> globals_at - headers + (8 * k)
         | Array_place k -> globals_at - headers + List.nth array_starts k
+        | Element_place { array; displacement } -> globals_at - headers + List.nth array_starts array + header_bytes + displacement
       in
       List.iter
         (fun (_, (bytes, target)) ->

@@ -150,6 +150,7 @@ type _ operation =
   | Choose_header : { condition : comparison; chosen : 'k Header.t giving; otherwise : 'k Header.t giving } -> 'k Header.t operation
   | Length : 'k Header.t -> integer_valued Value.t operation
   | Elements_pointer : 'k Header.t -> 'k Elements.t operation
+  | Fixed_elements : 'k Array_global.t -> 'k Elements.t operation
   | Bounds_checked : { index : integer_valued Value.t; header : 'k Header.t } -> Bounded.t operation
   | Known_in_bounds : integer_valued Value.t -> Bounded.t operation
   | Element_at : { elements : 'k Elements.t; at : Bounded.t } -> 'k Value.t operation
@@ -230,6 +231,7 @@ let define : type t. numbering -> t operation -> t =
   | Choose_header { condition = _; chosen; otherwise = _ } -> Header.make index (Header.scalar chosen.gives)
   | Length _ -> Value.make index i64_scalar
   | Elements_pointer header -> Elements.make index (Header.scalar header)
+  | Fixed_elements global -> Elements.make index (Array_global.scalar global)
   | Bounds_checked _ -> Bounded.make index
   | Known_in_bounds _ -> Bounded.make index
   | Element_at { elements; at = _ } -> Value.make index (Elements.scalar elements)
@@ -243,7 +245,7 @@ let constant_given : type k. k Value.t giving -> Int64.t option =
       | Constant value -> if Value.index defined = Value.index gives then Some (value_bits value) else None
       | F64_constant f -> if Value.index defined = Value.index gives then Some (F64.bits f) else None
       | Get _ | Read_global _ | Arithmetic _ | Negate _ | Call _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _ | Choose _ | Global_header _ | Choose_header _
-      | Length _ | Elements_pointer _ | Bounds_checked _ | Known_in_bounds _ | Element_at _ | Offset _ ->
+      | Length _ | Elements_pointer _ | Fixed_elements _ | Bounds_checked _ | Known_in_bounds _ | Element_at _ | Offset _ ->
           None)
   | [] | _ :: _ :: _ -> None
 
@@ -369,11 +371,24 @@ let hoisted_elements : type k. env -> k Check.held -> k Elements.t option =
       else None)
     env.hoisted
 
+let fixed_elements : type k. env -> defs -> k Check.held -> k Elements.t option =
+ fun env defs held ->
+  match held with
+  | Check.Global_held global ->
+      if Slots.mem (Check.Array_global.index global) env.fixed then Some (emit env defs (Fixed_elements (array_global_of global))) else None
+  | Check.Local_held _ -> None
+
+let found_elements : type k. env -> defs -> k Check.held -> k Elements.t =
+ fun env defs held -> match fixed_elements env defs held with Some elements -> elements | None -> emit env defs (Elements_pointer (header env defs held))
+
 let elements_behind : type k. env -> defs -> k Check.held -> k Header.t -> k Elements.t =
- fun env defs held found -> match hoisted_elements env held with Some elements -> elements | None -> emit env defs (Elements_pointer found)
+ fun env defs held found ->
+  match hoisted_elements env held with
+  | Some elements -> elements
+  | None -> ( match fixed_elements env defs held with Some elements -> elements | None -> emit env defs (Elements_pointer found))
 
 let elements_of : type k. env -> defs -> k Check.held -> k Elements.t =
- fun env defs held -> match hoisted_elements env held with Some elements -> elements | None -> emit env defs (Elements_pointer (header env defs held))
+ fun env defs held -> match hoisted_elements env held with Some elements -> elements | None -> found_elements env defs held
 
 let proved_at env proof =
   let held = Check.Proof.held proof in
@@ -627,7 +642,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
               (fun (Check.Some_held held) ->
                 match hoisted_elements env held with
                 | Some elements -> Hoisted (held, elements)
-                | None -> Hoisted (held, emit env defs (Elements_pointer (header env defs held))))
+                | None -> Hoisted (held, found_elements env defs held))
               indexed
         | Check.Lengths_fixed_outside -> env.hoisted
       in
@@ -679,7 +694,7 @@ let func hoisting fixed f =
   let hoisted =
     match (hoisting, Check.function_body_lengths f) with
     | Function_wide, Check.Every_length_fixed indexed ->
-        List.map (fun (Check.Some_held held) -> Hoisted (held, emit env entry (Elements_pointer (header env entry held)))) indexed
+        List.map (fun (Check.Some_held held) -> Hoisted (held, found_elements env entry held)) indexed
     | Per_range, (Check.Every_length_fixed _ | Check.Some_length_may_change) | Function_wide, Check.Some_length_may_change -> []
   in
   let env = { env with hoisted } in
