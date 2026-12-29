@@ -29,6 +29,8 @@
 -- NODES and POINTS its arguments, NODES and POINTS read from rocco.kava's
 -- consts, their one home.
 
+use("repos:kava/quality_assurance/programs.shale")
+
 const FIB_SOURCE = "kava_programs/benchmarks/fibonacci_bignum.kava"
 const FIB_STEPS = "steps(lo, hi, 999);"
 const FIB_ROC_SOURCE = "kava_programs/benchmarks/fibonacci_bignum.roc"
@@ -37,7 +39,6 @@ const ROCCO_ROC_SOURCE = "kava_programs/benchmarks/rocco.roc"
 const CROSS_SCRATCH_SOURCE = "kava_programs/benchmarks/cross_scratch_arrays.kava"
 const CROSS_SCRATCH_ROC_SOURCE = "kava_programs/benchmarks/cross_scratch_arrays.roc"
 const ROC = "tools:roc-0.1.0_RC1/roc"
-const KAVA_COMPILER = "_build/default/command_line_tools/kava.exe"
 const NODE_HOST = "benchmark_tools/wasm_under_node.mjs"
 const RACE_TIMEOUT_MS = 600000
 const RANGE_LOOP_SWEEPS = 300000
@@ -110,7 +111,7 @@ function race_text(name, n)
 end
 
 function kava_compiled(target, source, out)
-  local r = run({KAVA_COMPILER, target, source, out}, {timeout_ms = 60000, tail = 20, want = "benchmark: the kava compiler the gate built"})
+  local r = run({KAVA_EXE, target, source, out}, {timeout_ms = 60000, tail = 20, want = "benchmark: the kava compiler the gate built"})
   if r.code ~= 0 then contestants_fail("kava " .. target .. ": " .. r.out) end
   return out
 end
