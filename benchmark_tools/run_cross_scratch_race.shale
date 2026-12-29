@@ -1,0 +1,36 @@
+-- benchmark_tools/run_cross_scratch_race.shale: the cross_scratch_arrays
+-- race, kava against its Roc twin, from the repository's root:
+--
+--   shale benchmark_tools/run_cross_scratch_race.shale                  -- the full race
+--   shale benchmark_tools/run_cross_scratch_race.shale rounds=2000      -- a quick check
+--   shale benchmark_tools/run_cross_scratch_race.shale slower=accepted  -- a slowdown the commit explains
+--
+-- kava_programs/benchmarks/cross_scratch_arrays.kava, rocco's array access in
+-- miniature, its ROUNDS set by contestants.shale's race_text, against
+-- cross_scratch_arrays.roc, which reads ROUNDS and POINTS from its arguments.
+-- The two print the same sum bit for bit, every operation in the same order,
+-- so the oracle is Roc's own, from one untimed run before the race. Each
+-- median is settled into the bar by race_recorded, n the rounds, which at the
+-- full race (contestants.shale's FULL_RACES) also writes the program's
+-- frozen code, the only way it is written.
+
+use("./contestants.shale")
+
+const WHO = "run_cross_scratch_race.shale"
+const NAME = "cross_scratch_arrays"
+
+local rounds = arg("rounds", FULL_RACES[NAME].n)
+local runs = arg("runs", FULL_RACES[NAME].runs)
+local contestants = cross_scratch_contestants(rounds, "_build/race")
+local roc = nil
+for c in contestants do
+  if c.name == "roc" then roc = c end
+end
+local oracle = run(roc.argv, {timeout_ms = RACE_TIMEOUT_MS, whole = 10000, want = "race: Roc's sum, the oracle"})
+if oracle.code ~= 0 then fail(WHO .. ": roc: " .. oracle.out) end
+local wanted = first_line(oracle.out)
+print("race: " .. NAME .. ", " .. rounds .. " rounds, sum " .. wanted .. " (Roc's own, from an untimed run), " .. runs .. " run(s)")
+print("race: Roc reads ROUNDS and POINTS at run time; kava's are constants, since kava has no arguments")
+local since = cpu1_jiffies()
+local walls = timed_walls(WHO, contestants, runs, "sum", wanted)
+race_recorded(WHO, "run_cross_scratch_race", NAME, contestants, rounds, runs, "sum", wanted, walls, since)

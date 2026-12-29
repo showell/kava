@@ -10,9 +10,11 @@
 -- either race, which hot_loop.shale, loop_cycles.shale and
 -- routine_costs.shale measure; timed_walls times contestants and gives each
 -- one's wall times; and perf_median is the median of a list of
--- times. It is also the bar's one writer, perf_record, and settled_record,
--- which settles a race's figure for code that changed before the bar takes
--- it (both below, by their own comments).
+-- times. It is also the bar's one writer, perf_record, and race_recorded,
+-- which settles a race's figures and records them with the benchmark's
+-- frozen code, the only writer of that code (both below, by their own
+-- comments); FULL_RACES names each benchmark's full race and race_text sizes
+-- its program for one.
 --
 -- kava's is kava_programs/benchmarks/fibonacci_bignum.kava, its one copy, with
 -- its steps(lo, hi, 999) given N - 1 steps (Steve 12-27), compiled
@@ -32,19 +34,23 @@ const FIB_STEPS = "steps(lo, hi, 999);"
 const FIB_ROC_SOURCE = "kava_programs/benchmarks/fibonacci_bignum.roc"
 const ROCCO_SOURCE = "kava_programs/benchmarks/rocco.kava"
 const ROCCO_ROC_SOURCE = "kava_programs/benchmarks/rocco.roc"
+const CROSS_SCRATCH_SOURCE = "kava_programs/benchmarks/cross_scratch_arrays.kava"
+const CROSS_SCRATCH_ROC_SOURCE = "kava_programs/benchmarks/cross_scratch_arrays.roc"
 const ROC = "tools:roc-0.1.0_RC1/roc"
 const KAVA_COMPILER = "_build/default/command_line_tools/kava.exe"
 const NODE_HOST = "benchmark_tools/wasm_under_node.mjs"
 const RACE_TIMEOUT_MS = 600000
+const RANGE_LOOP_SWEEPS = 300000
 
 function contestants_fail(what)
   fail("contestants.shale: " .. what)
 end
 
 -- The gate, before anything is built: it builds this checkout's compiler and
--- holds every benchmark at its gate size.
+-- holds every benchmark at its gate size, all but its frozen code
+-- (frozen=unheld), which a race at its full size writes (race_recorded).
 function gate_first()
-  local gate = run({"shale", "quality_assurance/gate.shale"}, {timeout_ms = 300000, tail = 20, want = "benchmark: the gate builds kava and holds every benchmark first"})
+  local gate = run({"shale", "quality_assurance/gate.shale", "frozen=unheld"}, {timeout_ms = 300000, tail = 20, want = "benchmark: the gate builds kava and holds every benchmark first"})
   if gate.code ~= 0 then
     print(gate.out)
     contestants_fail("the gate failed")
@@ -58,6 +64,49 @@ function sized(source, text, old, new)
   local at = find(text, old)
   if at == nil or find(text, old, at + 1) ~= nil then contestants_fail(source .. " must hold " .. old .. " exactly once") end
   return sub(text, 1, at - 1) .. new .. sub(text, at + #old, #text)
+end
+
+-- Each benchmark's race at its full size, the one its frozen code is
+-- (Steve 12-29: "yes, freeze the race-sized program"): n as the bar keys it,
+-- the rounds its median is over, and the race that times it, the only writer
+-- of its frozen code. race_text sizes the program for n.
+const FULL_RACES = {
+  fibonacci_bignum = {n = 740000, runs = 1, script = "benchmark_tools/run_fib_race.shale"},
+  rocco = {n = 60000, runs = 3, script = "benchmark_tools/run_rocco_race.shale"},
+  range_loop_two_arrays = {n = 1000, runs = 3, script = "benchmark_tools/run_range_loop_race.shale"},
+  cross_scratch_arrays = {n = 600000, runs = 3, script = "benchmark_tools/run_cross_scratch_race.shale"},
+}
+
+-- A benchmark's const of this name, the one line that holds it.
+function program_const(source, text, name)
+  local m = re_find(text, "\nconst " .. name .. ": i64 = (\\d+);\n")
+  if m == nil then contestants_fail(source .. " must hold const " .. name .. ": i64 on a line of its own") end
+  return m.groups[1]
+end
+
+-- text with its const of this name set to value.
+function const_set(source, text, name, value)
+  return sized(source, text, "const " .. name .. ": i64 = " .. program_const(source, text, name) .. ";", "const " .. name .. ": i64 = " .. value .. ";")
+end
+
+-- A benchmark's program sized for its race at n: F(n) for fib, n rounds for
+-- rocco and cross_scratch_arrays; range_loop_two_arrays races at its own
+-- SIZE alone (Steve 12-29: "yes, race it at the one size of 1000"), its
+-- SWEEPS set so a run takes a while.
+function race_text(name, n)
+  local source = "kava_programs/benchmarks/" .. name .. ".kava"
+  local text = read(source)
+  if name == "fibonacci_bignum" then
+    if n < 2 then contestants_fail("n=" .. n .. ": the fib race needs n of at least 2") end
+    return sized(source, text, FIB_STEPS, "steps(lo, hi, " .. (n - 1) .. ");")
+  elseif name == "rocco" or name == "cross_scratch_arrays" then
+    if n < 1 then contestants_fail("rounds=" .. n .. ": the race needs at least 1") end
+    return const_set(source, text, "ROUNDS", n)
+  elseif name == "range_loop_two_arrays" then
+    if "" .. n ~= program_const(source, text, "SIZE") then contestants_fail("n=" .. n .. ": range_loop_two_arrays races at its SIZE alone") end
+    return const_set(source, text, "SWEEPS", RANGE_LOOP_SWEEPS)
+  end
+  contestants_fail(name .. " is no benchmark with a race")
 end
 
 function kava_compiled(target, source, out)
@@ -108,7 +157,7 @@ function fib_contestants(n, dir)
   gate_first()
   mkdir(dir)
   local source = dir .. "/fibonacci_bignum.kava"
-  replace(source, sized(FIB_SOURCE, read(FIB_SOURCE), FIB_STEPS, "steps(lo, hi, " .. (n - 1) .. ");"))
+  replace(source, race_text("fibonacci_bignum", n))
   local x86 = kava_compiled("x86", source, dir .. "/fibonacci_bignum.x86")
   local wasm = kava_compiled("wasm", source, dir .. "/fibonacci_bignum.wasm")
   local roc = dir .. "/fibonacci_bignum_roc"
@@ -119,13 +168,6 @@ function fib_contestants(n, dir)
 end
 
 
--- rocco's const of this name, the one line that holds it.
-function rocco_const(text, name)
-  local m = re_find(text, "\nconst " .. name .. ": i64 = (\\d+);\n")
-  if m == nil then contestants_fail(ROCCO_SOURCE .. " must hold const " .. name .. ": i64 on a line of its own") end
-  return m.groups[1]
-end
-
 -- The rocco race's contestants for rounds frames, built in dir: kava's, and
 -- Roc's, whose listing is "elf".
 function rocco_contestants(rounds, dir)
@@ -134,12 +176,29 @@ function rocco_contestants(rounds, dir)
   mkdir(dir)
   local text = read(ROCCO_SOURCE)
   local source = dir .. "/rocco.kava"
-  replace(source, sized(ROCCO_SOURCE, text, "const ROUNDS: i64 = " .. rocco_const(text, "ROUNDS") .. ";", "const ROUNDS: i64 = " .. rounds .. ";"))
+  replace(source, race_text("rocco", rounds))
   local x86 = kava_compiled("x86", source, dir .. "/rocco.x86")
   local wasm = kava_compiled("wasm", source, dir .. "/rocco.wasm")
   local roc = roc_built(ROCCO_ROC_SOURCE, dir .. "/rocco_roc")
   local all = kava_contestants(x86, wasm)
-  push(all, {name = "roc", argv = {roc, "" .. rounds, rocco_const(text, "NODES"), rocco_const(text, "POINTS")}, want = "race: Roc's contestant", image = roc, listing = "elf"})
+  push(all, {name = "roc", argv = {roc, "" .. rounds, program_const(ROCCO_SOURCE, text, "NODES"), program_const(ROCCO_SOURCE, text, "POINTS")}, want = "race: Roc's contestant", image = roc, listing = "elf"})
+  return all
+end
+
+-- The cross_scratch_arrays race's contestants for rounds rounds, built in
+-- dir: kava's, and its Roc twin's, which reads ROUNDS and POINTS from its
+-- arguments, POINTS from the kava program's const, its one home.
+function cross_scratch_contestants(rounds, dir)
+  gate_first()
+  mkdir(dir)
+  local text = read(CROSS_SCRATCH_SOURCE)
+  local source = dir .. "/cross_scratch_arrays.kava"
+  replace(source, race_text("cross_scratch_arrays", rounds))
+  local x86 = kava_compiled("x86", source, dir .. "/cross_scratch_arrays.x86")
+  local wasm = kava_compiled("wasm", source, dir .. "/cross_scratch_arrays.wasm")
+  local roc = roc_built(CROSS_SCRATCH_ROC_SOURCE, dir .. "/cross_scratch_arrays_roc")
+  local all = kava_contestants(x86, wasm)
+  push(all, {name = "roc", argv = {roc, "" .. rounds, program_const(CROSS_SCRATCH_SOURCE, text, "POINTS")}, want = "race: Roc's contestant", image = roc, listing = "elf"})
   return all
 end
 
@@ -209,8 +268,8 @@ end
 -- The bar's one writer. perf_record(tool, who, n, image, figures) sets each
 -- figure in benchmark_tools/perf_bar.tsv, one line per tool, contestant, n and
 -- figure, n the size the tool ran (F(n) for the fib race's tools, ROUNDS, the
--- frames run, for the rocco race, the arrays' length for
--- time_range_loop_two_arrays.shale), image the file the contestant's code is
+-- frames run, for the rocco and cross_scratch_arrays races, the arrays'
+-- length for the range_loop race), image the file the contestant's code is
 -- in (its image above): the commit (HEAD's short hash), whether the tree had
 -- changes beyond the bar itself ("clean" or "changed"), the value, and the
 -- image's sha256, its code. Only a contestant whose code changed is recorded
@@ -222,7 +281,7 @@ end
 -- once. The code is the image alone: a new wasmtime, node or Roc with the
 -- same image is not a change. Where we lead is the bar (WORKING.md); git
 -- keeps what it was. hot_loop.shale and loop_cycles.shale call it with their
--- exact counts, and the races through settled_record.
+-- exact counts, and the races through race_recorded.
 
 const PERF_BAR = "benchmark_tools/perf_bar.tsv"
 const PERF_HEADER = "commit\ttree\ttool\twho\tn\tfigure\tvalue\tcode"
@@ -292,16 +351,16 @@ end
 
 -- A race's wall time for code that changed is settled before the bar takes
 -- it (Steve 12-29: a rerun must agree, within 10%, at most 4 medians, and
--- nothing is recorded if none agree). settled_record takes a contestant's
--- walls from timed_walls: if the bar holds its code already, perf_record
--- keeps the row as ever. Otherwise it times runs more at a time until two of
--- its medians are within SETTLE_PERCENT of each other, and records the median
--- of every run; after SETTLE_MEDIANS medians with no two agreeing it records
--- nothing, so the bar keeps its row for the old code and the next race tries
--- again, and it prints the medians and CPU 1's steal since the race began,
--- since (from cpu1_jiffies): the share of CPU 1's time the hypervisor gave
--- other tenants, the likeliest cause of noise on this droplet (Steve 12-29:
--- "the most likely cause will still be that this box shares CPU cycles with
+-- nothing is recorded if none agree). settled_median takes a contestant's
+-- walls from timed_walls: if the bar holds its code already, it is the
+-- median as ever. Otherwise it times runs more at a time until two of its
+-- medians are within SETTLE_PERCENT of each other, and answers the median of
+-- every run; after SETTLE_MEDIANS medians with no two agreeing it answers
+-- none, so nothing is recorded and the next race tries again, and it prints
+-- the medians and CPU 1's steal since the race began, since (from
+-- cpu1_jiffies): the share of CPU 1's time the hypervisor gave other
+-- tenants, the likeliest cause of noise on this droplet (Steve 12-29: "the
+-- most likely cause will still be that this box shares CPU cycles with
 -- other DO customers").
 const SETTLE_PERCENT = 10
 const SETTLE_MEDIANS = 4
@@ -357,14 +416,12 @@ function map_text(numbers)
   return texts
 end
 
-function settled_record(who, tool, c, n, runs, what, wanted, walls, since)
-  local figure = "median_wall_ms_" .. runs .. "_rounds"
+function settled_median(who, tool, c, n, figure, runs, what, wanted, walls, since)
   local all = {}
   for w in walls do push(all, w) end
   if perf_unchanged(tool, c.name, n, figure, c.image) then
     print(c.name .. ": median " .. perf_median(all) .. " ms wall over " .. #all .. " run(s)")
-    perf_record(tool, c.name, n, c.image, {{name = figure, value = "" .. perf_median(all)}})
-    return nil
+    return {settled = true, unchanged = true, median = perf_median(all)}
   end
   local medians = {perf_median(walls)}
   while not medians_agree(medians) and #medians < SETTLE_MEDIANS do
@@ -375,11 +432,110 @@ function settled_record(who, tool, c, n, runs, what, wanted, walls, since)
   end
   if medians_agree(medians) then
     print(c.name .. ": settled, medians " .. join(map_text(medians), ", ") .. " ms; median " .. perf_median(all) .. " ms wall over " .. #all .. " run(s)")
-    perf_record(tool, c.name, n, c.image, {{name = figure, value = "" .. perf_median(all)}})
-    return nil
+    return {settled = true, unchanged = false, median = perf_median(all)}
   end
   local now = cpu1_jiffies()
   local steal = "unknown"
   if now.total > since.total then steal = "" .. ((now.steal - since.steal) * 100 // (now.total - since.total)) .. "%" end
-  print("unsettled: " .. tool .. " " .. c.name .. " n=" .. n .. ": medians " .. join(map_text(medians), ", ") .. " ms, no two within " .. SETTLE_PERCENT .. "%; the bar keeps its row. CPU 1's steal since the race began: " .. steal)
+  print("unsettled: " .. tool .. " " .. c.name .. " n=" .. n .. ": medians " .. join(map_text(medians), ", ") .. " ms, no two within " .. SETTLE_PERCENT .. "%. CPU 1's steal since the race began: " .. steal)
+  return {settled = false, unchanged = false, median = 0}
+end
+
+-- The bar's figure for this tool, contestant, n and figure: {found, value}.
+function perf_was(tool, who, n, figure)
+  if exists(PERF_BAR) then
+    local key = perf_key(tool, who, n, figure)
+    for l in lines(read(PERF_BAR)) do
+      local p = split(l, "\t")
+      if #p >= 7 and perf_row_key(p) == key then return {found = true, value = tonumber(p[7])} end
+    end
+  end
+  return {found = false, value = 0}
+end
+
+-- A slowdown past the box's noise stops a race: an A/A run of ab_time.shale,
+-- the same build on both sides, keeps single rounds within about 6%
+-- (TOOLS.md). Steve 12-29: "We can allow slowdowns when the commit says so.
+-- We should obviously be extremely skeptical of any slowdown."
+const SLOWER_PERCENT = 6
+
+-- A benchmark's wasm module as binaryen's wasm-dis prints it, its frozen
+-- .wasm.code.
+function wasm_text(wasm)
+  local r = run({real("opam:bin") .. "/wasm-dis", wasm}, {timeout_ms = 60000, whole = 8000000, env = {PATH = real("opam:bin") .. ":/usr/bin:/bin"}, want = "frozen code: binaryen's wasm-dis, the frozen wasm's text"})
+  if r.ended ~= "exit" or r.code ~= 0 then contestants_fail("wasm-dis " .. wasm .. ": " .. r.out) end
+  return r.out
+end
+
+-- A benchmark's executable as objdump disassembles it, from its entry to its
+-- end, at its load address (it has no sections), after a line with its
+-- sha256, the code the bar keys its figures by: the messages at its end
+-- disassemble as junk, so the hash holds every byte where the listing
+-- can't. Its frozen .x86.code.
+function x86_text(x86)
+  local h = run({"readelf", "-h", x86}, {timeout_ms = 10000, whole = 20000})
+  local l = run({"readelf", "-l", x86}, {timeout_ms = 10000, whole = 20000})
+  if h.code ~= 0 or l.code ~= 0 then contestants_fail("readelf " .. x86 .. ": " .. h.out .. l.out) end
+  local e = re_find(h.out, "Entry point address:\\s+(0x[0-9a-f]+)")
+  local v = re_find(l.out, "LOAD\\s+0x0+\\s+(0x[0-9a-f]+)")
+  if e == nil or v == nil then contestants_fail("readelf names no entry or load address for " .. x86) end
+  local r = run({"objdump", "-D", "-M", "intel", "--no-show-raw-insn", "-b", "binary", "-m", "i386:x86-64", "--adjust-vma=" .. v.groups[1], "--start-address=" .. e.groups[1], x86}, {timeout_ms = 60000, whole = 8000000})
+  if r.ended ~= "exit" or r.code ~= 0 then contestants_fail("objdump " .. x86 .. ": " .. r.out) end
+  local kept = {"sha256 " .. perf_code(x86) .. ", every byte of the executable; objdump reads its messages as instructions too"}
+  for line in lines(r.out) do
+    if re_find(line, "^\\s*[0-9a-f]+:") ~= nil then push(kept, line) end
+  end
+  return join(kept, "\n") .. "\n"
+end
+
+-- A race's end, after timed_walls: each contestant's median settled
+-- (settled_median), then the bar's figures and, at the benchmark's full race
+-- (FULL_RACES), its frozen code written together, or nothing written at all.
+-- A kava contestant whose code changed stops the race when its median
+-- doesn't settle, or when it is slower than the bar's by more than
+-- SLOWER_PERCENT, unless the race was given slower=accepted, which its
+-- commit then explains; any slowdown at all is printed as SLOWER. The
+-- frozen code is the race's own build, so the frozen x86's sha256 is the
+-- one its bar row holds, and no other tool writes it (Steve 12-29: "We
+-- can't just refreeze the bytes generated for benchmark programs without
+-- doing a critical pass on them.").
+function race_recorded(who, tool, name, contestants, n, runs, what, wanted, walls, since)
+  local full = FULL_RACES[name]
+  local figure = "median_wall_ms_" .. runs .. "_rounds"
+  local accepted = arg("slower", "") == "accepted"
+  local settled = {}
+  local stops = {}
+  for c in contestants do
+    local s = settled_median(who, tool, c, n, figure, runs, what, wanted, walls[c.name], since)
+    push(settled, {c = c, s = s})
+    if starts_with(c.name, "kava-") and not s.unchanged then
+      if not s.settled then
+        push(stops, c.name .. "'s median didn't settle")
+      else
+        local was = perf_was(tool, c.name, n, figure)
+        if was.found and s.median > was.value then
+          print("SLOWER: " .. c.name .. " " .. s.median .. " ms against the bar's " .. was.value .. " ms, " .. ((s.median - was.value) * 100 // was.value) .. "% slower")
+          if s.median * 100 > was.value * (100 + SLOWER_PERCENT) and not accepted then
+            push(stops, c.name .. " is slower than the bar by more than the box's noise of " .. SLOWER_PERCENT .. "%")
+          end
+        end
+      end
+    end
+  end
+  if #stops > 0 then
+    for s in stops do print("stopped: " .. s) end
+    fail(who .. ": nothing recorded, nothing frozen. A slowdown is checked with ab_time.shale against the commit before (TOOLS.md); slower=accepted records it, and its commit says why")
+  end
+  for x in settled do
+    if x.s.settled then perf_record(tool, x.c.name, n, x.c.image, {{name = figure, value = "" .. x.s.median}}) end
+  end
+  if n ~= full.n or runs ~= full.runs then
+    print("not frozen: n=" .. n .. ", runs=" .. runs .. " is not " .. name .. "'s full race, n=" .. full.n .. ", runs=" .. full.runs)
+    return nil
+  end
+  for c in contestants do
+    if c.name == "kava-x86" then replace("kava_programs/benchmarks/" .. name .. ".x86.code", x86_text(c.image)) end
+    if c.name == "kava-wasm" then replace("kava_programs/benchmarks/" .. name .. ".wasm.code", wasm_text(c.image)) end
+  end
+  print("froze kava_programs/benchmarks/" .. name .. ".x86.code and .wasm.code, the code this race timed")
 end

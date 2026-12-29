@@ -1,0 +1,36 @@
+-- benchmark_tools/run_range_loop_race.shale: the range_loop_two_arrays race,
+-- kava against its past self, from the repository's root:
+--
+--   shale benchmark_tools/run_range_loop_race.shale                    -- three runs: the full race
+--   shale benchmark_tools/run_range_loop_race.shale slower=accepted    -- a slowdown the commit explains
+--
+-- kava_programs/benchmarks/range_loop_two_arrays.kava, a range loop over one
+-- array that reads a second, the shape a range loop's guard serves, at its
+-- own SIZE of 1000 (Steve 12-29: "yes, race it at the one size of 1000"),
+-- its SWEEPS set by contestants.shale's race_text. Each build runs as each of
+-- kava_contestants (contestants.shale), timed on CPU 1 under the timing
+-- lock, and its sum is held to the one the program means: SWEEPS is even, so
+-- a ends as it began, 0 to SIZE - 1. Each median is settled into the bar by
+-- race_recorded, n the arrays' length, which at the full race also writes
+-- the program's frozen code, the only way it is written.
+
+use("./contestants.shale")
+
+const WHO = "run_range_loop_race.shale"
+const NAME = "range_loop_two_arrays"
+const DIR = "_build/race"
+
+local full = FULL_RACES[NAME]
+local runs = arg("runs", full.runs)
+gate_first()
+mkdir(DIR)
+local source = DIR .. "/" .. NAME .. ".kava"
+replace(source, race_text(NAME, full.n))
+local wasm = kava_compiled("wasm", source, DIR .. "/" .. NAME .. ".wasm")
+local x86 = kava_compiled("x86", source, DIR .. "/" .. NAME .. ".x86")
+local wanted = "" .. (full.n * (full.n - 1) // 2)
+local contestants = kava_contestants(x86, wasm)
+print("race: " .. NAME .. " at " .. full.n .. " elements, " .. runs .. " run(s)")
+local since = cpu1_jiffies()
+local walls = timed_walls(WHO, contestants, runs, "sum", wanted)
+race_recorded(WHO, "run_range_loop_race", NAME, contestants, full.n, runs, "sum", wanted, walls, since)

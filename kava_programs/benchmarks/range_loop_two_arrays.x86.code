@@ -1,10 +1,10 @@
-sha256 d785629e947873e9738d9f07c8a10e9928f9e7bfd6ea7037f7505a41fb164c68, every byte of the executable; objdump reads its messages as instructions too
+sha256 ebfb96ca56bda3e29653636cde66215290f2780b4c4b51e2291c7c818633151c, every byte of the executable; objdump reads its messages as instructions too
   4000b0:	mov    rbp,rsp
   4000b3:	sub    rsp,0x0
   4000b7:	xor    ebx,ebx
   4000b9:	mov    r8d,0x3e8
   4000bf:	mov    QWORD PTR [rip+0xf3a],r8        # 0x401000
-  4000c6:	mov    r8d,0x3
+  4000c6:	mov    r8d,0x493e0
   4000cc:	mov    QWORD PTR [rip+0xf35],r8        # 0x401008
   4000d3:	mov    r8d,0x1
   4000d9:	mov    QWORD PTR [rip+0xf30],r8        # 0x401010
@@ -47,8 +47,8 @@ sha256 d785629e947873e9738d9f07c8a10e9928f9e7bfd6ea7037f7505a41fb164c68, every b
   400192:	mov    r8,r9
   400195:	jmp    0x400147
   40019a:	mov    r8d,0x0
-  4001a0:	nop    DWORD PTR [rax+0x0]
-  4001a4:	cmp    r8,0x3
+  4001a0:	nop
+  4001a1:	cmp    r8,0x493e0
   4001a8:	jge    0x4001de
   4001ae:	lea    r9,[rip+0xe63]        # 0x401018
   4001b5:	lea    r10,[rip+0xe7c]        # 0x401038
@@ -60,7 +60,7 @@ sha256 d785629e947873e9738d9f07c8a10e9928f9e7bfd6ea7037f7505a41fb164c68, every b
   4001cc:	add    r9,0x1
   4001d0:	jo     0x4004c3
   4001d6:	mov    r8,r9
-  4001d9:	jmp    0x4001a4
+  4001d9:	jmp    0x4001a1
   4001de:	mov    r8d,0x0
   4001e4:	mov    r9d,0x0
   4001ea:	lea    r10,[rip+0xe27]        # 0x401018

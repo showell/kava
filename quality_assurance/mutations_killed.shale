@@ -17,12 +17,11 @@
 --   shale --undo-on-stop quality_assurance/mutations_killed.shale only=vm_index_bound,x86_range_exit
 --
 -- A mutation of wasm or x86 that reaches a benchmark's code is killed by the
--- benchmark's frozen code before any oracle is read. refreeze=1 judges each
--- mutation by the programs' oracles alone: every gate run of a mutant
--- refreezes every benchmark, and each benchmark's frozen files are put back
--- after it, byte for byte, and checked:
+-- benchmark's frozen code before any oracle is read. unfrozen=1 judges each
+-- mutation by the programs' oracles alone: every gate run of a mutant passes
+-- frozen=unheld, which holds everything but the frozen code:
 --
---   shale --undo-on-stop quality_assurance/mutations_killed.shale refreeze=1
+--   shale --undo-on-stop quality_assurance/mutations_killed.shale unfrozen=1
 --
 -- --undo-on-stop puts a mutated file back if the run itself stops. It refuses
 -- to start unless git sees no change under compiler_layers/, pascal_backend/,
@@ -237,17 +236,7 @@ function names_given(text)
 end
 
 const ONLY = names_given(arg("only", ""))
-const REFREEZE = arg("refreeze", 0) == 1
-
--- Every benchmark's frozen code, as {names, files}: the names refreeze= takes,
--- and each frozen file's path and text.
-function frozen_code()
-  local names = {}
-  local files = {}
-  for p in glob("kava_programs/benchmarks/*.wasm.code") do push(names, re_find(p, "([^/]+)\\.wasm\\.code$").groups[1]) end
-  for p in glob("kava_programs/benchmarks/*.code") do push(files, {path = p, text = read(p)}) end
-  return {names = names, files = files}
-end
+const UNFROZEN = arg("unfrozen", 0) == 1
 
 -- What git sees changed under the watched folders, one line each.
 function watched_changes()
@@ -299,11 +288,11 @@ function gates_for(path)
   return {GATE}
 end
 
-function judged(m, refrozen)
+function judged(m)
   local found = {}
   for script in gates_for(m.file) do
     local args = {}
-    if script == GATE and refrozen ~= "" then args = {"refreeze=" .. refrozen} end
+    if script == GATE and UNFROZEN then args = {"frozen=unheld"} end
     local g = gate_run(script, args)
     g.script = script
     push(found, g)
@@ -346,22 +335,14 @@ for script in {GATE, PASCAL_GATE} do
   print("ok   " .. script .. " passes unmutated (" .. g.ms .. " ms)")
 end
 
-local frozen = frozen_code()
-local refrozen = ""
-if REFREEZE then refrozen = join(frozen.names, ",") end
-
 local results = {}
 for m in chosen do
   local original = read(m.file)
   local at = find(original, m.old)
   replace(m.file, sub(original, 1, at - 1) .. m.new .. sub(original, at + #m.old))
-  local attempted = attempt(judged, m, refrozen)
+  local attempted = attempt(judged, m)
   replace(m.file, original)
   if read(m.file) ~= original then fail(WHO .. ": " .. m.file .. " is not back byte for byte after " .. m.name) end
-  for f in frozen.files do
-    if read(f.path) ~= f.text then replace(f.path, f.text) end
-    if read(f.path) ~= f.text then fail(WHO .. ": " .. f.path .. " is not back byte for byte after " .. m.name) end
-  end
   if #watched_changes() > 0 then fail(WHO .. ": git still sees a change after restoring " .. m.name .. ":\n" .. join(watched_changes(), "\n")) end
   if not attempted.ok then fail(WHO .. ": " .. m.name .. ": judging it stopped (" .. m.file .. " is restored): " .. attempted.error) end
   local killed_by = {}
@@ -394,7 +375,7 @@ for r in results do
 end
 print("")
 local judged_by = "every check"
-if REFREEZE then judged_by = "the programs' oracles alone, every benchmark refrozen" end
+if UNFROZEN then judged_by = "the programs' oracles alone, the frozen code unheld" end
 print(#results .. " mutations judged by " .. judged_by .. ", in " .. (total_ms // 1000) .. " s of gate runs: " .. killed .. " killed, " .. #survivors .. " survived, " .. #refused .. " refused")
 for m in survivors do
   print("survived " .. m.name .. " (" .. m.file .. "): " .. m.why)

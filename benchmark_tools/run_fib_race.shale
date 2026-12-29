@@ -1,20 +1,22 @@
 -- benchmark_tools/run_fib_race.shale: the fib race, kava against Roc, from
 -- the repository's root:
 --
---   shale benchmark_tools/run_fib_race.shale              -- F(740000), the full size
+--   shale benchmark_tools/run_fib_race.shale              -- F(740000), one round: the full race
 --   shale benchmark_tools/run_fib_race.shale n=20000      -- a quick check
---   shale benchmark_tools/run_fib_race.shale runs=3       -- three rounds
+--   shale benchmark_tools/run_fib_race.shale slower=accepted   -- a slowdown the commit explains
 --
 -- The contestants are contestants.shale's, timed by its timed_walls, each
 -- one's F(N) line held to node BigInt's (verify_fibonacci.js, untimed), and
--- each median settled into the bar by settled_record.
+-- each median settled into the bar by race_recorded, which at the full race
+-- (contestants.shale's FULL_RACES) also writes fib's frozen code, the only
+-- way it is written.
 
 use("./contestants.shale")
 
 const WHO = "run_fib_race.shale"
 
-local n = arg("n", 740000)
-local runs = arg("runs", 1)
+local n = arg("n", FULL_RACES.fibonacci_bignum.n)
+local runs = arg("runs", FULL_RACES.fibonacci_bignum.runs)
 local contestants = fib_contestants(n, "_build/race")
 
 local oracle = run({"node", "benchmark_tools/verify_fibonacci.js", "" .. n}, {timeout_ms = RACE_TIMEOUT_MS, whole = 4000000, nice = 19, want = "race: node BigInt's F(N), the oracle"})
@@ -23,6 +25,4 @@ local wanted = first_line(oracle.out)
 print("race: F(" .. n .. "), " .. #wanted .. " digits, " .. runs .. " round(s)")
 local since = cpu1_jiffies()
 local walls = timed_walls(WHO, contestants, runs, "F(N)", wanted)
-for c in contestants do
-  settled_record(WHO, "run_fib_race", c, n, runs, "F(N)", wanted, walls[c.name], since)
-end
+race_recorded(WHO, "run_fib_race", "fibonacci_bignum", contestants, n, runs, "F(N)", wanted, walls, since)

@@ -189,7 +189,7 @@
   (block $block1
    (block $block
     (global.set $global$1
-     (i64.const 40)
+     (i64.const 60000)
     )
     (global.set $global$2
      (i64.const 63)
@@ -2695,7 +2695,7 @@
      (if
       (i64.lt_s
        (local.get $141)
-       (i64.const 40)
+       (i64.const 60000)
       )
       (then
        (local.set $142

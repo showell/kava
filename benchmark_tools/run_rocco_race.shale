@@ -1,12 +1,14 @@
 -- benchmark_tools/run_rocco_race.shale: the rocco race, kava against Roc,
 -- from the repository's root:
 --
---   shale benchmark_tools/run_rocco_race.shale                -- 60000 rounds, the full size
+--   shale benchmark_tools/run_rocco_race.shale                -- 60000 rounds, three runs: the full race
 --   shale benchmark_tools/run_rocco_race.shale rounds=3000    -- a quick check
---   shale benchmark_tools/run_rocco_race.shale runs=3         -- three runs each
+--   shale benchmark_tools/run_rocco_race.shale slower=accepted   -- a slowdown the commit explains
 --
 -- The contestants are contestants.shale's, timed by its timed_walls, and each
--- median settled into the bar by settled_record, n the rounds. At the full size each
+-- median settled into the bar by race_recorded, n the rounds, which at the
+-- full race (contestants.shale's FULL_RACES) also writes rocco's frozen code,
+-- the only way it is written. At the full size each
 -- checksum is held to the known one, -42564921633626 (roc-js-interpreter's
 -- rocco.js and rocco.roc, checked independently); below it, the oracle is
 -- Roc's own checksum, from one untimed run of Roc's contestant before the
@@ -18,16 +20,15 @@
 use("./contestants.shale")
 
 const WHO = "run_rocco_race.shale"
-const FULL_ROUNDS = 60000
 const FULL_CHECKSUM = "-42564921633626"
 
-local rounds = arg("rounds", FULL_ROUNDS)
-local runs = arg("runs", 1)
+local rounds = arg("rounds", FULL_RACES.rocco.n)
+local runs = arg("runs", FULL_RACES.rocco.runs)
 local contestants = rocco_contestants(rounds, "_build/race")
 
 local wanted = FULL_CHECKSUM
 local oracle_is = "the known checksum"
-if rounds ~= FULL_ROUNDS then
+if rounds ~= FULL_RACES.rocco.n then
   local roc = nil
   for c in contestants do
     if c.name == "roc" then roc = c end
@@ -41,6 +42,4 @@ print("race: rocco, " .. rounds .. " rounds, checksum " .. wanted .. " (" .. ora
 print("race: Roc reads ROUNDS, NODES and POINTS at run time; kava's are constants, since kava has no arguments")
 local since = cpu1_jiffies()
 local walls = timed_walls(WHO, contestants, runs, "checksum", wanted)
-for c in contestants do
-  settled_record(WHO, "run_rocco_race", c, rounds, runs, "checksum", wanted, walls[c.name], since)
-end
+race_recorded(WHO, "run_rocco_race", "rocco", contestants, rounds, runs, "checksum", wanted, walls, since)

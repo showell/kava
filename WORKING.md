@@ -360,7 +360,9 @@ race Roc with Roc not having records in rocco.").
 benchmark_tools/perf_bar.tsv holds each figure's current value, replaced in
 place; a change that makes one worse says so in its commit, and git keeps
 what it was (Steve 12-27: "I want us to just say that's our bar now. We
-don't want to regress.").
+don't want to regress."). Every benchmark races, at least against its past
+self, and its race is the only writer of its frozen code, stopping at a
+slowdown past the box's noise (benchmark_tools/TOOLS.md says how).
 
 **Inlining: small functions only, on wasm and x86.** Inlining strikes the
 mainstream balance. A function is inlined when it does at most 45

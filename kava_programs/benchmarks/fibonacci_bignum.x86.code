@@ -1,4 +1,4 @@
-sha256 6027d62b8f4b0636648a8f59ccaec0d8263dd2cfdac282e65da8b943ee6d183d, every byte of the executable; objdump reads its messages as instructions too
+sha256 b77e98646abc0e855f5a4ad299f7fbeb2204df5b5d28b68bb7013a3a675508d6, every byte of the executable; objdump reads its messages as instructions too
   4000b0:	mov    rbp,rsp
   4000b3:	sub    rsp,0x0
   4000b7:	xor    ebx,ebx
@@ -30,7 +30,7 @@ sha256 6027d62b8f4b0636648a8f59ccaec0d8263dd2cfdac282e65da8b943ee6d183d, every b
   400146:	mov    DWORD PTR [rip+0x1f0b],r8d        # 0x402058
   40014d:	lea    r8,[rip+0x1ecc]        # 0x402020
   400154:	lea    r9,[rip+0x1ee5]        # 0x402040
-  40015b:	mov    r10d,0x3e7
+  40015b:	mov    r10d,0xb4a9f
   400161:	push   r8
   400163:	push   r9
   400165:	push   r10

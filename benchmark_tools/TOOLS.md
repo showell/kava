@@ -51,6 +51,24 @@ all the caveats."
   Rocco's 3D game math in f64 run ROUNDS times, its checksum held to the known
   one at the full size and, below it, to Roc's own, from an untimed run of
   Roc's contestant. Its header has the run lines and sizes.
+- **`run_cross_scratch_race.shale`**, the same for cross_scratch_arrays,
+  rocco's array access in miniature, its sum held to its Roc twin's own.
+- **`run_range_loop_race.shale`**, kava against its past self on
+  range_loop_two_arrays, a range loop over one array that reads a second,
+  the shape a range loop's guard serves, at its one size of 1000, its sum
+  held to the one the program means.
+- **Every benchmark has a race, and its race is the only writer of its frozen
+  code** (Steve 12-29: "We can't just refreeze the bytes generated for
+  benchmark programs without doing a critical pass on them."). Each race's
+  full size and rounds are `contestants.shale`'s FULL_RACES. At its full race
+  a race records the bar and writes the benchmark's `.wasm.code` and
+  `.x86.code` from the very builds it timed, together, or nothing at all: a
+  kava contestant whose new code doesn't settle, or is slower than the bar by
+  more than 6% (the A/A noise of `ab_time.shale`, below), stops it, and
+  `slower=accepted` records that slowdown, which its commit then explains
+  (Steve 12-29: "We can allow slowdowns when the commit says so. We should
+  obviously be extremely skeptical of any slowdown."). Any slowdown at all
+  prints `SLOWER:`.
 - **`hot_loop.shale`**, where the instructions go: a contestant under
   callgrind, its totals, its instructions a pass of the hot loop, and the hot
   code disassembled with each instruction's count and simulated
@@ -104,7 +122,7 @@ all the caveats."
   perf_record with the commit, whether the tree had changes and its code's
   sha256. A figure is replaced only when the contestant's code changed, and
   a race's wall time for changed code is settled first, by reruns that must
-  agree (its settled_record); its comments say how. Commit it
+  agree (its race_recorded); its comments say how. Commit it
   with the change it measured (WORKING.md: where we lead is the bar).
 - **`ab_time.shale`**, whether a change made a build faster: two builds of one
   contestant, `a=` and `b=` (a .wasm runs under `host=`), alternating on
@@ -113,23 +131,21 @@ all the caveats."
   on both sides: they come out near 1.00, single rounds within about 6%.
   Steve 12-27: race each backend against its past self between the first and
   the final race, not against Roc.
-- **`time_range_loop_two_arrays.shale`**, how fast a range loop over one
-  array that reads a second runs, the shape a range loop's guard serves:
-  `kava_programs/benchmarks/range_loop_two_arrays.kava` at each size in the
-  tool's SIZES, timed as each of kava's contestants, its sum held to the one
-  the program means (its header has the run lines).
 - **The gate's frozen code.** The gate holds each benchmark's wasm module, as
   binaryen's `wasm-dis` prints it, and its x86 executable, as objdump
-  disassembles it from its entry, to the program's `.wasm.code` and
+  disassembles it from its entry, both built at its race's full size, the
+  code the race times, to the program's `.wasm.code` and
   `.x86.code` (Steve 12-27: "Mostly we want to notice when code generation
   changes for any program that we have successfully benchmarked. We don't
   want to regress performance improvements. We certainly can't trust wall
   time in gates."). The whole binary is frozen, shared runtime routines too,
   so a change to one is a reminder of every benchmark. A change fails the gate
-  with the diff's start; `refreeze=<name>,<name>` writes the new code (the
-  gate's header has the rule). The text is the third-party tools' too: a new
-  binaryen or binutils can change it with no change of ours, and then a
-  refreeze says so. Roc and wall time stay out of the gate.
+  with the diff's start and the race that writes the new code. The frozen
+  x86's first line is the executable's sha256, the code its bar rows are
+  keyed by. The text is the third-party tools' too: a new binaryen or
+  binutils can change it with no change of ours, and then the race, finding
+  its code unchanged in the bar, writes the new text and its commit says so.
+  Roc and wall time stay out of the gate.
 - **`contestants.shale`**, the library the racing, timing and counting tools
   use, its header listing what it gives (both races' contestants and the
   timing loop they share among them).

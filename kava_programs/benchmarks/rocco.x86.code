@@ -1,8 +1,8 @@
-sha256 b073a8b1ca86307e4aeeacc55c65371faff5028f888ef4e74e9707a0ce1d8b64, every byte of the executable; objdump reads its messages as instructions too
+sha256 db49a91399612543152a6e95040ac4552173ec272ef87e3b8d9f2bfa339ae9b1, every byte of the executable; objdump reads its messages as instructions too
   4000b0:	mov    rbp,rsp
   4000b3:	sub    rsp,0x60
   4000b7:	xor    ebx,ebx
-  4000b9:	mov    r8d,0x28
+  4000b9:	mov    r8d,0xea60
   4000bf:	mov    QWORD PTR [rip+0x3f3a],r8        # 0x404000
   4000c6:	mov    r8d,0x3f
   4000cc:	mov    QWORD PTR [rip+0x3f35],r8        # 0x404008
@@ -989,41 +989,41 @@ sha256 b073a8b1ca86307e4aeeacc55c65371faff5028f888ef4e74e9707a0ce1d8b64, every b
   40161c:	movq   xmm2,rax
   401621:	movsd  QWORD PTR [rbp-0x60],xmm2
   401626:	mov    r8d,0x0
-  40162c:	cmp    r8,0x28
-  401630:	jge    0x401656
-  401636:	call   0x402d1c
-  40163b:	movq   xmm2,rax
-  401640:	movsd  xmm3,QWORD PTR [rbp-0x60]
-  401645:	addsd  xmm3,xmm2
-  401649:	movsd  QWORD PTR [rbp-0x60],xmm3
-  40164e:	inc    r8
-  401651:	jmp    0x40162c
-  401656:	movabs rax,0x412e848000000000
-  401660:	movq   xmm2,rax
-  401665:	movsd  xmm3,QWORD PTR [rbp-0x60]
-  40166a:	mulsd  xmm3,xmm2
-  40166e:	movabs rcx,0x43e0000000000000
-  401678:	movq   xmm2,rcx
-  40167d:	ucomisd xmm2,xmm3
-  401681:	jbe    0x4019f7
-  401687:	movabs rcx,0xc3e0000000000000
-  401691:	movq   xmm2,rcx
-  401696:	ucomisd xmm3,xmm2
-  40169a:	jb     0x4019f7
-  4016a0:	cvttsd2si r8,xmm3
-  4016a5:	mov    rax,r8
-  4016a8:	call   0x4016b9
-  4016ad:	mov    eax,0x3c
-  4016b2:	mov    edi,0x0
-  4016b7:	syscall
-  4016b9:	sub    rsp,0x20
-  4016bd:	lea    rsi,[rsp+0x20]
-  4016c2:	dec    rsi
-  4016c5:	mov    edx,0xa
-  4016ca:	mov    BYTE PTR [rsi],dl
-  4016cc:	mov    rdi,rax
-  4016cf:	mov    ecx,0xa
-  4016d4:	nop    DWORD PTR [rax+0x0]
+  40162c:	cmp    r8,0xea60
+  401633:	jge    0x401659
+  401639:	call   0x402d1c
+  40163e:	movq   xmm2,rax
+  401643:	movsd  xmm3,QWORD PTR [rbp-0x60]
+  401648:	addsd  xmm3,xmm2
+  40164c:	movsd  QWORD PTR [rbp-0x60],xmm3
+  401651:	inc    r8
+  401654:	jmp    0x40162c
+  401659:	movabs rax,0x412e848000000000
+  401663:	movq   xmm2,rax
+  401668:	movsd  xmm3,QWORD PTR [rbp-0x60]
+  40166d:	mulsd  xmm3,xmm2
+  401671:	movabs rcx,0x43e0000000000000
+  40167b:	movq   xmm2,rcx
+  401680:	ucomisd xmm2,xmm3
+  401684:	jbe    0x4019f7
+  40168a:	movabs rcx,0xc3e0000000000000
+  401694:	movq   xmm2,rcx
+  401699:	ucomisd xmm3,xmm2
+  40169d:	jb     0x4019f7
+  4016a3:	cvttsd2si r8,xmm3
+  4016a8:	mov    rax,r8
+  4016ab:	call   0x4016bc
+  4016b0:	mov    eax,0x3c
+  4016b5:	mov    edi,0x0
+  4016ba:	syscall
+  4016bc:	sub    rsp,0x20
+  4016c0:	lea    rsi,[rsp+0x20]
+  4016c5:	dec    rsi
+  4016c8:	mov    edx,0xa
+  4016cd:	mov    BYTE PTR [rsi],dl
+  4016cf:	mov    rdi,rax
+  4016d2:	mov    ecx,0xa
+  4016d7:	nop    DWORD PTR [rax+0x0]
   4016db:	cqo
   4016dd:	idiv   rcx
   4016e0:	test   rdx,rdx

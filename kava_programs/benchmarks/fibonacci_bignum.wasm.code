@@ -83,7 +83,7 @@
   (call $21
    (i64.const 296)
    (i64.const 328)
-   (i64.const 999)
+   (i64.const 739999)
   )
   (call $23
    (i64.const 296)
