@@ -1,6 +1,6 @@
 -- budget: programs=1000 steps=200000000 kept_bytes=67108864
 -- quality_assurance/mutations_killed.shale: how strong the gates are, by
--- mutation. Each mutation below is one exact edit of
+-- mutation. Each mutation, in quality_assurance/mutations.shale, is one exact edit of
 -- one compiler source, the kind of slip a real bug could be (an off-by-one
 -- bound, a relation swapped, a printer's rounding digit, a trap's status, two
 -- operands evaluated in the other order, a loop's step, a growth factor, a
@@ -29,8 +29,10 @@
 -- tree stands, and it ends by
 -- running the one gate on the restored tree and checking git sees no change
 -- there again. Each gate takes the box's CPUs: never run it beside a build, a
--- gate or a timing. A mutation whose old text isn't in its file exactly once,
--- or whose new text is the old, is refused before any file is touched.
+-- gate or a timing. The mutations are quality_assurance/mutations.shale's,
+-- whose anchors the gate holds, so a stale one stops the run at its first gate.
+-- A mutant's own anchor is gone from its file, so each gate run of a mutant
+-- passes anchors=unheld; the runs of the unmutated tree, first and last, hold them.
 
 const WHO = "mutations_killed.shale"
 const WATCHED = {"compiler_layers/", "pascal_backend/", "compiler_driver/", "kava_programs/benchmarks/"}
@@ -38,198 +40,7 @@ const GATE = "quality_assurance/gate.shale"
 const PASCAL_GATE = "pascal_backend/gate.shale"
 const GATE_TIMEOUT_MS = 600000
 
-const MUTATIONS = {
-  {name = "vm_narrow_largest", file = "compiler_layers/vm/vm.ml",
-   old = [=[Int64.compare result (Vocabulary.value_bits (Vocabulary.largest integer)) > 0]=],
-   new = [=[Int64.compare result (Vocabulary.value_bits (Vocabulary.largest integer)) >= 0]=],
-   why = "the VM's u8, u32 and i32 overflow check traps on the largest value itself, an off-by-one bound"},
-  {name = "vm_unsigned_compare_signed", file = "compiler_layers/vm/vm.ml",
-   old = [=[| Vocabulary.Unsigned -> Int64.unsigned_compare a b]=],
-   new = [=[| Vocabulary.Unsigned -> Int64.compare a b]=],
-   why = "the VM compares unsigned integers as signed, so a u64 at or past 2^63 orders below 0"},
-  {name = "vm_index_bound", file = "compiler_layers/vm/vm.ml",
-   old = [=[Int64.unsigned_compare index (Int64.of_int grown.length) >= 0]=],
-   new = [=[Int64.unsigned_compare index (Int64.of_int grown.length) > 0]=],
-   why = "the VM's bounds check lets the index equal to the length through, reading past the last element"},
-  {name = "check_range_step", file = "compiler_layers/check/check.ml",
-   old = [=[let one = match Local.scalar counter with Integer_scalar integer -> value_of integer 1L in]=],
-   new = [=[let one = match Local.scalar counter with Integer_scalar integer -> value_of integer 2L in]=],
-   why = "range_loop, the desugaring the VM, wasm and Pascal take, counts by two"},
-  {name = "vm_round_ties_odd", file = "compiler_layers/vm/vm.ml",
-   old = [=[if Float.rem below 2.0 = 0.0 then below else below +. 1.0]=],
-   new = [=[if Float.rem below 2.0 = 0.0 then below +. 1.0 else below]=],
-   why = "the VM's round_to_i64 rounds a tie to odd instead of even"},
-  {name = "vm_u64_to_f64_sticky", file = "compiler_layers/vm/vm.ml",
-   old = [=[Int64.logor (Int64.shift_right_logical value 1) (Int64.logand value 1L)]=],
-   new = [=[Int64.shift_right_logical value 1]=],
-   why = "the VM's to_f64 of a u64 at or past 2^63 drops the sticky bit before halving, so it rounds twice"},
-  {name = "vm_call_depth", file = "compiler_layers/vm/vm.ml",
-   old = [=[if depth >= Vocabulary.depth_limit then raise]=],
-   new = [=[if depth > Vocabulary.depth_limit then raise]=],
-   why = "the VM lets one call more than the depth limit through"},
-  {name = "vocabulary_depth_limit", file = "compiler_layers/vocabulary/vocabulary.ml",
-   old = [=[let depth_limit = 1000]=],
-   new = [=[let depth_limit = 999]=],
-   why = "the language's call depth limit is 999, not 1000"},
-  {name = "vocabulary_line_separator", file = "compiler_layers/vocabulary/vocabulary.ml",
-   old = [=[let line_between = " "]=],
-   new = [=[let line_between = ", "]=],
-   why = "the line row's separator between coordinates is a comma and a space"},
-  {name = "vocabulary_f64_text_sticky", file = "compiler_layers/vocabulary/vocabulary.ml",
-   old = [=[(sticky 18 || digit 16 mod 2 = 1)]=],
-   new = [=[(sticky 19 || digit 16 mod 2 = 1)]=],
-   why = "the f64 printer's sticky test skips the 19th digit, so a tie decided there rounds to even"},
-  {name = "check_widens_least", file = "compiler_layers/check/check.ml",
-   old = [=[Int64.compare (value_bits (least wider)) (value_bits (least narrower)) <= 0]=],
-   new = [=[Int64.compare (value_bits (least wider)) (value_bits (least narrower)) < 0]=],
-   why = "widening is refused between two types of the same least value (u8 to u32)"},
-  {name = "check_least_literal", file = "compiler_layers/check/check.ml",
-   old = [=[if Int64.unsigned_compare bits (Int64.neg (value_bits (least integer))) > 0 then]=],
-   new = [=[if Int64.unsigned_compare bits (Int64.neg (value_bits (least integer))) >= 0 then]=],
-   why = "a negated literal of the least i32 or i64 is refused as too small"},
-  {name = "check_guard_inverted", file = "compiler_layers/check/check.ml",
-   old = [=[Compare (Greater_equal, Operand (Length held), Operand (Read limit))]=],
-   new = [=[Compare (Less_equal, Operand (Length held), Operand (Read limit))]=],
-   why = "a range loop's guard takes its unchecked fast path when the other array is shorter than the limit"},
-  {name = "vocabulary_failure_status", file = "compiler_layers/vocabulary/vocabulary.ml",
-   old = [=[let failure_status = 1]=],
-   new = [=[let failure_status = 3]=],
-   why = "a trap and a failed expect exit 3, not 1"},
-  {name = "wasm_narrow_largest", file = "compiler_layers/wasm/wasm.ml",
-   old = [=[I64_const (Vocabulary.value_bits (Vocabulary.largest integer)); I64_gt_s; I32_or; overflow]=],
-   new = [=[I64_const (Vocabulary.value_bits (Vocabulary.largest integer)); I64_ge_s; I32_or; overflow]=],
-   why = "wasm's i32 overflow check traps on i32's largest value itself"},
-  {name = "wasm_index_bound", file = "compiler_layers/wasm/wasm.ml",
-   old = [=[I64_load length_at; I64_ge_u; Trap_if Vocabulary.Index_out_of_bounds ]]=],
-   new = [=[I64_load length_at; I64_gt_u; Trap_if Vocabulary.Index_out_of_bounds ]]=],
-   why = "wasm's bounds check lets the index equal to the length through"},
-  {name = "wasm_round_to_i64_upper", file = "compiler_layers/wasm/wasm.ml",
-   old = [=[@ rounded @ f64 0x43E0000000000000L @ [ F64_lt;]=],
-   new = [=[@ rounded @ f64 0x43E0000000000000L @ [ F64_le;]=],
-   why = "wasm's round_to_i64 accepts 2^63, which i64.trunc_f64_s then traps on with wasm's own trap"},
-  {name = "wasm_f64_text_round_digit", file = "compiler_layers/wasm/wasm.ml",
-   old = [=[byte_at p 16 @ [ I32_const 1l; I32_and; Local_set up ]]=],
-   new = [=[byte_at p 16 @ [ I32_const 1l; I32_or; Local_set up ]]=],
-   why = "wasm's f64 printer rounds a tie at the 18th digit up whatever the 17th digit's parity, never to even"},
-  {name = "lower_checks_leak_out_of_branches", file = "compiler_layers/lower/lower.ml",
-   old = [=[let nested env = { env with established = { checks = env.established.checks; values = env.established.values } }]=],
-   new = [=[let nested env = env]=],
-   why = "a bounds check or value Lower made inside a branch, a choice's arm or a loop's body is reused after it, where it may not have run"},
-  {name = "lower_fixed_length_bound", file = "compiler_layers/lower/lower.ml",
-   old = [=[| Some value, Some length -> Int64.unsigned_compare (value_bits value) (Int64.of_int length) < 0]=],
-   new = [=[| Some value, Some length -> Int64.unsigned_compare (value_bits value) (Int64.of_int length) <= 0]=],
-   why = "a constant index equal to a never-pushed global's length skips its bounds check"},
-  {name = "lower_check_reused_for_any_array", file = "compiler_layers/lower/lower.ml",
-   old = [=[    match Arrays.find_opt array arrays with]=],
-   new = [=[    match Option.map snd (Arrays.choose_opt arrays) with]=],
-   why = "a bounds check passed on one array is reused for the same index into another"},
-  {name = "lower_offset_for_subtract", file = "compiler_layers/lower/lower.ml",
-   old = [=[  | Subtract | Multiply | Divide | Remainder -> None
-  | Add -> Option.bind (Small.of_value value)]=],
-   new = [=[  | Multiply | Divide | Remainder -> None
-  | Add | Subtract -> Option.bind (Small.of_value value)]=],
-   why = "an index minus a small constant after its bounds check becomes an Offset, which adds"},
-  {name = "check_push_reach_one_call_deep", file = "compiler_layers/check/check.ml",
-   old = [=[      List.iter mark (Hashtbl.find_all passed_on key))]=],
-   new = [=[      List.iter mark [])]=],
-   why = "a push through a parameter marks only that parameter, not the arrays passed into it, so a global pushed in a callee counts as never pushed"},
-  {name = "lower_fold_multiply_overflow", file = "compiler_layers/lower/lower.ml",
-   old = [=[if (Int64.equal b (-1L) && Int64.equal a Int64.min_int) || not (Int64.equal (Int64.div product b) a)]=],
-   new = [=[if Int64.equal b (-1L) && Int64.equal a Int64.min_int]=],
-   why = "Lower folds two constants' product without checking it overflowed"},
-  {name = "lower_fold_add_overflow", file = "compiler_layers/lower/lower.ml",
-   old = [=[if (not (signs_differ a b)) && signs_differ sum a then None else Some sum]=],
-   new = [=[Some sum]=],
-   why = "Lower folds two constants' sum without checking it overflowed"},
-  {name = "wasm_trap_status", file = "compiler_layers/wasm/wasm.ml",
-   old = [=[@ [ I32_const (Int32.of_int (Vocabulary.trap_status trap)); Call (Host Proc_exit) ]]=],
-   new = [=[@ [ I32_const (Int32.of_int (Vocabulary.trap_status trap + 1)); Call (Host Proc_exit) ]]=],
-   why = "wasm's trap exits with the language's status plus one"},
-  {name = "wasm_push_allocation", file = "compiler_layers/wasm/wasm.ml",
-   old = [=[[ Local_get capacity; I64_const (Int64.of_int (2 * element_bytes)); I64_mul;]=],
-   new = [=[[ Local_get capacity; I64_const (Int64.of_int element_bytes); I64_mul;]=],
-   why = "wasm's push allocates half the block its new capacity claims"},
-  {name = "lower_assign_index_order", file = "compiler_layers/lower/lower.ml",
-   old = [=[let index = arithmetic env defs index in
-          let value = expr env defs value in
-          let elements, at = checked_element env defs held index in]=],
-   new = [=[let value = expr env defs value in
-          let index = arithmetic env defs index in
-          let elements, at = checked_element env defs held index in]=],
-   why = "Lower evaluates an indexed assignment's value before its index, on wasm and x86 both"},
-  {name = "x86_index_bound", file = "compiler_layers/x86/x86.ml",
-   old = [=[Trap_if (Above_or_equal, Vocabulary.Index_out_of_bounds)]=],
-   new = [=[Trap_if (Above, Vocabulary.Index_out_of_bounds)]=],
-   why = "x86's bounds check lets the index equal to the length through"},
-  {name = "x86_f64_negate_mask", file = "compiler_layers/x86/x86.ml",
-   old = [=[Mov_imm (rcx, Int64.min_int); Xor (rax, rcx)]=],
-   new = [=[Mov_imm (rcx, Int64.max_int); Xor (rax, rcx)]=],
-   why = "x86 negates an f64 by flipping every bit but the sign"},
-  {name = "x86_u32_add_flag", file = "compiler_layers/x86/x86.ml",
-   old = [=[| Vocabulary.U32, Vocabulary.Add -> In_place [ Add32 (t, r); Trap_if (Below, overflow) ]]=],
-   new = [=[| Vocabulary.U32, Vocabulary.Add -> In_place [ Add32 (t, r); Trap_if (Overflow, overflow) ]]=],
-   why = "x86's u32 add traps on the signed overflow flag instead of the carry"},
-  {name = "x86_unsigned_less_signed", file = "compiler_layers/x86/x86.ml",
-   old = [=[| Vocabulary.Unsigned, Vocabulary.Less -> Below]=],
-   new = [=[| Vocabulary.Unsigned, Vocabulary.Less -> Less]=],
-   why = "x86 compares unsigned integers with a signed less-than"},
-  {name = "x86_range_exit", file = "compiler_layers/x86/x86.ml",
-   old = [=[Vocabulary.Greater_equal, Loop_exit k))]=],
-   new = [=[Vocabulary.Greater, Loop_exit k))]=],
-   why = "x86's range loop runs once more, through the limit itself"},
-  {name = "x86_erratum_padding", file = "compiler_layers/x86/x86.ml",
-   old = [=[| Some _ | None -> if unit_transfers units.(k) && in_loop k then]=],
-   new = [=[| Some _ | None -> if false && unit_transfers units.(k) && in_loop k then]=],
-   why = "the encoder pads no loop's jump off a 32-byte line (the JCC erratum), so a hot loop can fall out of the uop cache"},
-  {name = "x86_loops_unlisted", file = "compiler_layers/x86/x86.ml",
-   old = [=[| Rel32 (Inner l) | Rel8 l -> Option.iter (fun top -> Hashtbl.replace closed top k) (Hashtbl.find_opt labels l)]=],
-   new = [=[| Rel32 (Inner l) | Rel8 l -> Option.iter (fun top -> ignore (top, k)) (Hashtbl.find_opt labels l)]=],
-   why = "the encoder finds no loops, so none is padded or listed by kava loops, and the gate's erratum check would read nothing"},
-  {name = "x86_short_jumps_unchecked", file = "compiler_layers/x86/x86.ml",
-   old = [=[      if next = reaches then placed else settled next]=],
-   new = [=[      if true then placed else settled next]=],
-   why = "every jump to its own block's label is short, whether or not its target is in reach"},
-  {name = "x86_erratum_window", file = "compiler_layers/x86/x86.ml",
-   old = [=[for k = 0 to min length line - 1 do]=],
-   new = [=[for k = 0 to min length line - 2 do]=],
-   why = "the erratum's shift forbids one position too few for each jump, so a jump can end on a 32-byte line"},
-  {name = "x86_f64_text_round_digit", file = "compiler_layers/x86/x86.ml",
-   old = [=[Cmp_imm (Rax, imm 53); go Below Rounded; go Above Round_up;]=],
-   new = [=[Cmp_imm (Rax, imm 53); go Below Rounded; go Above_or_equal Round_up;]=],
-   why = "x86's f64 printer rounds up whenever the 18th digit is 5, never to even"},
-  {name = "x86_call_depth", file = "compiler_layers/x86/x86.ml",
-   old = [=[Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater, Vocabulary.Call_too_deep)]=],
-   new = [=[Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater_or_equal, Vocabulary.Call_too_deep)]=],
-   why = "x86 traps one call before the depth limit"},
-  {name = "x86_push_allocation", file = "compiler_layers/x86/x86.ml",
-   old = [=[Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx);]=],
-   new = [=[Mov_imm (Rcx, Int64.of_int (width_bytes w)); Imul (Rdi, Rcx);]=],
-   why = "x86's push asks brk for half the block its new capacity claims"},
-  {name = "pascal_assign_index_order", file = "pascal_backend/pascal/pascal.ml",
-   old = [=[before_index @ before_value @ [ Assign_index]=],
-   new = [=[before_value @ before_index @ [ Assign_index]=],
-   why = "Pascal evaluates an indexed assignment's value before its index"},
-  {name = "check_range_relation", file = "compiler_layers/check/check.ml",
-   old = [=[condition = Compare (Less, Operand (Read counter), Operand (Read limit));]=],
-   new = [=[condition = Compare (Less_equal, Operand (Read counter), Operand (Read limit));]=],
-   why = "range_loop's test runs the loop once more, through the limit itself"},
-  {name = "pascal_line_order", file = "pascal_backend/pascal/pascal.ml",
-   old = [=[@ print "Print_f64" x1 @ between @ print "Print_f64" y1 @ between]=],
-   new = [=[@ print "Print_f64" y1 @ between @ print "Print_f64" x1 @ between]=],
-   why = "Pascal prints a line's y1 before its x1"},
-  {name = "pascal_runtime_index_bound", file = "pascal_backend/kava_runtime.pas",
-   old = [=[if QWord(at) >= QWord(arrays[reference].length) then Trap]=],
-   new = [=[if QWord(at) > QWord(arrays[reference].length) then Trap]=],
-   why = "Pascal's runtime lets the index equal to the length through"},
-  {name = "pascal_runtime_round_ties", file = "pascal_backend/kava_runtime.pas",
-   old = [=[((part = half) and ((whole and 1) <> 0))]=],
-   new = [=[((part = half) and ((whole and 1) = 0))]=],
-   why = "Pascal's runtime rounds a tie in round_to_i64 to odd"},
-  {name = "lower_branch_keeps_checks", file = "compiler_layers/lower/lower.ml",
-   old = [=[let chosen, _ = block (nested env) returned chosen in]=],
-   new = [=[let chosen, _ = block env returned chosen in]=],
-   why = "Lower keeps a bounds check made in an if's branch after the if, so a sum past it, on the path that skipped the branch, loses its overflow check"},
-}
+use("./mutations.shale")
 
 function names_given(text)
   local names = {}
@@ -296,7 +107,10 @@ function judged(m)
   local found = {}
   for script in gates_for(m.file) do
     local args = {}
-    if script == GATE and UNFROZEN then args = {"frozen=unheld"} end
+    if script == GATE then
+      args = {"anchors=unheld"}
+      if UNFROZEN then push(args, "frozen=unheld") end
+    end
     local g = gate_run(script, args)
     g.script = script
     push(found, g)
@@ -308,19 +122,8 @@ local changed = watched_changes()
 if #changed > 0 then fail(WHO .. ": git sees changes under the watched folders; refusing to mutate them:\n" .. join(changed, "\n")) end
 
 local chosen = {}
-local refused = {}
 for m in MUTATIONS do
-  if #keys(ONLY) == 0 or has_key(ONLY, m.name) then
-    local text = read(m.file)
-    local count = #find_all(text, m.old)
-    if count ~= 1 then
-      push(refused, m.name .. ": its old text is in " .. m.file .. " " .. count .. " times, not once")
-    elseif m.old == m.new then
-      push(refused, m.name .. ": its new text is its old")
-    else
-      push(chosen, m)
-    end
-  end
+  if #keys(ONLY) == 0 or has_key(ONLY, m.name) then push(chosen, m) end
 end
 for name in keys(ONLY) do
   local known = false
@@ -329,7 +132,6 @@ for name in keys(ONLY) do
   end
   if not known then fail(WHO .. ": only=" .. name .. ": no mutation of that name") end
 end
-for line in refused do print("refused " .. line) end
 
 local total_ms = 0
 for script in {GATE, PASCAL_GATE} do
@@ -380,7 +182,7 @@ end
 print("")
 local judged_by = "every check"
 if UNFROZEN then judged_by = "the programs' oracles alone, the frozen code unheld" end
-print(#results .. " mutations judged by " .. judged_by .. ", in " .. (total_ms // 1000) .. " s of gate runs: " .. killed .. " killed, " .. #survivors .. " survived, " .. #refused .. " refused")
+print(#results .. " mutations judged by " .. judged_by .. ", in " .. (total_ms // 1000) .. " s of gate runs: " .. killed .. " killed, " .. #survivors .. " survived")
 for m in survivors do
   print("survived " .. m.name .. " (" .. m.file .. "): " .. m.why)
 end

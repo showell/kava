@@ -15,6 +15,12 @@
 -- which holds everything but the frozen code, the code the race is about to
 -- time and freeze.
 --
+-- It holds each mutation in quality_assurance/mutations.shale to its anchor:
+-- its old text is in its file exactly once, and its new text differs. So a
+-- commit that rewrites a line a mutation anchors on updates the mutation too.
+-- mutations_killed.shale runs the gate on each mutant with anchors=unheld,
+-- since a mutant's own anchor is gone from its file.
+--
 -- The steps budget grows with the benchmarks' code: each one's x86 listing is
 -- read line by line, its frozen text compared, and read again for its loops'
 -- jumps (jumps_on_32_byte_lines), which takes about half the steps.
@@ -103,6 +109,7 @@
 
 use("./programs.shale")
 use("repos:kava/benchmark_tools/contestants.shale")
+use("./mutations.shale")
 
 const WHO = "gate.shale"
 const OUT = "_build/gate"
@@ -113,6 +120,15 @@ end
 
 const FROZEN = arg("frozen", "held")
 if FROZEN ~= "held" and FROZEN ~= "unheld" then gate_fail("frozen=" .. FROZEN .. ": held, the default, or unheld, a race's own run") end
+const ANCHORS = arg("anchors", "held")
+if ANCHORS ~= "held" and ANCHORS ~= "unheld" then gate_fail("anchors=" .. ANCHORS .. ": held, the default, or unheld, mutations_killed.shale's run of a mutant") end
+
+local stale = {}
+if ANCHORS == "held" then stale = stale_mutations() end
+if #stale > 0 then
+  for line in stale do print(line) end
+  gate_fail("some mutation's anchor is stale (named above): quality_assurance/mutations.shale holds each one's old text to exactly one match in its file")
+end
 
 local REFUSED_EXIT = ocaml_status(WHO, "compiler_driver/driver.ml", "refused_status")
 local TRAP_EXIT = ocaml_status(WHO, "compiler_layers/vocabulary/vocabulary.ml", "failure_status")
