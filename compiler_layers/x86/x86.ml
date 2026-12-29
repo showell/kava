@@ -169,7 +169,7 @@ type ('r, 'x) instr =
   | Ret
   | Syscall
 
-type integer_virtual = Integer_temporary of int | Integer_variable of int
+type integer_virtual = Integer_temporary of int | Integer_variable of int | Integer_constant of int * Int64.t
 type float_virtual = Float_temporary of int | Float_variable of int
 type virtual_register = Fixed of reg | Virtual of integer_virtual
 type selected = (virtual_register, float_virtual) instr
@@ -335,13 +335,12 @@ type selection = {
   mutable next_label : int;
   integers : (int, virtual_register) Hashtbl.t;
   floats : (int, float_virtual) Hashtbl.t;
-  constants : (int, Int64.t) Hashtbl.t;
   mutable code : selected list;
 }
 
 type _ held_in = In_integer : virtual_register -> Vocabulary.integer_valued held_in | In_float : float_virtual -> Vocabulary.f64_valued held_in
 
-let selection () = { next_virtual = 0; next_label = 0; integers = Hashtbl.create 64; floats = Hashtbl.create 16; constants = Hashtbl.create 16; code = [] }
+let selection () = { next_virtual = 0; next_label = 0; integers = Hashtbl.create 64; floats = Hashtbl.create 16; code = [] }
 let put s i = s.code <- i :: s.code
 let puts s instrs = List.iter (put s) instrs
 
@@ -428,7 +427,7 @@ let holding integer relation =
   | Vocabulary.Signed, Vocabulary.Greater_equal -> Greater_or_equal
   | Vocabulary.Unsigned, Vocabulary.Greater_equal -> Above_or_equal
 
-let immediate s v = Option.bind (Hashtbl.find_opt s.constants (Lower.Value.index v)) Imm32.of_bits
+let immediate s v = match integer s v with Virtual (Integer_constant (_, bits)) -> Imm32.of_bits bits | Virtual (Integer_temporary _ | Integer_variable _) | Fixed _ -> None
 
 let compared s left right =
   let l = integer s left in
@@ -513,7 +512,7 @@ let integer_arithmetic s kind operator t left right =
       | In_place code -> puts s (Mov (t, l) :: code)
       | Through_rax code ->
           put s (Mov (rax, l));
-          put s (match Hashtbl.find_opt s.constants (Lower.Value.index right) with Some bits -> Mov_imm (rcx, bits) | None -> Mov (rcx, r));
+          put s (match r with Virtual (Integer_constant (_, bits)) -> Mov_imm (rcx, bits) | Virtual (Integer_temporary _ | Integer_variable _) | Fixed _ -> Mov (rcx, r));
           puts s code;
           put s (Mov (t, rax)))
 
@@ -536,8 +535,10 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
  fun s defined operation ->
   match operation with
   | Lower.Constant value ->
-      Hashtbl.replace s.constants (Lower.Value.index defined) (Vocabulary.value_bits value);
-      put s (Mov_imm (integer s defined, Vocabulary.value_bits value))
+      let bits = Vocabulary.value_bits value in
+      let r = Virtual (Integer_constant (fresh s, bits)) in
+      alias s (Lower.Value.index defined) r;
+      put s (Mov_imm (r, bits))
   | Lower.F64_constant f -> puts s [ Mov_imm (rax, Vocabulary.F64.bits f); Movq_to_xmm (float s defined, rax) ]
   | Lower.Get var -> moved_into s (held_in s defined) (var_in var)
   | Lower.Read_global global -> (
@@ -788,7 +789,7 @@ let move_shape = function
   | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
       Other
 
-type integer_location = In_register of reg | Integer_spilled of slot
+type integer_location = In_register of reg | Integer_spilled of slot | Constant of Int64.t
 type float_location = In_xmm of xmm | Float_spilled of slot
 
 module Allocation : sig
@@ -850,6 +851,7 @@ let unread_dropped code =
 
 let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
 
+
 type mark = Marks_top of int | Marks_exit of int | Calls_defined | Plain
 
 let mark = function
@@ -874,9 +876,10 @@ type forward = Integer_forward of int * integer_virtual | Float_forward of int *
 let forwardable = function
   | Integer_move (Virtual (Integer_temporary t), Virtual (Integer_variable v)) -> Some (Integer_forward (t, Integer_variable v))
   | Float_move (Float_temporary t, Float_variable v) -> Some (Float_forward (t, Float_variable v))
-  | Integer_move (Virtual (Integer_temporary _), (Virtual (Integer_temporary _) | Fixed _))
-  | Integer_move (Virtual (Integer_variable _), (Virtual (Integer_temporary _ | Integer_variable _) | Fixed _))
-  | Integer_move (Fixed _, (Virtual (Integer_temporary _ | Integer_variable _) | Fixed _))
+  | Integer_move (Virtual (Integer_temporary _), (Virtual (Integer_temporary _ | Integer_constant _) | Fixed _))
+  | Integer_move (Virtual (Integer_variable _), (Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _))
+  | Integer_move (Virtual (Integer_constant _), (Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _))
+  | Integer_move (Fixed _, (Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _))
   | Float_move (Float_temporary _, Float_temporary _)
   | Float_move (Float_variable _, (Float_temporary _ | Float_variable _))
   | Other ->
@@ -916,6 +919,7 @@ let reads_forwarded code =
           let renamed = function
             | Virtual (Integer_temporary u) -> if u = t then Virtual variable else Virtual (Integer_temporary u)
             | Virtual (Integer_variable u) -> Virtual (Integer_variable u)
+            | Virtual (Integer_constant (u, bits)) -> Virtual (Integer_constant (u, bits))
             | Fixed r -> Fixed r
           in
           for k = p + 1 to q do
@@ -1045,7 +1049,9 @@ let allocate code =
   stretched !loops integers;
   stretched !loops floats;
   let crosses_call { start; finish } = List.exists (fun p -> start < p && p < finish) !calls in
-  let integer_homes, integer_spilled = scanned pool (fun _ -> false) (fun v -> weight (Integer_virtual v)) (Hashtbl.find_opt integer_hints) (by_start integers) in
+  let constant = function Integer_constant (_, bits) -> Some bits | Integer_temporary _ | Integer_variable _ -> None in
+  let integer_weight v = if Option.is_some (constant v) then 0 else weight (Integer_virtual v) in
+  let integer_homes, integer_spilled = scanned pool (fun _ -> false) integer_weight (Hashtbl.find_opt integer_hints) (by_start integers) in
   let float_homes, float_spilled = scanned [ Xmm2; Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] crosses_call (fun x -> weight (Float_virtual x)) (Hashtbl.find_opt float_hints) (by_start floats) in
   let written = Hashtbl.create 64 and arguments = Hashtbl.create 8 in
   List.iter
@@ -1055,11 +1061,12 @@ let allocate code =
       match argument_loaded i with Some (v, k) -> Hashtbl.replace arguments v k | None -> ())
     code;
   let in_argument v = if Hashtbl.find_opt written v = Some 1 then Hashtbl.find_opt arguments v else None in
-  let own = List.filter (fun v -> Option.is_none (in_argument v)) integer_spilled in
+  let own = List.filter (fun v -> Option.is_none (in_argument v) && Option.is_none (constant v)) integer_spilled in
   let slots = List.length own in
   Allocation.make
     (List.mapi (fun k v -> (v, Integer_spilled (Slot k))) own
     @ List.filter_map (fun v -> Option.map (fun k -> (v, Integer_spilled (argument_slot k))) (in_argument v)) integer_spilled
+    @ List.filter_map (fun v -> Option.map (fun bits -> (v, Constant bits)) (constant v)) integer_spilled
     @ Hashtbl.fold (fun v r all -> (v, In_register r) :: all) integer_homes [])
     (List.mapi (fun k x -> (x, Float_spilled (Slot (slots + k)))) float_spilled @ Hashtbl.fold (fun x r all -> (x, In_xmm r) :: all) float_homes [])
     (slots + List.length float_spilled)
@@ -1070,6 +1077,9 @@ let float_scratch = [ Xmm0; Xmm1 ]
 let placed allocation i =
   let location = function Fixed r -> In_register r | Virtual v -> Allocation.integer allocation v in
   let float_location = Allocation.float allocation in
+  let constant_home v = match Allocation.integer allocation v with Constant _ -> true | In_register _ | Integer_spilled _ -> false in
+  if List.exists constant_home (virtuals_of (uses i).writes) then []
+  else
   match (argument_loaded i, move_shape i) with
   | Some (v, k), _ when Allocation.integer allocation v = Integer_spilled (argument_slot k) -> []
   | (Some _ | None), shape -> (
@@ -1079,7 +1089,10 @@ let placed allocation i =
       | In_register d, In_register s -> if d = s then [] else [ Mov (d, s) ]
       | Integer_spilled slot, In_register s -> [ Store (slot, s) ]
       | In_register d, Integer_spilled slot -> [ Load (d, slot) ]
-      | Integer_spilled d, Integer_spilled s -> [ Load (R11, s); Store (d, R11) ])
+      | Integer_spilled d, Integer_spilled s -> [ Load (R11, s); Store (d, R11) ]
+      | In_register d, Constant bits -> [ Mov_imm (d, bits) ]
+      | Integer_spilled d, Constant bits -> [ Mov_imm (R11, bits); Store (d, R11) ]
+      | Constant _, (In_register _ | Integer_spilled _ | Constant _) -> invalid_arg "placed: a move into a constant")
   | Float_move (d, s) -> (
       match (float_location d, float_location s) with
       | In_xmm d, In_xmm s -> if d = s then [] else [ Movsd (d, s) ]
@@ -1088,25 +1101,36 @@ let placed allocation i =
       | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
   | Other ->
       let { reads; writes; float_reads; float_writes } = uses i in
-      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
+      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ | Constant _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
       let float_spilled = List.filter (fun x -> match float_location x with Float_spilled _ -> true | In_xmm _ -> false) (distinct (float_reads @ float_writes)) in
       let fixed = List.filter_map (function Fixed r -> Some r | Virtual _ -> None) (reads @ writes) in
       if spilled <> [] && List.exists (fun r -> List.mem r integer_scratch) fixed then invalid_arg "placed: a spilled operand beside a fixed scratch register";
       if List.length spilled > List.length integer_scratch || List.length float_spilled > List.length float_scratch then invalid_arg "placed: more spilled operands than scratch";
       let scratch = List.mapi (fun k v -> (v, List.nth integer_scratch k)) spilled in
       let float_scratch_of = List.mapi (fun k x -> (x, List.nth float_scratch k)) float_spilled in
-      let slot_of v = match Allocation.integer allocation v with Integer_spilled s -> s | In_register _ -> invalid_arg "placed: not spilled" in
+      let reloaded v r =
+        match Allocation.integer allocation v with
+        | Integer_spilled s -> Load (r, s)
+        | Constant bits -> Mov_imm (r, bits)
+        | In_register _ -> invalid_arg "placed: not spilled"
+      in
+      let stored v r =
+        match Allocation.integer allocation v with
+        | Integer_spilled s -> Store (s, r)
+        | Constant _ -> invalid_arg "placed: a write to a constant"
+        | In_register _ -> invalid_arg "placed: not spilled"
+      in
       let float_slot_of x = match float_location x with Float_spilled s -> s | In_xmm _ -> invalid_arg "placed: not spilled" in
       let register = function
         | Fixed r -> r
-        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ -> List.assoc v scratch)
+        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ | Constant _ -> List.assoc v scratch)
       in
       let xmm_of x = match float_location x with In_xmm x -> x | Float_spilled _ -> List.assoc x float_scratch_of in
       let read_virtuals = virtuals_of reads and written_virtuals = virtuals_of writes in
-      List.filter_map (fun (v, r) -> if List.mem v read_virtuals then Some (Load (r, slot_of v)) else None) scratch
+      List.filter_map (fun (v, r) -> if List.mem v read_virtuals then Some (reloaded v r) else None) scratch
       @ List.filter_map (fun (x, r) -> if List.mem x float_reads then Some (Load_xmm (r, float_slot_of x)) else None) float_scratch_of
       @ [ mapped register xmm_of i ]
-      @ List.filter_map (fun (v, r) -> if List.mem v written_virtuals then Some (Store (slot_of v, r)) else None) scratch
+      @ List.filter_map (fun (v, r) -> if List.mem v written_virtuals then Some (stored v r) else None) scratch
       @ List.filter_map (fun (x, r) -> if List.mem x float_writes then Some (Store_xmm (float_slot_of x, r)) else None) float_scratch_of)
 
 let assigned allocation code = List.concat_map (placed allocation) code
