@@ -37,8 +37,12 @@ let translated source =
   in
   Js.Unsafe.obj [| ("text", Js.Unsafe.inject (Js.string text)); ("status", Js.Unsafe.inject status) |]
 
+let compiled source =
+  match Driver.checked source with Error _ -> Js.null | Ok checked -> Js.some (Js.bytestring (Vm.run checked))
+
 let () =
   Js.export "kavaPlayground"
     (Js.Unsafe.obj
        [| ("run", Js.Unsafe.inject (Js.wrap_callback (fun source -> answer (Js.to_string source))));
-          ("pascal", Js.Unsafe.inject (Js.wrap_callback (fun source -> translated (Js.to_string source)))) |])
+          ("pascal", Js.Unsafe.inject (Js.wrap_callback (fun source -> translated (Js.to_string source))));
+          ("vm", Js.Unsafe.inject (Js.wrap_callback (fun source -> compiled (Js.to_string source)))) |])

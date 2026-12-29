@@ -245,6 +245,15 @@ function pascal_held_on_page(source, name, wanted)
   return nil
 end
 
+-- The VM code the page compiles (playground.ml's vm, wasm_of_ocaml's
+-- build, where an int is 31 bits) is what kava vm writes, byte for byte.
+function vm_held_on_page(source, name, vm)
+  local page = OUT .. "/" .. name .. ".page_kvm"
+  if not exists(page) then gate_fail(source .. ": the playground page compiled no VM code for it") end
+  if read(page) ~= read(vm) then gate_fail(source .. "'s VM code on the playground page is not kava vm's") end
+  return nil
+end
+
 -- A hex number as objdump writes it, without its 0x.
 function hex_number(s)
   local n = 0
@@ -390,6 +399,7 @@ for stem in programs do
     local wasm = OUT .. "/" .. name .. ".wasm"
     local x86 = OUT .. "/" .. name .. ".x86"
     held(source .. " to vm", kava({"vm", source, vm}), 0, "")
+    vm_held_on_page(source, name, vm)
     held(source .. " to wasm", kava({"wasm", source, wasm}), 0, "")
     held(source .. " to x86", kava({"x86", source, x86}), 0, "")
     held_on_page(source, name, code, wanted)
@@ -411,7 +421,7 @@ for stem in programs do
     end
   end
 end
-ok("every program held to its oracles on vm, wasm, x86 and the playground page, its Pascal button held to kava_pascal")
+ok("every program held to its oracles on vm, wasm, x86 and the playground page, the page's VM code to kava vm's and its Pascal button to kava_pascal's")
 if FROZEN == "held" then ok("each benchmark's wasm and x86, built at its race's size, held to its frozen code, which only its race writes") end
 if #jumps_on_lines > 0 then
   for b in jumps_on_lines do print("the JCC erratum: " .. b) end

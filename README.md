@@ -40,7 +40,9 @@ targets: x86-64 executables, wasm, and kava's own VM, with Pascal a fourth
   built to wasm by wasm_of_ocaml), `index.html`, `playground.js`,
   `run_under_node.mjs` (the page's wasm under node, for the gate) and
   `build.shale` (the page's assembly). The gate holds the page's wasm to every program's oracles
-  under node and assembles the page in `_build/playground_site/`. Each
+  under node, and the VM code and Pascal it compiles to kava vm's and
+  kava_pascal's byte for byte, and assembles the page in
+  `_build/playground_site/`. Each
   program in `kava_programs/playground/` starts with a `// <title>` line.
 - Building needs the opam switch the gate names (dune 3.17 or later,
   wasm_of_ocaml, js_of_ocaml, binaryen), wasmtime and node; the gate's
