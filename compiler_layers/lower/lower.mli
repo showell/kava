@@ -122,4 +122,6 @@ type program = { functions : func list; main : top list; messages : string list;
 
 val constant_given : 'k Value.t giving -> Int64.t option
 
-val program : Check.Inlined.t -> program
+type hoisting = Per_range | Function_wide
+
+val program : hoisting:hoisting -> Check.Inlined.t -> program

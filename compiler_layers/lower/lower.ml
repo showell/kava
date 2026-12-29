@@ -191,6 +191,7 @@ type top =
   | Main_statement : nothing statement -> top
 
 type program = { functions : func list; main : top list; messages : string list; globals : int; arrays : (some_scalar * int) list }
+type hoisting = Per_range | Function_wide
 
 type numbering = { mutable temporaries : int; mutable variables : int }
 
@@ -533,7 +534,12 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
         match lengths with
         | Check.Lengths_of_its_body Check.Some_length_may_change -> []
         | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) ->
-            List.map (fun (Check.Some_held held) -> Hoisted (held, emit env defs (Elements_pointer (header env defs held)))) indexed
+            List.map
+              (fun (Check.Some_held held) ->
+                match hoisted_elements env held with
+                | Some elements -> Hoisted (held, elements)
+                | None -> Hoisted (held, emit env defs (Elements_pointer (header env defs held))))
+              indexed
         | Check.Lengths_fixed_outside -> env.hoisted
       in
       let env = { env with hoisted } in
@@ -560,7 +566,7 @@ let never_returned _ _ n = never n
 let empty () =
   { numbering = { temporaries = 0; variables = 0 }; locals = Slots.empty; arrays = Slots.empty; hoisted = []; ranges = []; checked = { passed = [] } }
 
-let func f =
+let func hoisting f =
   let env = empty () in
   let bound (env, parameters) = function
     | Check.Scalar_parameter local ->
@@ -572,18 +578,26 @@ let func f =
   in
   let env, parameters = List.fold_left bound (env, []) (Check.function_parameters f) in
   let parameters = List.rev parameters in
+  let entry = ref [] in
+  let hoisted =
+    match (hoisting, Check.function_body_lengths f) with
+    | Function_wide, Check.Every_length_fixed indexed ->
+        List.map (fun (Check.Some_held held) -> Hoisted (held, emit env entry (Elements_pointer (header env entry held)))) indexed
+    | Per_range, (Check.Every_length_fixed _ | Check.Some_length_may_change) | Function_wide, Check.Some_length_may_change -> []
+  in
+  let env = { env with hoisted } in
   match f with
   | Check.Valued { id; body = Check.Valued_returns_anywhere statements } ->
-      Valued { id = func_of id; parameters; body = fst (block env expr statements) }
+      Valued { id = func_of id; parameters; body = computes entry @ fst (block env expr statements) }
   | Check.Valued { id; body = Check.Valued_returns_at_end { statements; gives } } ->
       let code, env = block env never_returned statements in
       let defs = ref [] in
       let given = expr env defs gives in
-      Valued { id = func_of id; parameters; body = code @ computes defs @ [ Return given ] }
+      Valued { id = func_of id; parameters; body = computes entry @ code @ computes defs @ [ Return given ] }
   | Check.Void { id; body = Check.Void_returns_anywhere statements } ->
-      Void { id = func_of id; parameters; body = fst (block env (fun _ _ () -> ()) statements) }
+      Void { id = func_of id; parameters; body = computes entry @ fst (block env (fun _ _ () -> ()) statements) }
   | Check.Void { id; body = Check.Void_returns_at_end statements } ->
-      Void { id = func_of id; parameters; body = fst (block env never_returned statements) }
+      Void { id = func_of id; parameters; body = computes entry @ fst (block env never_returned statements) }
 
 let main tops =
   let lowered_top (env, items) = function
@@ -601,10 +615,10 @@ let main tops =
   in
   snd (List.fold_left lowered_top (empty (), []) tops)
 
-let program inlined =
+let program ~hoisting inlined =
   let ({ Check.functions; main = tops } as checked) = Check.Inlined.program inlined in
   {
-    functions = List.map func functions;
+    functions = List.map (func hoisting) functions;
     main = main tops;
     messages = Check.texts checked;
     globals = Check.main_globals checked;

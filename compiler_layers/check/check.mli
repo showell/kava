@@ -195,6 +195,7 @@ val main_globals : checked -> int
 val main_arrays : checked -> (some_scalar * int) list
 val function_index : func -> int
 val function_parameters : func -> parameter list
+val function_body_lengths : func -> body_lengths
 val function_locals : func -> int
 val function_most_indexed : func -> int
 type parsed = { library : Parse.program; program : Parse.program }

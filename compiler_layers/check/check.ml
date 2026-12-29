@@ -1164,8 +1164,8 @@ module Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can
 
   and statement values = function Bind (Store { local = _; init }) -> expr init | Step s -> step values s
 
-  let walk values statements =
-    let touches = List.concat_map (statement values) statements in
+  let walk values ?gives statements =
+    let touches = List.concat_map (statement values) statements @ match gives with Some given -> expr given | None -> [] in
     if List.exists (function Changes_length -> true | Indexes _ -> false) touches then Some_length_may_change
     else
       Every_length_fixed
@@ -1412,6 +1412,14 @@ let range_with_lengths_and_guard values ~counter ~limit ~lo ~hi range_proof body
   in
   let guard = match range_proof with Proved proof -> Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_a_proof.walk proof body | Unproved _ -> Unguarded in
   Range { counter; limit; lo; hi; body; lengths; guard }
+
+let function_body_lengths f =
+  let walk = Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can_change.walk in
+  match f with
+  | Valued { id = _; body = Valued_returns_anywhere statements } -> walk (fun value -> [ value ]) statements
+  | Valued { id = _; body = Valued_returns_at_end { statements; gives } } -> walk never ~gives statements
+  | Void { id = _; body = Void_returns_anywhere statements } -> walk (fun () -> []) statements
+  | Void { id = _; body = Void_returns_at_end statements } -> walk never statements
 
 let rec step scope returning local = function
   | Parse.If { at = _; condition; chosen; otherwise } ->
