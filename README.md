@@ -5,8 +5,8 @@ targets: x86-64 executables, wasm, and kava's own VM, with Pascal a fourth
 (`pascal_backend/`).
 
 - `compiler_layers/`: the compiler, one dune library per layer: lex, parse,
-  check, then the vm and wasm backends, and `lower/`, a structured IR built
-  from check's inlined record, which the x86 backend takes; beside them,
+  check, then the vm backend, and `lower/`, a structured IR built from
+  check's inlined record, which the wasm and x86 backends take; beside them,
   `vocabulary/`, the
   language's small types and tables (scalars, values, operators, traps and
   their texts) that check and every later layer name.

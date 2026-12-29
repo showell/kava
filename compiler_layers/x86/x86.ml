@@ -530,18 +530,6 @@ let printer : type k. k Vocabulary.scalar -> channel -> routine =
   | Vocabulary.Integer_scalar integer -> Digits (Vocabulary.signedness integer, channel)
   | Vocabulary.F64_scalar -> Print_f64 channel
 
-let constant_given : type k. k Lower.Value.t Lower.giving -> Int64.t option =
- fun { Lower.computed; gives } ->
-  match computed with
-  | [ Lower.Define (defined, operation) ] -> (
-      match operation with
-      | Lower.Constant value -> if Lower.Value.index defined = Lower.Value.index gives then Some (Vocabulary.value_bits value) else None
-      | Lower.F64_constant _ | Lower.Get _ | Lower.Read_global _ | Lower.Arithmetic _ | Lower.Negate _ | Lower.Call _ | Lower.Sqrt _ | Lower.To_f64 _
-      | Lower.Widened _ | Lower.Rounded_to_i64 _ | Lower.Choose _ | Lower.Global_header _ | Lower.Choose_header _ | Lower.Length _ | Lower.Elements_pointer _
-      | Lower.Bounds_checked _ | Lower.Element_at _ | Lower.Offset _ ->
-          None)
-  | [] | _ :: _ :: _ -> None
-
 let rec definition s (Lower.Define (defined, operation)) = define s defined operation
 
 and define : type t. selection -> t -> t Lower.operation -> unit =
@@ -603,7 +591,7 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
           Mov_imm (rcx, 0xC3E0000000000000L); Movq_to_xmm (c, rcx); Ucomisd (r, c); Trap_if (Below, Vocabulary.No_i64); Cvttsd2si (integer s defined, r) ]
   | Lower.Choose { condition; chosen; otherwise } -> (
       let into = held_in s defined in
-      match (into, condition, constant_given chosen, constant_given otherwise) with
+      match (into, condition, Lower.constant_given chosen, Lower.constant_given otherwise) with
       | In_integer t, Lower.Compare (relation, left, right), Some chosen_bits, Some otherwise_bits -> (
           match held_in s left with
           | In_integer _ ->
@@ -1269,7 +1257,7 @@ let outputs =
 
 let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Vocabulary.signednesses) outputs
 
-let assembled { Lower.functions; main; messages } =
+let assembled { Lower.functions; main; messages; globals; arrays } =
   let code = unread_dropped (reads_forwarded (select_main main)) in
   let allocation = allocate code in
   {
@@ -1282,13 +1270,8 @@ let assembled { Lower.functions; main; messages } =
       @ [ (Entry (Routine F64_text), f64_text) ]
       @ List.map (fun c -> (Entry (Routine (Print_f64 c)), print_f64 c)) outputs;
     messages;
-    globals = List.length (List.filter (function Lower.Set_global _ -> true | Lower.Set_array_global _ | Lower.Main_statement _ -> false) main);
-    arrays =
-      List.filter_map
-        (function
-          | Lower.Set_array_global { global; elements } -> Some { width = scalar_width (Lower.Array_global.scalar global); slots = reserved (List.length elements) }
-          | Lower.Set_global _ | Lower.Main_statement _ -> None)
-        main;
+    globals;
+    arrays = List.map (fun (Vocabulary.Some_scalar scalar, length) -> { width = scalar_width scalar; slots = reserved length }) arrays;
   }
 
 let number = function

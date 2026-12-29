@@ -105,8 +105,8 @@ const MUTATIONS = {
    new = [=[I64_const (Vocabulary.value_bits (Vocabulary.largest integer)); I64_ge_s; I32_or; overflow]=],
    why = "wasm's i32 overflow check traps on i32's largest value itself"},
   {name = "wasm_index_bound", file = "compiler_layers/wasm/wasm.ml",
-   old = [=[[ I64_load length_at; I64_ge_u; Trap_if Vocabulary.Index_out_of_bounds ]]=],
-   new = [=[[ I64_load length_at; I64_gt_u; Trap_if Vocabulary.Index_out_of_bounds ]]=],
+   old = [=[I64_load length_at; I64_ge_u; Trap_if Vocabulary.Index_out_of_bounds ]]=],
+   new = [=[I64_load length_at; I64_gt_u; Trap_if Vocabulary.Index_out_of_bounds ]]=],
    why = "wasm's bounds check lets the index equal to the length through"},
   {name = "wasm_round_to_i64_upper", file = "compiler_layers/wasm/wasm.ml",
    old = [=[@ rounded @ f64 0x43E0000000000000L @ [ F64_lt;]=],
@@ -124,12 +124,14 @@ const MUTATIONS = {
    old = [=[[ Local_get capacity; I64_const (Int64.of_int (2 * element_bytes)); I64_mul;]=],
    new = [=[[ Local_get capacity; I64_const (Int64.of_int element_bytes); I64_mul;]=],
    why = "wasm's push allocates half the block its new capacity claims"},
-  {name = "wasm_assign_index_order", file = "compiler_layers/wasm/wasm.ml",
-   old = [=[arithmetic h a index @ expr h a value
-      @ [ Local_set (a + 1); Local_set a ]]=],
-   new = [=[expr h a value @ arithmetic h a index
-      @ [ Local_set a; Local_set (a + 1) ]]=],
-   why = "wasm evaluates an indexed assignment's value before its index"},
+  {name = "lower_assign_index_order", file = "compiler_layers/lower/lower.ml",
+   old = [=[let index = arithmetic env defs index in
+          let value = expr env defs value in
+          let found = header env defs held in]=],
+   new = [=[let value = expr env defs value in
+          let index = arithmetic env defs index in
+          let found = header env defs held in]=],
+   why = "Lower evaluates an indexed assignment's value before its index, on wasm and x86 both"},
   {name = "x86_index_bound", file = "compiler_layers/x86/x86.ml",
    old = [=[Trap_if (Above_or_equal, Vocabulary.Index_out_of_bounds)]=],
    new = [=[Trap_if (Above, Vocabulary.Index_out_of_bounds)]=],

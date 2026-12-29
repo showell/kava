@@ -18,9 +18,6 @@
  (export "_start" (func $0))
  (export "memory" (memory $0))
  (func $0
-  (local $0 i64)
-  (local $1 i64)
-  (local $2 i64)
   (global.set $global$1
    (i64.const 10000000)
   )
@@ -54,12 +51,6 @@
     (i64.const 24)
    )
   )
-  (local.set $1
-   (i64.const 0)
-  )
-  (local.set $0
-   (i64.const 0)
-  )
   (i64.store32
    (i32.add
     (i32.wrap_i64
@@ -71,12 +62,12 @@
     )
     (i32.mul
      (i32.wrap_i64
-      (local.get $0)
+      (i64.const 0)
      )
      (i32.const 4)
     )
    )
-   (local.get $1)
+   (i64.const 0)
   )
   (i64.store
    (i32.wrap_i64
@@ -99,12 +90,6 @@
     (i64.const 24)
    )
   )
-  (local.set $1
-   (i64.const 1)
-  )
-  (local.set $0
-   (i64.const 0)
-  )
   (i64.store32
    (i32.add
     (i32.wrap_i64
@@ -116,12 +101,12 @@
     )
     (i32.mul
      (i32.wrap_i64
-      (local.get $0)
+      (i64.const 0)
      )
      (i32.const 4)
     )
    )
-   (local.get $1)
+   (i64.const 1)
   )
   (call $21
    (i64.const 296)
@@ -152,10 +137,22 @@
     (i64.const 24)
    )
   )
-  (local.set $1
-   (i64.const 0)
-  )
-  (local.set $0
+  (i64.store32
+   (i32.add
+    (i32.wrap_i64
+     (i64.load offset=16
+      (i32.wrap_i64
+       (i64.const 360)
+      )
+     )
+    )
+    (i32.mul
+     (i32.wrap_i64
+      (i64.const 0)
+     )
+     (i32.const 4)
+    )
+   )
    (i64.const 0)
   )
   (i64.store32
@@ -169,19 +166,13 @@
     )
     (i32.mul
      (i32.wrap_i64
-      (local.get $0)
+      (i64.const 1)
      )
      (i32.const 4)
     )
    )
-   (local.get $1)
-  )
-  (local.set $1
    (i64.const 42)
   )
-  (local.set $0
-   (i64.const 1)
-  )
   (i64.store32
    (i32.add
     (i32.wrap_i64
@@ -193,36 +184,12 @@
     )
     (i32.mul
      (i32.wrap_i64
-      (local.get $0)
+      (i64.const 2)
      )
      (i32.const 4)
     )
    )
-   (local.get $1)
-  )
-  (local.set $1
    (i64.const 5)
-  )
-  (local.set $0
-   (i64.const 2)
-  )
-  (i64.store32
-   (i32.add
-    (i32.wrap_i64
-     (i64.load offset=16
-      (i32.wrap_i64
-       (i64.const 360)
-      )
-     )
-    )
-    (i32.mul
-     (i32.wrap_i64
-      (local.get $0)
-     )
-     (i32.const 4)
-    )
-   )
-   (local.get $1)
   )
   (call $23
    (i64.const 360)
@@ -248,12 +215,6 @@
     (i64.const 24)
    )
   )
-  (local.set $1
-   (i64.const 7)
-  )
-  (local.set $0
-   (i64.const 0)
-  )
   (i64.store32
    (i32.add
     (i32.wrap_i64
@@ -265,12 +226,12 @@
     )
     (i32.mul
      (i32.wrap_i64
-      (local.get $0)
+      (i64.const 0)
      )
      (i32.const 4)
     )
    )
-   (local.get $1)
+   (i64.const 7)
   )
   (call $23
    (i64.const 400)
@@ -1374,27 +1335,42 @@
  (func $20 (param $0 i64) (param $1 i64)
   (local $2 i64)
   (local $3 i64)
-  (local $4 i64)
-  (local $5 i64)
+  (local $4 i32)
+  (local $5 i32)
   (local $6 i64)
   (local $7 i64)
   (local $8 i64)
   (local $9 i64)
   (local $10 i64)
   (local $11 i64)
-  (local $12 i32)
-  (local $13 i32)
-  (local $scratch i64)
-  (local $scratch_15 i64)
-  (local $scratch_16 i64)
-  (local $scratch_17 i64)
-  (local $scratch_18 i64)
-  (local $scratch_19 i64)
-  (local $scratch_20 i64)
-  (local $scratch_21 i64)
-  (local $scratch_22 i64)
-  (local $scratch_23 i64)
-  (local $scratch_24 i64)
+  (local $12 i64)
+  (local $13 i64)
+  (local $14 i64)
+  (local $15 i64)
+  (local $16 i64)
+  (local $17 i64)
+  (local $18 i64)
+  (local $19 i64)
+  (local $20 i64)
+  (local $21 i64)
+  (local $22 i64)
+  (local $23 i64)
+  (local $24 i64)
+  (local $25 i64)
+  (local $26 i64)
+  (local $27 i64)
+  (local $28 i64)
+  (local $29 i64)
+  (local $30 i32)
+  (local $31 i64)
+  (local $32 i64)
+  (local $33 i64)
+  (local $34 i64)
+  (local $35 i64)
+  (local $36 i64)
+  (local $37 i64)
+  (local $38 i64)
+  (local $39 i64)
   (block $block3
    (block $block2
     (block $block
@@ -1415,16 +1391,13 @@
        (i64.const 0)
       )
       (local.set $3
-       (i64.const 0)
-      )
-      (local.set $4
        (i64.load
         (i32.wrap_i64
          (local.get $0)
         )
        )
       )
-      (local.set $12
+      (local.set $4
        (i32.wrap_i64
         (i64.load offset=16
          (i32.wrap_i64
@@ -1433,7 +1406,7 @@
         )
        )
       )
-      (local.set $13
+      (local.set $5
        (i32.wrap_i64
         (i64.load offset=16
          (i32.wrap_i64
@@ -1442,166 +1415,137 @@
         )
        )
       )
+      (local.set $6
+       (i64.load
+        (i32.wrap_i64
+         (local.get $1)
+        )
+       )
+      )
       (if
        (i64.ge_s
-        (i64.load
-         (i32.wrap_i64
-          (local.get $1)
-         )
-        )
-        (local.get $4)
+        (local.get $6)
+        (local.get $3)
        )
        (then
+        (local.set $7
+         (i64.const 0)
+        )
         (loop $label
          (if
           (i64.lt_s
+           (local.get $7)
            (local.get $3)
-           (local.get $4)
           )
           (then
-           (local.set $9
-            (block (result i64)
-             (local.set $scratch
-              (i64.load32_u
-               (i32.add
-                (local.get $12)
-                (i32.mul
-                 (i32.wrap_i64
-                  (local.get $3)
-                 )
-                 (i32.const 4)
-                )
+           (local.set $8
+            (i64.load32_u
+             (i32.add
+              (local.get $4)
+              (i32.mul
+               (i32.wrap_i64
+                (local.get $7)
                )
+               (i32.const 4)
               )
              )
-             (local.set $10
-              (i64.load32_u
-               (i32.add
-                (local.get $13)
-                (i32.mul
-                 (i32.wrap_i64
-                  (local.get $3)
-                 )
-                 (i32.const 4)
-                )
-               )
-              )
-             )
-             (local.get $scratch)
             )
            )
-           (local.set $11
+           (local.set $9
+            (i64.load32_u
+             (i32.add
+              (local.get $5)
+              (i32.mul
+               (i32.wrap_i64
+                (local.get $7)
+               )
+               (i32.const 4)
+              )
+             )
+            )
+           )
+           (local.set $10
             (i64.add
+             (local.get $8)
              (local.get $9)
-             (local.get $10)
             )
            )
            (br_if $block1
             (i64.gt_u
-             (local.get $11)
+             (local.get $10)
              (i64.const 4294967295)
             )
            )
-           (local.set $9
-            (block (result i64)
-             (local.set $scratch_15
-              (local.get $11)
-             )
-             (local.set $10
-              (local.get $2)
-             )
-             (local.get $scratch_15)
-            )
-           )
            (local.set $11
+            (local.get $2)
+           )
+           (local.set $12
             (i64.add
-             (local.get $9)
              (local.get $10)
+             (local.get $11)
             )
            )
            (br_if $block1
             (i64.gt_u
-             (local.get $11)
+             (local.get $12)
              (i64.const 4294967295)
             )
            )
-           (local.set $5
-            (local.get $11)
-           )
-           (local.set $2
+           (local.set $13
             (select
              (i64.const 1)
              (i64.const 0)
              (i64.ge_u
-              (local.get $5)
+              (local.get $12)
               (i64.const 10000000)
              )
             )
            )
-           (local.set $9
-            (block (result i64)
-             (local.set $scratch_17
-              (local.get $5)
-             )
-             (local.set $9
-              (block (result i64)
-               (local.set $scratch_16
-                (local.get $2)
-               )
-               (local.set $10
-                (i64.const 10000000)
-               )
-               (local.get $scratch_16)
-              )
-             )
-             (local.set $11
-              (i64.mul
-               (local.get $9)
-               (local.get $10)
-              )
-             )
-             (br_if $block1
-              (i64.gt_u
-               (local.get $11)
-               (i64.const 4294967295)
-              )
-             )
-             (local.set $10
-              (local.get $11)
-             )
-             (local.get $scratch_17)
-            )
+           (local.set $2
+            (local.get $13)
            )
-           (local.set $11
-            (i64.sub
-             (local.get $9)
-             (local.get $10)
+           (local.set $14
+            (local.get $2)
+           )
+           (local.set $15
+            (i64.mul
+             (local.get $14)
+             (i64.const 10000000)
             )
            )
            (br_if $block1
             (i64.gt_u
-             (local.get $11)
+             (local.get $15)
              (i64.const 4294967295)
             )
            )
-           (local.set $10
-            (local.get $11)
+           (local.set $16
+            (i64.sub
+             (local.get $12)
+             (local.get $15)
+            )
+           )
+           (br_if $block1
+            (i64.gt_u
+             (local.get $16)
+             (i64.const 4294967295)
+            )
            )
            (i64.store32
             (i32.add
-             (local.get $12)
+             (local.get $4)
              (i32.mul
               (i32.wrap_i64
-               (local.get $3)
+               (local.get $7)
               )
               (i32.const 4)
              )
             )
-            (local.get $10)
+            (local.get $16)
            )
-           (local.set $3
+           (local.set $7
             (i64.add
-             (local.get $3)
+             (local.get $7)
              (i64.const 1)
             )
            )
@@ -1611,169 +1555,134 @@
         )
        )
        (else
+        (local.set $17
+         (i64.const 0)
+        )
         (loop $label1
          (if
           (i64.lt_s
+           (local.get $17)
            (local.get $3)
-           (local.get $4)
           )
           (then
-           (local.set $9
-            (block (result i64)
-             (local.set $scratch_18
-              (i64.load32_u
-               (i32.add
-                (local.get $12)
-                (i32.mul
-                 (i32.wrap_i64
-                  (local.get $3)
-                 )
-                 (i32.const 4)
-                )
+           (local.set $18
+            (i64.load32_u
+             (i32.add
+              (local.get $4)
+              (i32.mul
+               (i32.wrap_i64
+                (local.get $17)
                )
+               (i32.const 4)
               )
              )
-             (local.set $9
-              (local.get $3)
-             )
-             (br_if $block2
-              (i64.ge_u
-               (local.get $9)
-               (i64.load
-                (i32.wrap_i64
-                 (local.get $1)
-                )
-               )
-              )
-             )
-             (local.set $10
-              (i64.load32_u
-               (i32.add
-                (local.get $13)
-                (i32.mul
-                 (i32.wrap_i64
-                  (local.get $9)
-                 )
-                 (i32.const 4)
-                )
-               )
-              )
-             )
-             (local.get $scratch_18)
             )
            )
-           (local.set $11
+           (br_if $block2
+            (i64.ge_u
+             (local.get $17)
+             (i64.load
+              (i32.wrap_i64
+               (local.get $1)
+              )
+             )
+            )
+           )
+           (local.set $19
+            (i64.load32_u
+             (i32.add
+              (local.get $5)
+              (i32.mul
+               (i32.wrap_i64
+                (local.get $17)
+               )
+               (i32.const 4)
+              )
+             )
+            )
+           )
+           (local.set $20
             (i64.add
-             (local.get $9)
-             (local.get $10)
+             (local.get $18)
+             (local.get $19)
             )
            )
            (br_if $block1
             (i64.gt_u
-             (local.get $11)
+             (local.get $20)
              (i64.const 4294967295)
             )
            )
-           (local.set $9
-            (block (result i64)
-             (local.set $scratch_19
-              (local.get $11)
-             )
-             (local.set $10
-              (local.get $2)
-             )
-             (local.get $scratch_19)
-            )
+           (local.set $21
+            (local.get $2)
            )
-           (local.set $11
+           (local.set $22
             (i64.add
-             (local.get $9)
-             (local.get $10)
+             (local.get $20)
+             (local.get $21)
             )
            )
            (br_if $block1
             (i64.gt_u
-             (local.get $11)
+             (local.get $22)
              (i64.const 4294967295)
             )
            )
-           (local.set $5
-            (local.get $11)
-           )
-           (local.set $2
+           (local.set $23
             (select
              (i64.const 1)
              (i64.const 0)
              (i64.ge_u
-              (local.get $5)
+              (local.get $22)
               (i64.const 10000000)
              )
             )
            )
-           (local.set $9
-            (block (result i64)
-             (local.set $scratch_21
-              (local.get $5)
-             )
-             (local.set $9
-              (block (result i64)
-               (local.set $scratch_20
-                (local.get $2)
-               )
-               (local.set $10
-                (i64.const 10000000)
-               )
-               (local.get $scratch_20)
-              )
-             )
-             (local.set $11
-              (i64.mul
-               (local.get $9)
-               (local.get $10)
-              )
-             )
-             (br_if $block1
-              (i64.gt_u
-               (local.get $11)
-               (i64.const 4294967295)
-              )
-             )
-             (local.set $10
-              (local.get $11)
-             )
-             (local.get $scratch_21)
-            )
+           (local.set $2
+            (local.get $23)
            )
-           (local.set $11
-            (i64.sub
-             (local.get $9)
-             (local.get $10)
+           (local.set $24
+            (local.get $2)
+           )
+           (local.set $25
+            (i64.mul
+             (local.get $24)
+             (i64.const 10000000)
             )
            )
            (br_if $block1
             (i64.gt_u
-             (local.get $11)
+             (local.get $25)
              (i64.const 4294967295)
             )
            )
-           (local.set $10
-            (local.get $11)
+           (local.set $26
+            (i64.sub
+             (local.get $22)
+             (local.get $25)
+            )
+           )
+           (br_if $block1
+            (i64.gt_u
+             (local.get $26)
+             (i64.const 4294967295)
+            )
            )
            (i64.store32
             (i32.add
-             (local.get $12)
+             (local.get $4)
              (i32.mul
               (i32.wrap_i64
-               (local.get $3)
+               (local.get $17)
               )
               (i32.const 4)
              )
             )
-            (local.get $10)
+            (local.get $26)
            )
-           (local.set $3
+           (local.set $17
             (i64.add
-             (local.get $3)
+             (local.get $17)
              (i64.const 1)
             )
            )
@@ -1783,132 +1692,114 @@
         )
        )
       )
-      (local.set $6
+      (local.set $27
        (i64.load
         (i32.wrap_i64
          (local.get $0)
         )
        )
       )
-      (local.set $7
+      (local.set $28
        (i64.load
         (i32.wrap_i64
          (local.get $1)
         )
        )
       )
+      (local.set $29
+       (local.get $27)
+      )
       (loop $label2
        (if
         (i64.lt_s
-         (local.get $6)
-         (local.get $7)
+         (local.get $29)
+         (local.get $28)
         )
         (then
-         (local.set $9
-          (block (result i64)
-           (local.set $scratch_22
-            (i64.load32_u
-             (i32.add
-              (i32.wrap_i64
-               (i64.load offset=16
-                (i32.wrap_i64
-                 (local.get $1)
-                )
-               )
-              )
-              (i32.mul
-               (i32.wrap_i64
-                (local.get $6)
-               )
-               (i32.const 4)
-              )
-             )
+         (local.set $30
+          (i32.wrap_i64
+           (i64.load offset=16
+            (i32.wrap_i64
+             (local.get $1)
             )
            )
-           (local.set $10
-            (local.get $2)
-           )
-           (local.get $scratch_22)
           )
          )
-         (local.set $11
+         (local.set $31
+          (i64.load32_u
+           (i32.add
+            (local.get $30)
+            (i32.mul
+             (i32.wrap_i64
+              (local.get $29)
+             )
+             (i32.const 4)
+            )
+           )
+          )
+         )
+         (local.set $32
+          (local.get $2)
+         )
+         (local.set $33
           (i64.add
-           (local.get $9)
-           (local.get $10)
+           (local.get $31)
+           (local.get $32)
           )
          )
          (br_if $block1
           (i64.gt_u
-           (local.get $11)
+           (local.get $33)
            (i64.const 4294967295)
           )
          )
-         (local.set $8
-          (local.get $11)
-         )
-         (local.set $2
+         (local.set $34
           (select
            (i64.const 1)
            (i64.const 0)
            (i64.ge_u
-            (local.get $8)
+            (local.get $33)
             (i64.const 10000000)
            )
           )
          )
-         (local.set $9
-          (block (result i64)
-           (local.set $scratch_24
-            (local.get $8)
-           )
-           (local.set $9
-            (block (result i64)
-             (local.set $scratch_23
-              (local.get $2)
-             )
-             (local.set $10
-              (i64.const 10000000)
-             )
-             (local.get $scratch_23)
-            )
-           )
-           (local.set $11
-            (i64.mul
-             (local.get $9)
-             (local.get $10)
-            )
-           )
-           (br_if $block1
-            (i64.gt_u
-             (local.get $11)
-             (i64.const 4294967295)
-            )
-           )
-           (local.set $10
-            (local.get $11)
-           )
-           (local.get $scratch_24)
-          )
+         (local.set $2
+          (local.get $34)
          )
-         (local.set $11
-          (i64.sub
-           (local.get $9)
-           (local.get $10)
+         (local.set $35
+          (local.get $2)
+         )
+         (local.set $36
+          (i64.mul
+           (local.get $35)
+           (i64.const 10000000)
           )
          )
          (br_if $block1
           (i64.gt_u
-           (local.get $11)
+           (local.get $36)
+           (i64.const 4294967295)
+          )
+         )
+         (local.set $37
+          (i64.sub
+           (local.get $33)
+           (local.get $36)
+          )
+         )
+         (br_if $block1
+          (i64.gt_u
+           (local.get $37)
            (i64.const 4294967295)
           )
          )
          (call $18
-          (local.get $11)
+          (local.get $37)
           (local.get $0)
          )
-         (local.set $6
+         (local.set $29
           (i64.add
-           (local.get $6)
+           (local.get $29)
            (i64.const 1)
           )
          )
@@ -1916,14 +1807,20 @@
         )
        )
       )
+      (local.set $38
+       (local.get $2)
+      )
       (if
        (i64.gt_u
-        (local.get $2)
+        (local.get $38)
         (i64.const 0)
        )
        (then
-        (call $18
+        (local.set $39
          (local.get $2)
+        )
+        (call $18
+         (local.get $39)
          (local.get $0)
         )
        )
@@ -1951,8 +1848,8 @@
   (local $4 i64)
   (local $5 i64)
   (local $6 i64)
-  (local $scratch i64)
-  (local $scratch_8 i64)
+  (local $7 i64)
+  (local $8 i64)
   (block $block2
    (block $block
     (block $block1
@@ -1973,20 +1870,12 @@
      )
      (loop $label
       (local.set $4
-       (block (result i64)
-        (local.set $scratch
-         (local.get $3)
-        )
-        (local.set $5
-         (i64.const 1)
-        )
-        (local.get $scratch)
-       )
+       (local.get $3)
       )
-      (local.set $6
+      (local.set $5
        (i64.add
         (local.get $4)
-        (local.get $5)
+        (i64.const 1)
        )
       )
       (br_if $block1
@@ -1994,11 +1883,11 @@
         (i64.and
          (i64.xor
           (local.get $4)
-          (local.get $6)
+          (local.get $5)
          )
          (i64.xor
+          (i64.const 1)
           (local.get $5)
-          (local.get $6)
          )
         )
         (i64.const 0)
@@ -2006,7 +1895,7 @@
       )
       (if
        (i64.lt_s
-        (local.get $6)
+        (local.get $5)
         (local.get $2)
        )
        (then
@@ -2018,48 +1907,43 @@
          (local.get $1)
          (local.get $0)
         )
-        (local.set $4
-         (block (result i64)
-          (local.set $scratch_8
-           (local.get $3)
-          )
-          (local.set $5
-           (i64.const 2)
-          )
-          (local.get $scratch_8)
-         )
-        )
         (local.set $6
+         (local.get $3)
+        )
+        (local.set $7
          (i64.add
-          (local.get $4)
-          (local.get $5)
+          (local.get $6)
+          (i64.const 2)
          )
         )
         (br_if $block1
          (i64.lt_s
           (i64.and
            (i64.xor
-            (local.get $4)
             (local.get $6)
+            (local.get $7)
            )
            (i64.xor
-            (local.get $5)
-            (local.get $6)
+            (i64.const 2)
+            (local.get $7)
            )
           )
           (i64.const 0)
          )
         )
         (local.set $3
-         (local.get $6)
+         (local.get $7)
         )
         (br $label)
        )
       )
      )
+     (local.set $8
+      (local.get $3)
+     )
      (if
       (i64.lt_s
-       (local.get $3)
+       (local.get $8)
        (local.get $2)
       )
       (then
@@ -2089,7 +1973,7 @@
   (local $2 i64)
   (local $3 i64)
   (local $4 i64)
-  (local $scratch i64)
+  (local $5 i64)
   (block $block2
    (block $block
     (block $block1
@@ -2109,16 +1993,22 @@
       (i64.const 1000000)
      )
      (loop $label
+      (local.set $2
+       (local.get $1)
+      )
       (if
        (i64.gt_u
-        (local.get $1)
+        (local.get $2)
         (i64.const 1)
        )
        (then
+        (local.set $3
+         (local.get $1)
+        )
         (if
          (i64.lt_u
           (local.get $0)
-          (local.get $1)
+          (local.get $3)
          )
          (then
           (call $4
@@ -2126,30 +2016,22 @@
           )
          )
         )
-        (local.set $2
-         (block (result i64)
-          (local.set $scratch
-           (local.get $1)
-          )
-          (local.set $3
-           (i64.const 10)
-          )
-          (local.get $scratch)
-         )
+        (local.set $4
+         (local.get $1)
         )
         (br_if $block1
          (i64.eqz
-          (local.get $3)
+          (i64.const 10)
          )
         )
-        (local.set $4
+        (local.set $5
          (i64.div_u
-          (local.get $2)
-          (local.get $3)
+          (local.get $4)
+          (i64.const 10)
          )
         )
         (local.set $1
-         (local.get $4)
+         (local.get $5)
         )
         (br $label)
        )
@@ -2175,10 +2057,22 @@
   (local $2 i64)
   (local $3 i64)
   (local $4 i64)
-  (local $scratch i64)
-  (local $scratch_6 i64)
-  (local $scratch_7 i64)
-  (local $scratch_8 i64)
+  (local $5 i64)
+  (local $6 i64)
+  (local $7 i64)
+  (local $8 i64)
+  (local $9 i32)
+  (local $10 i64)
+  (local $11 i64)
+  (local $12 i32)
+  (local $13 i64)
+  (local $14 i64)
+  (local $15 i64)
+  (local $16 i64)
+  (local $17 i32)
+  (local $18 i64)
+  (local $19 i32)
+  (local $20 i64)
   (block $block3
    (block $block2
     (block $block
@@ -2195,105 +2089,90 @@
         (i32.const 1000)
        )
       )
-      (local.set $2
-       (block (result i64)
-        (local.set $scratch
-         (i64.load
-          (i32.wrap_i64
-           (local.get $0)
-          )
-         )
+      (local.set $1
+       (i64.load
+        (i32.wrap_i64
+         (local.get $0)
         )
-        (local.set $3
-         (i64.const 1)
-        )
-        (local.get $scratch)
        )
       )
-      (local.set $4
+      (local.set $2
        (i64.sub
-        (local.get $2)
-        (local.get $3)
+        (local.get $1)
+        (i64.const 1)
        )
       )
       (br_if $block1
        (i64.lt_s
         (i64.and
          (i64.xor
-          (local.get $2)
-          (local.get $3)
+          (local.get $1)
+          (i64.const 1)
          )
          (i64.xor
+          (local.get $1)
           (local.get $2)
-          (local.get $4)
          )
         )
         (i64.const 0)
        )
       )
-      (local.set $1
-       (local.get $4)
+      (local.set $3
+       (local.get $2)
       )
       (loop $label
+       (local.set $4
+        (local.get $3)
+       )
        (if
         (i64.gt_s
-         (local.get $1)
+         (local.get $4)
          (i64.const 0)
         )
         (then
+         (local.set $5
+          (local.get $3)
+         )
+         (local.set $6
+          (i64.load
+           (i32.wrap_i64
+            (local.get $0)
+           )
+          )
+         )
+         (local.set $7
+          (i64.sub
+           (local.get $6)
+           (i64.const 1)
+          )
+         )
+         (br_if $block1
+          (i64.lt_s
+           (i64.and
+            (i64.xor
+             (local.get $6)
+             (i64.const 1)
+            )
+            (i64.xor
+             (local.get $6)
+             (local.get $7)
+            )
+           )
+           (i64.const 0)
+          )
+         )
          (if
           (i64.lt_s
-           (block (result i64)
-            (local.set $scratch_7
-             (local.get $1)
-            )
-            (local.set $2
-             (block (result i64)
-              (local.set $scratch_6
-               (i64.load
-                (i32.wrap_i64
-                 (local.get $0)
-                )
-               )
-              )
-              (local.set $3
-               (i64.const 1)
-              )
-              (local.get $scratch_6)
-             )
-            )
-            (local.set $4
-             (i64.sub
-              (local.get $2)
-              (local.get $3)
-             )
-            )
-            (br_if $block1
-             (i64.lt_s
-              (i64.and
-               (i64.xor
-                (local.get $2)
-                (local.get $3)
-               )
-               (i64.xor
-                (local.get $2)
-                (local.get $4)
-               )
-              )
-              (i64.const 0)
-             )
-            )
-            (local.get $scratch_7)
-           )
-           (local.get $4)
+           (local.get $5)
+           (local.get $7)
           )
           (then
-           (local.set $2
-            (local.get $1)
+           (local.set $8
+            (local.get $3)
            )
            (br_if $block2
             (i64.ge_u
-             (local.get $2)
+             (local.get $8)
              (i64.load
               (i32.wrap_i64
                (local.get $0)
@@ -2301,43 +2180,7 @@
              )
             )
            )
-           (call $22
-            (i64.load32_u
-             (i32.add
-              (i32.wrap_i64
-               (i64.load offset=16
-                (i32.wrap_i64
-                 (local.get $0)
-                )
-               )
-              )
-              (i32.mul
-               (i32.wrap_i64
-                (local.get $2)
-               )
-               (i32.const 4)
-              )
-             )
-            )
-           )
-          )
-         )
-         (local.set $2
-          (local.get $1)
-         )
-         (br_if $block2
-          (i64.ge_u
-           (local.get $2)
-           (i64.load
-            (i32.wrap_i64
-             (local.get $0)
-            )
-           )
-          )
-         )
-         (call $4
-          (i64.load32_u
-           (i32.add
+           (local.set $9
             (i32.wrap_i64
              (i64.load offset=16
               (i32.wrap_i64
@@ -2345,70 +2188,110 @@
               )
              )
             )
+           )
+           (local.set $10
+            (i64.load32_u
+             (i32.add
+              (local.get $9)
+              (i32.mul
+               (i32.wrap_i64
+                (local.get $8)
+               )
+               (i32.const 4)
+              )
+             )
+            )
+           )
+           (call $22
+            (local.get $10)
+           )
+          )
+         )
+         (local.set $11
+          (local.get $3)
+         )
+         (br_if $block2
+          (i64.ge_u
+           (local.get $11)
+           (i64.load
+            (i32.wrap_i64
+             (local.get $0)
+            )
+           )
+          )
+         )
+         (local.set $12
+          (i32.wrap_i64
+           (i64.load offset=16
+            (i32.wrap_i64
+             (local.get $0)
+            )
+           )
+          )
+         )
+         (local.set $13
+          (i64.load32_u
+           (i32.add
+            (local.get $12)
             (i32.mul
              (i32.wrap_i64
-              (local.get $2)
+              (local.get $11)
              )
              (i32.const 4)
             )
            )
           )
          )
-         (local.set $2
-          (block (result i64)
-           (local.set $scratch_8
-            (local.get $1)
-           )
-           (local.set $3
-            (i64.const 1)
-           )
-           (local.get $scratch_8)
-          )
+         (call $4
+          (local.get $13)
          )
-         (local.set $4
+         (local.set $14
+          (local.get $3)
+         )
+         (local.set $15
           (i64.sub
-           (local.get $2)
-           (local.get $3)
+           (local.get $14)
+           (i64.const 1)
           )
          )
          (br_if $block1
           (i64.lt_s
            (i64.and
             (i64.xor
-             (local.get $2)
-             (local.get $3)
+             (local.get $14)
+             (i64.const 1)
             )
             (i64.xor
-             (local.get $2)
-             (local.get $4)
+             (local.get $14)
+             (local.get $15)
             )
            )
            (i64.const 0)
           )
          )
-         (local.set $1
-          (local.get $4)
+         (local.set $3
+          (local.get $15)
          )
          (br $label)
         )
        )
       )
+      (local.set $16
+       (i64.load
+        (i32.wrap_i64
+         (local.get $0)
+        )
+       )
+      )
       (if
        (i64.gt_s
-        (i64.load
-         (i32.wrap_i64
-          (local.get $0)
-         )
-        )
+        (local.get $16)
         (i64.const 1)
        )
        (then
-        (local.set $2
-         (i64.const 0)
-        )
         (br_if $block2
          (i64.ge_u
-          (local.get $2)
+          (i64.const 0)
           (i64.load
            (i32.wrap_i64
             (local.get $0)
@@ -2416,43 +2299,7 @@
           )
          )
         )
-        (call $22
-         (i64.load32_u
-          (i32.add
-           (i32.wrap_i64
-            (i64.load offset=16
-             (i32.wrap_i64
-              (local.get $0)
-             )
-            )
-           )
-           (i32.mul
-            (i32.wrap_i64
-             (local.get $2)
-            )
-            (i32.const 4)
-           )
-          )
-         )
-        )
-       )
-      )
-      (local.set $2
-       (i64.const 0)
-      )
-      (br_if $block2
-       (i64.ge_u
-        (local.get $2)
-        (i64.load
-         (i32.wrap_i64
-          (local.get $0)
-         )
-        )
-       )
-      )
-      (call $2
-       (i64.load32_u
-        (i32.add
+        (local.set $17
          (i32.wrap_i64
           (i64.load offset=16
            (i32.wrap_i64
@@ -2460,14 +2307,59 @@
            )
           )
          )
+        )
+        (local.set $18
+         (i64.load32_u
+          (i32.add
+           (local.get $17)
+           (i32.mul
+            (i32.wrap_i64
+             (i64.const 0)
+            )
+            (i32.const 4)
+           )
+          )
+         )
+        )
+        (call $22
+         (local.get $18)
+        )
+       )
+      )
+      (br_if $block2
+       (i64.ge_u
+        (i64.const 0)
+        (i64.load
+         (i32.wrap_i64
+          (local.get $0)
+         )
+        )
+       )
+      )
+      (local.set $19
+       (i32.wrap_i64
+        (i64.load offset=16
+         (i32.wrap_i64
+          (local.get $0)
+         )
+        )
+       )
+      )
+      (local.set $20
+       (i64.load32_u
+        (i32.add
+         (local.get $19)
          (i32.mul
           (i32.wrap_i64
-           (local.get $2)
+           (i64.const 0)
           )
           (i32.const 4)
          )
         )
        )
+      )
+      (call $2
+       (local.get $20)
       )
       (global.set $global$0
        (i32.sub

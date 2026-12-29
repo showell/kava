@@ -16,7 +16,8 @@ let checked source = match Driver.checked source with Error text -> refuse text 
 
 let compile target source =
   let checked = checked source in
-  match target with Vm -> Vm.run checked | Wasm -> Wasm.run (Check.inlined checked) | X86 -> X86.run (Lower.program (Check.inlined checked))
+  let lowered () = Lower.program (Check.inlined checked) in
+  match target with Vm -> Vm.run checked | Wasm -> Wasm.run (lowered ()) | X86 -> X86.run (lowered ())
 
 let permissions = function Vm | Wasm -> 0o644 | X86 -> 0o755
 

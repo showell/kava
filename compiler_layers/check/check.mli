@@ -140,7 +140,6 @@ type checked = { functions : func list; main : top list }
 
 val arithmetic_scalar : 'k arithmetic -> 'k scalar
 val expr_scalar : 'k expr -> 'k scalar
-val as_constant : 'k expr -> Int64.t option
 
 type refusal =
   | Unknown_name of Parse.name
@@ -191,7 +190,6 @@ val function_index : func -> int
 val function_parameters : func -> parameter list
 val function_locals : func -> int
 val function_most_indexed : func -> int
-val function_body_lengths : func -> body_lengths
 type parsed = { library : Parse.program; program : Parse.program }
 type library_refusal = Library_statement of Parse.position | Library_item of refusal
 type refused = Program_refused of refusal | Library_refused of library_refusal

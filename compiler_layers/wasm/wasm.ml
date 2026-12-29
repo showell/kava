@@ -7,8 +7,9 @@ type room = { width : width; slots : int }
 type routine = Digits of (Vocabulary.signedness * channel) | Trap of Vocabulary.trap | Array_push of width | F64_text | Print_f64 of channel
 type func = Host of import | Own of routine | Kava of int
 type global = Depth | Global of int
-type header = Array_header of Check.some_held | Header_local of int
-type elements = Hoisted of int | Behind of header
+
+type read = Local of int | Bits of Int64.t | Array_at of int
+type elements_at = Elements_local of int | Behind_header_local of int | Behind_array of int
 
 type instr =
   | I32_const of Int32.t
@@ -100,8 +101,7 @@ type instr =
   | Return
   | Unreachable
   | Trap_if of Vocabulary.trap
-  | Elements_pointer of header
-  | Element_address of { elements : elements; index : int; width : width }
+  | Element_address of { elements : elements_at; index : read; width : width }
   | Copy_elements of { header : int; block : int; counter : int; length : int; width : width }
 
 type body = { locals : valtype list; code : instr list }
@@ -127,7 +127,6 @@ let iovec = 0l
 let written = 8l
 let message_at = 48l
 let digits_end = message_at
-let scratch = [ I64; I64; I64 ]
 
 let message_offset messages wanted =
   let rec go at = function
@@ -141,75 +140,49 @@ let outputs =
 
 let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Vocabulary.signednesses) outputs
 
-let add_overflow ~a ~b ~result = [ Local_get a; Local_get result; I64_xor; Local_get b; Local_get result; I64_xor ]
-let subtract_overflow ~a ~b ~result = [ Local_get a; Local_get b; I64_xor; Local_get a; Local_get result; I64_xor ]
 
-let binary a integer (operator : Vocabulary.integer_valued Vocabulary.operator) =
-  let b = a + 1 in
-  let result = a + 2 in
+let binary integer (operator : Vocabulary.integer_valued Vocabulary.operator) ~a ~b ~result =
   let overflow = Trap_if (Vocabulary.Overflow integer) in
-  let minus_one = [ Local_get b; I64_const (-1L); I64_eq ] in
-  let nonzero = [ Local_get b; I64_eqz; Trap_if Vocabulary.Division_by_zero ] in
-  let computed op = [ Local_get a; Local_get b; op; Local_set result ] in
-  let signed_wrap sign = sign ~a ~b ~result @ [ I64_and; I64_const 0L; I64_lt_s; overflow ] in
-  let divides_back divide =
-    [ Local_get b; I64_eqz;
-      If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; divide; Local_get a; I64_ne ]); overflow ]
-  in
+  let minus_one = [ b; I64_const (-1L); I64_eq ] in
+  let nonzero = [ b; I64_eqz; Trap_if Vocabulary.Division_by_zero ] in
+  let computed op = [ a; b; op; Local_set result ] in
+  let add_overflow = [ a; Local_get result; I64_xor; b; Local_get result; I64_xor ] in
+  let subtract_overflow = [ a; b; I64_xor; a; Local_get result; I64_xor ] in
+  let signed_wrap sign = sign @ [ I64_and; I64_const 0L; I64_lt_s; overflow ] in
+  let divides_back divide = [ b; I64_eqz; If_i32 ([ I32_const 0l ], [ Local_get result; b; divide; a; I64_ne ]); overflow ] in
   let narrow =
     [ Local_get result; I64_const (Vocabulary.value_bits (Vocabulary.least integer)); I64_lt_s;
       Local_get result; I64_const (Vocabulary.value_bits (Vocabulary.largest integer)); I64_gt_s; I32_or; overflow ]
   in
-  let unsigned_narrow =
-    [ Local_get result; I64_const (Vocabulary.value_bits (Vocabulary.largest integer)); I64_gt_u; overflow ]
-  in
-  let body =
-    match (integer, operator) with
-    | Vocabulary.I64, Vocabulary.Add -> computed I64_add @ signed_wrap add_overflow
-    | Vocabulary.I64, Vocabulary.Subtract -> computed I64_sub @ signed_wrap subtract_overflow
-    | Vocabulary.I64, Vocabulary.Multiply ->
-        computed I64_mul
-        @ minus_one
-        @ [ If_i32
-              ( [ Local_get a; I64_const Int64.min_int; I64_eq ],
-                [ Local_get b; I64_eqz;
-                  If_i32 ([ I32_const 0l ], [ Local_get result; Local_get b; I64_div_s; Local_get a; I64_ne ]) ] );
-            overflow ]
-    | Vocabulary.I64, Vocabulary.Divide ->
-        nonzero
-        @ minus_one
-        @ [ Local_get a; I64_const Int64.min_int; I64_eq; I32_and; overflow ]
-        @ minus_one
-        @ [ If_i64 ([ I64_const 0L; Local_get a; I64_sub ], [ Local_get a; Local_get b; I64_div_s ]); Local_set result ]
-    | (Vocabulary.I64 | Vocabulary.I32), Vocabulary.Remainder ->
-        nonzero @ minus_one @ [ If_i64 ([ I64_const 0L ], [ Local_get a; Local_get b; I64_rem_s ]); Local_set result ]
-    | Vocabulary.I32, Vocabulary.Divide ->
-        nonzero
-        @ minus_one
-        @ [ If_i64 ([ I64_const 0L; Local_get a; I64_sub ], [ Local_get a; Local_get b; I64_div_s ]); Local_set result ]
-        @ narrow
-    | Vocabulary.I32, Vocabulary.Add -> computed I64_add @ narrow
-    | Vocabulary.I32, Vocabulary.Subtract -> computed I64_sub @ narrow
-    | Vocabulary.I32, Vocabulary.Multiply -> computed I64_mul @ narrow
-    | Vocabulary.U64, Vocabulary.Add -> computed I64_add @ [ Local_get result; Local_get a; I64_lt_u; overflow ]
-    | Vocabulary.U64, Vocabulary.Subtract -> computed I64_sub @ [ Local_get a; Local_get b; I64_lt_u; overflow ]
-    | Vocabulary.U64, Vocabulary.Multiply -> computed I64_mul @ divides_back I64_div_u
-    | (Vocabulary.U8 | Vocabulary.U32), Vocabulary.Add -> computed I64_add @ unsigned_narrow
-    | (Vocabulary.U8 | Vocabulary.U32), Vocabulary.Subtract -> computed I64_sub @ unsigned_narrow
-    | (Vocabulary.U8 | Vocabulary.U32), Vocabulary.Multiply -> computed I64_mul @ unsigned_narrow
-    | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Divide -> nonzero @ computed I64_div_u
-    | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Remainder -> nonzero @ computed I64_rem_u
-  in
-  [ Local_set b; Local_set a ] @ body @ [ Local_get result ]
+  let unsigned_narrow = [ Local_get result; I64_const (Vocabulary.value_bits (Vocabulary.largest integer)); I64_gt_u; overflow ] in
+  match (integer, operator) with
+  | Vocabulary.I64, Vocabulary.Add -> computed I64_add @ signed_wrap add_overflow
+  | Vocabulary.I64, Vocabulary.Subtract -> computed I64_sub @ signed_wrap subtract_overflow
+  | Vocabulary.I64, Vocabulary.Multiply ->
+      computed I64_mul
+      @ minus_one
+      @ [ If_i32 ([ a; I64_const Int64.min_int; I64_eq ], [ b; I64_eqz; If_i32 ([ I32_const 0l ], [ Local_get result; b; I64_div_s; a; I64_ne ]) ]); overflow ]
+  | Vocabulary.I64, Vocabulary.Divide ->
+      nonzero
+      @ minus_one
+      @ [ a; I64_const Int64.min_int; I64_eq; I32_and; overflow ]
+      @ minus_one
+      @ [ If_i64 ([ I64_const 0L; a; I64_sub ], [ a; b; I64_div_s ]); Local_set result ]
+  | (Vocabulary.I64 | Vocabulary.I32), Vocabulary.Remainder -> nonzero @ minus_one @ [ If_i64 ([ I64_const 0L ], [ a; b; I64_rem_s ]); Local_set result ]
+  | Vocabulary.I32, Vocabulary.Divide ->
+      nonzero @ minus_one @ [ If_i64 ([ I64_const 0L; a; I64_sub ], [ a; b; I64_div_s ]); Local_set result ] @ narrow
+  | Vocabulary.I32, Vocabulary.Add -> computed I64_add @ narrow
+  | Vocabulary.I32, Vocabulary.Subtract -> computed I64_sub @ narrow
+  | Vocabulary.I32, Vocabulary.Multiply -> computed I64_mul @ narrow
+  | Vocabulary.U64, Vocabulary.Add -> computed I64_add @ [ Local_get result; a; I64_lt_u; overflow ]
+  | Vocabulary.U64, Vocabulary.Subtract -> computed I64_sub @ [ a; b; I64_lt_u; overflow ]
+  | Vocabulary.U64, Vocabulary.Multiply -> computed I64_mul @ divides_back I64_div_u
+  | (Vocabulary.U8 | Vocabulary.U32), Vocabulary.Add -> computed I64_add @ unsigned_narrow
+  | (Vocabulary.U8 | Vocabulary.U32), Vocabulary.Subtract -> computed I64_sub @ unsigned_narrow
+  | (Vocabulary.U8 | Vocabulary.U32), Vocabulary.Multiply -> computed I64_mul @ unsigned_narrow
+  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Divide -> nonzero @ computed I64_div_u
+  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Remainder -> nonzero @ computed I64_rem_u
 
-let slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
-let array_slot local = Check.Frame_slot.index (Check.Array_local.frame_slot local)
-
-let reference = function
-  | Check.Local_held local -> [ Local_get (array_slot local) ]
-  | Check.Global_held global -> [ Array_reference (Check.Array_global.index global) ]
-
-let address held = reference held @ [ I32_wrap_i64 ]
 let length_at = 0
 let capacity_at = 8
 let elements_at = 16
@@ -221,9 +194,9 @@ let width = function Vocabulary.U8 -> One | Vocabulary.U32 | Vocabulary.I32 -> F
 let widths = Vocabulary.listed (function One -> Some Four | Four -> Some Eight | Eight -> None) One
 let width_bytes = function One -> 1 | Four -> 4 | Eight -> 8
 
-let loaded : type k. k Check.held -> int -> instr =
- fun held offset ->
-  match Check.held_scalar held with
+let loaded : type k. k Vocabulary.scalar -> int -> instr =
+ fun scalar offset ->
+  match scalar with
   | Vocabulary.Integer_scalar Vocabulary.U8 -> I64_load8_u offset
   | Vocabulary.Integer_scalar Vocabulary.U32 -> I64_load32_u offset
   | Vocabulary.Integer_scalar Vocabulary.I32 -> I64_load32_s offset
@@ -235,98 +208,11 @@ let scalar_width : type k. k Vocabulary.scalar -> width = function
   | Vocabulary.Integer_scalar integer -> width integer
   | Vocabulary.F64_scalar -> Eight
 
-let held_width held = scalar_width (Check.held_scalar held)
 
-let hoisted h held = List.find_map (fun (found, pointer) -> if Check.same_array found (Check.Some_held held) then Some pointer else None) h
-
-let element h held index =
-  let elements =
-    match hoisted h held with
-    | Some pointer -> Hoisted pointer
-    | None -> Behind (Array_header (Check.Some_held held))
-  in
-  [ Element_address { elements; index; width = held_width held } ]
-
-let within held index =
-  [ Local_get index ] @ address held @ [ I64_load length_at; I64_ge_u; Trap_if Vocabulary.Index_out_of_bounds ]
-
-let rec operand : type k. (Check.some_held * int) list -> int -> k Check.operand -> instr list =
- fun h a -> function
-  | Check.Constant value -> [ I64_const (Vocabulary.value_bits value) ]
-  | Check.F64_constant f -> [ I64_const (Vocabulary.F64.bits f) ]
-  | Check.To_f64 argument -> (
-      expr h a argument
-      @
-      match Check.expr_scalar argument with
-      | Vocabulary.Integer_scalar Vocabulary.U64 -> [ F64_convert_i64_u; I64_reinterpret_f64 ]
-      | Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.I64) -> [ F64_convert_i64_s; I64_reinterpret_f64 ])
-  | Check.Widened { argument; wider = _ } -> expr h a argument
-  | Check.Negate negated -> (
-      match Check.arithmetic_scalar negated with
-      | Vocabulary.Integer_scalar integer -> [ I64_const 0L ] @ arithmetic h a negated @ binary a integer Vocabulary.Subtract
-      | Vocabulary.F64_scalar -> arithmetic h a negated @ [ I64_const Int64.min_int; I64_xor ])
-  | Check.Rounded_to_i64 { argument; rounding } ->
-      let f64 bits = [ I64_const bits; F64_reinterpret_i64 ] in
-      let rounded = [ Local_get a; F64_reinterpret_i64 ] in
-      let round = match rounding with Vocabulary.Ties_to_even -> [ F64_reinterpret_i64; F64_nearest; I64_reinterpret_f64 ] | Vocabulary.Toward_zero -> [] in
-      expr h a argument @ round @ [ Local_set a ]
-      @ rounded @ f64 0xC3E0000000000000L @ [ F64_ge ]
-      @ rounded @ f64 0x43E0000000000000L @ [ F64_lt; I32_and; I32_eqz; Trap_if Vocabulary.No_i64 ]
-      @ rounded @ [ I64_trunc_f64_s ]
-  | Check.Sqrt argument -> expr h a argument @ [ F64_reinterpret_i64; F64_sqrt; I64_reinterpret_f64 ]
-  | Check.Read local -> [ Local_get (slot local) ]
-  | Check.Read_global global -> [ Global_get (Global (Check.Global.index global)) ]
-  | Check.Call { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
-  | Check.Index { held; index } -> arithmetic h a index @ [ Local_set a ] @ within held a @ element h held a @ [ loaded held 0 ]
-  | Check.Index_proved proof ->
-      let held = Check.Proof.held proof in
-      element h held (slot (Check.Proof.counter proof)) @ [ loaded held 0 ]
-  | Check.Length held -> address held @ [ I64_load length_at ]
-  | Check.Chosen { condition; chosen; otherwise } -> expr h a (Check.Choose { condition; chosen; otherwise })
-
-and argument h a = function
-  | Check.Scalar_argument { parameter = _; value } -> expr h a value
-  | Check.Array_argument { parameter = _; array } -> array_expr h a array
-
-and array_expr : type k. (Check.some_held * int) list -> int -> k Check.array_expr -> instr list =
- fun h a -> function
-  | Check.Held held -> reference held
-  | Check.Choose_held { condition; chosen; otherwise } ->
-      comparison h a condition @ [ If_i64 (array_expr h a chosen, array_expr h a otherwise) ]
-
-and arithmetic : type k. (Check.some_held * int) list -> int -> k Check.arithmetic -> instr list =
- fun h a -> function
-  | Check.Operand o -> operand h a o
-  | Check.Binary (operator, left, right) -> (
-      let left_code = arithmetic h a left and right_code = arithmetic h a right in
-      match Check.arithmetic_scalar left with
-      | Vocabulary.Integer_scalar integer -> left_code @ right_code @ binary a integer operator
-      | Vocabulary.F64_scalar ->
-          left_code @ [ F64_reinterpret_i64 ] @ right_code @ [ F64_reinterpret_i64; f64_operation (operator : Vocabulary.f64_valued Vocabulary.operator); I64_reinterpret_f64 ])
-
-and expr : type k. (Check.some_held * int) list -> int -> k Check.expr -> instr list =
- fun h a -> function
-  | Check.Arithmetic s -> arithmetic h a s
-  | Check.Choose { condition; chosen; otherwise } -> (
-      match (Check.as_constant chosen, Check.as_constant otherwise) with
-      | Some chosen, Some otherwise ->
-          [ I64_const chosen; I64_const otherwise ] @ comparison h a condition @ [ Select ]
-      | None, (Some _ | None) | Some _, None -> comparison h a condition @ [ If_i64 (expr h a chosen, expr h a otherwise) ])
-
-and comparison h a = function
-  | Check.Compare (relation, left, right) ->
-      compared (Check.arithmetic_scalar left) relation (arithmetic h a left) (arithmetic h a right)
-
-and compared : type k. k Vocabulary.scalar -> Vocabulary.relation -> instr list -> instr list -> instr list =
- fun scalar relation left right ->
-  match scalar with
-  | Vocabulary.Integer_scalar integer -> left @ right @ [ test integer relation ]
-  | Vocabulary.F64_scalar -> left @ [ F64_reinterpret_i64 ] @ right @ [ F64_reinterpret_i64; f64_test relation ]
-
-and f64_operation (operator : Vocabulary.f64_valued Vocabulary.operator) =
+let f64_operation (operator : Vocabulary.f64_valued Vocabulary.operator) =
   match operator with Vocabulary.Add -> F64_add | Vocabulary.Subtract -> F64_sub | Vocabulary.Multiply -> F64_mul | Vocabulary.Divide -> F64_div
 
-and f64_test = function
+let f64_test = function
   | Vocabulary.Less -> F64_lt
   | Vocabulary.Less_equal -> F64_le
   | Vocabulary.Greater -> F64_gt
@@ -334,7 +220,7 @@ and f64_test = function
   | Vocabulary.Equal -> F64_eq
   | Vocabulary.Not_equal -> F64_ne
 
-and test integer relation =
+let test integer relation =
   match (Vocabulary.signedness integer, relation) with
   | (Vocabulary.Signed | Vocabulary.Unsigned), Vocabulary.Equal -> I64_eq
   | (Vocabulary.Signed | Vocabulary.Unsigned), Vocabulary.Not_equal -> I64_ne
@@ -347,8 +233,11 @@ and test integer relation =
   | Vocabulary.Signed, Vocabulary.Greater_equal -> I64_ge_s
   | Vocabulary.Unsigned, Vocabulary.Greater_equal -> I64_ge_u
 
-let store h a local value = expr h a value @ [ Local_set (slot local) ]
-let initialized h a (Check.Store { local; init }) = store h a local init
+let compared : type k. k Vocabulary.scalar -> Vocabulary.relation -> instr -> instr -> instr list =
+ fun scalar relation left right ->
+  match scalar with
+  | Vocabulary.Integer_scalar integer -> [ left; right; test integer relation ]
+  | Vocabulary.F64_scalar -> [ left; F64_reinterpret_i64; right; F64_reinterpret_i64; f64_test relation ]
 
 let printer : type k. k Vocabulary.scalar -> channel -> routine =
  fun scalar channel ->
@@ -367,102 +256,6 @@ let write_text messages stream text =
     I32_const iovec; I32_const (Int32.of_int (String.length text)); I32_store 4 ]
   @ write stream
 
-let rec step returning messages h a = function
-  | Check.If { condition; chosen; otherwise } ->
-      comparison h a condition
-      @ [ If (List.concat_map (statement returning messages h a) chosen, List.concat_map (statement returning messages h a) otherwise) ]
-  | Check.Run { func; arguments } -> List.concat_map (argument h a) arguments @ [ Call (Kava (Check.Func.index func)) ]
-  | Check.Return r -> returning h a r
-  | Check.Loop found -> loop returning messages h a found
-  | Check.Print { ending; value } -> expr h a value @ [ Call (Own (printer (Check.expr_scalar value) (Out ending))) ]
-  | Check.Draw_line { x1; y1; x2; y2 } ->
-      let shown ending = [ Call (Own (Print_f64 (Out ending))) ] in
-      let next local = write_text messages Stdout Vocabulary.line_between @ [ Local_get local ] @ shown Vocabulary.Same_line in
-      expr h a x1 @ expr h a y1 @ expr h a x2 @ expr h a y2
-      @ [ Local_set (a + 2); Local_set (a + 1); Local_set a ]
-      @ write_text messages Stdout Vocabulary.line_start
-      @ shown Vocabulary.Same_line
-      @ next a
-      @ next (a + 1)
-      @ write_text messages Stdout Vocabulary.line_between
-      @ [ Local_get (a + 2) ]
-      @ shown Vocabulary.Newline
-  | Check.Assign { local; value } -> store h a local value
-  | Check.Assign_index { held; index; value } ->
-      arithmetic h a index @ expr h a value
-      @ [ Local_set (a + 1); Local_set a ]
-      @ within held a @ element h held a
-      @ [ Local_get (a + 1); stored (held_width held) 0 ]
-  | Check.Assign_proved { proof; value } ->
-      let held = Check.Proof.held proof in
-      expr h a value
-      @ [ Local_set (a + 1) ]
-      @ element h held (slot (Check.Proof.counter proof))
-      @ [ Local_get (a + 1); stored (held_width held) 0 ]
-  | Check.Push { held; value } -> expr h a value @ reference held @ [ Call (Own (Array_push (held_width held))) ]
-  | Check.Expect { at; relation; actual; expected } ->
-      let scalar = Check.arithmetic_scalar actual in
-      let shown local = [ Local_get local; Call (Own (printer scalar Diagnostic)) ] in
-      let piece = function
-        | Vocabulary.Text text -> write_text messages Stderr text
-        | Vocabulary.Got -> shown a
-        | Vocabulary.Expected -> shown (a + 1)
-      in
-      arithmetic h a actual @ arithmetic h a expected
-      @ [ Local_set (a + 1); Local_set a ]
-      @ compared scalar relation [ Local_get a ] [ Local_get (a + 1) ]
-      @ [ I32_eqz;
-          when_true
-            (List.concat_map piece (Vocabulary.expect_message at relation)
-            @ [ I32_const (Int32.of_int Vocabulary.failure_status); Call (Host Proc_exit) ]) ]
-
-and looped returning messages h a = function
-  | Check.Bind_each found -> initialized h a found
-  | Check.Each s -> step returning messages h a s
-
-and loop returning messages enclosing a = function
-  | Check.While { condition; body } ->
-      [ Loop (comparison enclosing a condition @ [ when_true (List.concat_map (looped returning messages enclosing a) body @ [ Br 1 ]) ]) ]
-  | Check.Range { counter = counter_local; limit = limit_local; lo; hi; body; lengths; guard } ->
-      let { Check.set_counter; set_limit; condition; body = _ } = Check.range_loop ~counter:counter_local ~limit:limit_local ~lo ~hi body in
-      let counter = slot counter_local in
-      let hoisting, h =
-        match lengths with
-        | Check.Lengths_of_its_body Check.Some_length_may_change -> ([], [])
-        | Check.Lengths_of_its_body (Check.Every_length_fixed indexed)
-          when List.for_all (fun held -> List.exists (fun (found, _) -> Check.same_array found held) enclosing) indexed ->
-            ([], enclosing)
-        | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) ->
-            let h = List.mapi (fun k held -> (held, a + List.length scratch + k)) indexed in
-            (h, h)
-        | Check.Lengths_fixed_outside -> ([], enclosing)
-      in
-      let lowered body =
-        [ Loop
-            (comparison h a condition
-            @ [ when_true
-                  (List.concat_map (looped returning messages h a) body
-                  @ [ Local_get counter; I64_const 1L; I64_add; Local_set counter; Br 1 ]) ]) ]
-      in
-      initialized enclosing a set_counter
-      @ initialized enclosing a set_limit
-      @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) hoisting
-      @ (match guard with
-        | Check.Unguarded -> lowered body
-        | Check.Guarded_by guard ->
-            let holds, fast = Check.guarded_loop ~limit:limit_local guard body in
-            comparison [] a holds @ [ If (lowered fast, lowered body) ])
-
-and statement returning messages h a = function
-  | Check.Bind found -> initialized h a found
-  | Check.Step s -> step returning messages h a s
-
-let pointer_locals most = List.init most (fun _ -> I32)
-
-let leave = [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
-let returned h a value = expr h a value @ leave @ [ Return ]
-let left _ _ () = leave @ [ Return ]
-let never _ _ n = Vocabulary.never n
 
 let digits (signedness, channel) =
   let value = 0 in
@@ -657,6 +450,7 @@ let trap_routine messages trap =
       @ [ I32_const (Int32.of_int (Vocabulary.trap_status trap)); Call (Host Proc_exit) ];
   }
 
+
 let push_routine w =
   let element_bytes = width_bytes w in
   let value = 0 in
@@ -684,74 +478,250 @@ let push_routine w =
         Local_get header; I64_load length_at; Local_set length;
         Local_get header; I64_load capacity_at; Local_set capacity;
         Local_get length; Local_get capacity; I64_eq; when_true grow;
-        Element_address { elements = Behind (Header_local header); index = length; width = w };
+        Element_address { elements = Behind_header_local header; index = Local length; width = w };
         Local_get value; stored w 0;
         Local_get header; Local_get length; I64_const 1L; I64_add; I64_store length_at ];
   }
 
-let kava_function messages f =
-  let a = Check.function_locals f in
-  let arguments = List.length (Check.function_parameters f) in
-  let most_indexed = Check.function_most_indexed f in
-  let hoisting =
-    match Check.function_body_lengths f with
-    | Check.Every_length_fixed indexed -> List.mapi (fun k held -> (held, a + List.length scratch + most_indexed + k)) indexed
-    | Check.Some_length_may_change -> []
-  in
-  let enter =
-    [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
-      Global_get Depth; I32_const (Int32.of_int Vocabulary.depth_limit); I32_gt_s;
-      Trap_if Vocabulary.Call_too_deep ]
-    @ List.concat_map (fun (held, pointer) -> [ Elements_pointer (Array_header held); Local_set pointer ]) hoisting
-  in
-  let giving, code =
-    match f with
-    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> (1, enter @ List.concat_map (statement returned messages hoisting a) body)
-    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> (0, enter @ List.concat_map (statement left messages hoisting a) body @ leave)
-    | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
-        (1, enter @ List.concat_map (statement never messages hoisting a) body @ returned hoisting a gives)
-    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> (0, enter @ List.concat_map (statement never messages hoisting a) body @ leave)
-  in
-  { arguments; giving; body = { locals = List.init (a - arguments) (fun _ -> I64) @ scratch @ pointer_locals (most_indexed + List.length hoisting); code } }
 
-let top messages a = function
-  | Check.Set_global { global; init } -> expr [] a init @ [ Global_set (Global (Check.Global.index global)) ]
-  | Check.Set_array_global { global; elements = items } ->
-      let held = Check.Global_held global in
-      let w = held_width held in
-      let header = Array_header (Check.Some_held held) in
+type frame = {
+  reads : (int, read) Hashtbl.t;
+  pointers : (int, int) Hashtbl.t;
+  variables : (int, int) Hashtbl.t;
+  mutable declared : valtype list;
+  mutable next : int;
+  messages : string list;
+}
+
+let frame messages parameters =
+  let f = { reads = Hashtbl.create 64; pointers = Hashtbl.create 8; variables = Hashtbl.create 8; declared = []; next = 0; messages } in
+  List.iter
+    (fun parameter ->
+      let index = match parameter with Lower.Scalar_parameter v -> Lower.Value.index v | Lower.Array_parameter h -> Lower.Header.index h in
+      Hashtbl.replace f.reads index (Local f.next);
+      f.next <- f.next + 1)
+    parameters;
+  f
+
+let local f valtype =
+  let n = f.next in
+  f.next <- n + 1;
+  f.declared <- valtype :: f.declared;
+  n
+
+let alias f index read = Hashtbl.replace f.reads index read
+
+let local_for f index =
+  let n = local f I64 in
+  alias f index (Local n);
+  n
+
+let pointer_for f index =
+  let n = local f I32 in
+  Hashtbl.replace f.pointers index n;
+  n
+
+let pushed = function Local n -> Local_get n | Bits bits -> I64_const bits | Array_at k -> Array_reference k
+let read f index = match Hashtbl.find_opt f.reads index with Some found -> found | None -> failwith "wasm: a value read before it is defined"
+let value f v = pushed (read f (Lower.Value.index v))
+let header f h = pushed (read f (Lower.Header.index h))
+let bounded f b = pushed (read f (Lower.Bounded.index b))
+
+let pointer f e =
+  match Hashtbl.find_opt f.pointers (Lower.Elements.index e) with Some n -> n | None -> failwith "wasm: an elements pointer read before it is defined"
+
+let variable f v =
+  match Hashtbl.find_opt f.variables (Lower.Var.index v) with
+  | Some n -> n
+  | None ->
+      let n = local f I64 in
+      Hashtbl.replace f.variables (Lower.Var.index v) n;
+      n
+
+let into f v = Local_set (local_for f (Lower.Value.index v))
+let argument f = function Lower.Scalar_argument v -> value f v | Lower.Array_argument h -> header f h
+let comparison f (Lower.Compare (relation, left, right)) = compared (Lower.Value.scalar left) relation (value f left) (value f right)
+let element_address f found at =
+  Element_address { elements = Elements_local (pointer f found); index = read f (Lower.Bounded.index at); width = scalar_width (Lower.Elements.scalar found) }
+
+let rec definition f (Lower.Define (defined, operation)) = define f defined operation
+
+and define : type t. frame -> t -> t Lower.operation -> instr list =
+ fun f defined operation ->
+  match operation with
+  | Lower.Constant v ->
+      alias f (Lower.Value.index defined) (Bits (Vocabulary.value_bits v));
+      []
+  | Lower.F64_constant x ->
+      alias f (Lower.Value.index defined) (Bits (Vocabulary.F64.bits x));
+      []
+  | Lower.Get var -> [ Local_get (variable f var); into f defined ]
+  | Lower.Read_global global -> [ Global_get (Global (Lower.Global.index global)); into f defined ]
+  | Lower.Arithmetic { operator; left; right } -> (
+      let a = value f left in
+      let b = value f right in
+      match Lower.Value.scalar left with
+      | Vocabulary.Integer_scalar integer -> binary integer operator ~a ~b ~result:(local_for f (Lower.Value.index defined))
+      | Vocabulary.F64_scalar -> [ a; F64_reinterpret_i64; b; F64_reinterpret_i64; f64_operation operator; I64_reinterpret_f64; into f defined ])
+  | Lower.Negate negated -> (
+      let x = value f negated in
+      match Lower.Value.scalar negated with
+      | Vocabulary.Integer_scalar integer -> binary integer Vocabulary.Subtract ~a:(I64_const 0L) ~b:x ~result:(local_for f (Lower.Value.index defined))
+      | Vocabulary.F64_scalar -> [ x; I64_const Int64.min_int; I64_xor; into f defined ])
+  | Lower.Call { func; arguments } ->
+      let pushed = List.map (argument f) arguments in
+      pushed @ [ Call (Kava (Lower.Func.index func)); into f defined ]
+  | Lower.Sqrt argument -> [ value f argument; F64_reinterpret_i64; F64_sqrt; I64_reinterpret_f64; into f defined ]
+  | Lower.To_f64 argument -> (
+      let x = value f argument in
+      match Lower.Value.scalar argument with
+      | Vocabulary.Integer_scalar Vocabulary.U64 -> [ x; F64_convert_i64_u; I64_reinterpret_f64; into f defined ]
+      | Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.I64) -> [ x; F64_convert_i64_s; I64_reinterpret_f64; into f defined ])
+  | Lower.Widened { argument; wider = _ } ->
+      alias f (Lower.Value.index defined) (read f (Lower.Value.index argument));
+      []
+  | Lower.Rounded_to_i64 { argument; rounding } ->
+      let x = value f argument in
+      let t = local_for f (Lower.Value.index defined) in
+      let f64 bits = [ I64_const bits; F64_reinterpret_i64 ] in
+      let rounded = [ Local_get t; F64_reinterpret_i64 ] in
+      let round = match rounding with Vocabulary.Ties_to_even -> [ F64_reinterpret_i64; F64_nearest; I64_reinterpret_f64 ] | Vocabulary.Toward_zero -> [] in
+      (x :: round) @ [ Local_set t ]
+      @ rounded @ f64 0xC3E0000000000000L @ [ F64_ge ]
+      @ rounded @ f64 0x43E0000000000000L @ [ F64_lt; I32_and; I32_eqz; Trap_if Vocabulary.No_i64 ]
+      @ rounded @ [ I64_trunc_f64_s; Local_set t ]
+  | Lower.Choose { condition; chosen; otherwise } -> (
+      let tested = comparison f condition in
+      match (Lower.constant_given chosen, Lower.constant_given otherwise) with
+      | Some chosen_bits, Some otherwise_bits -> [ I64_const chosen_bits; I64_const otherwise_bits ] @ tested @ [ Select; into f defined ]
+      | None, (Some _ | None) | Some _, None ->
+          let t = local f I64 in
+          let chosen_code = given f (fun g -> value f g) chosen t in
+          let otherwise_code = given f (fun g -> value f g) otherwise t in
+          alias f (Lower.Value.index defined) (Local t);
+          tested @ [ If (chosen_code, otherwise_code) ])
+  | Lower.Global_header global ->
+      alias f (Lower.Header.index defined) (Array_at (Lower.Array_global.index global));
+      []
+  | Lower.Choose_header { condition; chosen; otherwise } ->
+      let tested = comparison f condition in
+      let t = local f I64 in
+      let chosen_code = given f (fun g -> header f g) chosen t in
+      let otherwise_code = given f (fun g -> header f g) otherwise t in
+      alias f (Lower.Header.index defined) (Local t);
+      tested @ [ If (chosen_code, otherwise_code) ]
+  | Lower.Length found -> [ header f found; I32_wrap_i64; I64_load length_at; into f defined ]
+  | Lower.Elements_pointer found -> [ header f found; I32_wrap_i64; I64_load elements_at; I32_wrap_i64; Local_set (pointer_for f (Lower.Elements.index defined)) ]
+  | Lower.Bounds_checked { index; header = found } ->
+      alias f (Lower.Bounded.index defined) (read f (Lower.Value.index index));
+      [ value f index; header f found; I32_wrap_i64; I64_load length_at; I64_ge_u; Trap_if Vocabulary.Index_out_of_bounds ]
+  | Lower.Element_at { elements = found; at } -> [ element_address f found at; loaded (Lower.Elements.scalar found) 0; into f defined ]
+  | Lower.Offset { index; by } -> [ bounded f index; I64_const (Int64.of_int (Lower.Small.int by)); I64_add; into f defined ]
+
+and given : type g. frame -> (g -> instr) -> g Lower.giving -> int -> instr list =
+ fun f gives { Lower.computed; gives = g } t ->
+  let code = List.concat_map (definition f) computed in
+  code @ [ gives g; Local_set t ]
+
+let rec statement : type r. frame -> (frame -> r -> instr list) -> r Lower.statement -> instr list =
+ fun f returned found ->
+  let statements body = List.concat_map (statement f returned) body in
+  match found with
+  | Lower.Compute d -> definition f d
+  | Lower.Set (var, v) -> [ value f v; Local_set (variable f var) ]
+  | Lower.Set_element { elements = found; at; value = v } -> [ element_address f found at; value f v; stored (scalar_width (Lower.Elements.scalar found)) 0 ]
+  | Lower.Push { header = found; value = v } -> [ value f v; header f found; Call (Own (Array_push (scalar_width (Lower.Header.scalar found)))) ]
+  | Lower.Print { ending; value = v } -> [ value f v; Call (Own (printer (Lower.Value.scalar v) (Out ending))) ]
+  | Lower.Draw_line { x1; y1; x2; y2 } ->
+      let shown v ending = [ value f v; Call (Own (Print_f64 (Out ending))) ] in
+      let between = write_text f.messages Stdout Vocabulary.line_between in
+      write_text f.messages Stdout Vocabulary.line_start
+      @ shown x1 Vocabulary.Same_line @ between @ shown y1 Vocabulary.Same_line @ between @ shown x2 Vocabulary.Same_line @ between
+      @ shown y2 Vocabulary.Newline
+  | Lower.Expect { at; relation; actual; expected } ->
+      let scalar = Lower.Value.scalar actual in
+      let shown v = [ value f v; Call (Own (printer scalar Diagnostic)) ] in
+      let piece = function
+        | Vocabulary.Text text -> write_text f.messages Stderr text
+        | Vocabulary.Got -> shown actual
+        | Vocabulary.Expected -> shown expected
+      in
+      compared scalar relation (value f actual) (value f expected)
+      @ [ I32_eqz;
+          when_true
+            (List.concat_map piece (Vocabulary.expect_message at relation) @ [ I32_const (Int32.of_int Vocabulary.failure_status); Call (Host Proc_exit) ]) ]
+  | Lower.Run { func; arguments } ->
+      let pushed = List.map (argument f) arguments in
+      pushed @ [ Call (Kava (Lower.Func.index func)) ]
+  | Lower.If { condition; chosen; otherwise } ->
+      let tested = comparison f condition in
+      let chosen_code = statements chosen in
+      let otherwise_code = statements otherwise in
+      tested @ [ If (chosen_code, otherwise_code) ]
+  | Lower.While { computed; condition; body } ->
+      let code = List.concat_map (definition f) computed in
+      let tested = comparison f condition in
+      let body_code = statements body in
+      [ Loop (code @ tested @ [ when_true (body_code @ [ Br 1 ]) ]) ]
+  | Lower.Range { counter; lo; hi; proved; body } -> (
+      let start = value f lo in
+      let c = local_for f (Lower.Value.index counter) in
+      List.iter (fun at -> alias f (Lower.Bounded.index at) (Local c)) proved;
+      let limit = value f hi in
+      let body_code = statements body in
+      match Lower.Value.scalar counter with
+      | Vocabulary.Integer_scalar integer ->
+          [ start; Local_set c;
+            Loop
+              [ Local_get c; limit; test integer Vocabulary.Less;
+                when_true (body_code @ [ Local_get c; I64_const 1L; I64_add; Local_set c; Br 1 ]) ] ])
+  | Lower.Return r -> returned f r
+
+let leave = [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
+let returned_value f v = [ value f v ] @ leave @ [ Return ]
+let returned_nothing _ () = leave @ [ Return ]
+let never_returned _ n = Vocabulary.never n
+
+let enter =
+  [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
+    Global_get Depth; I32_const (Int32.of_int Vocabulary.depth_limit); I32_gt_s;
+    Trap_if Vocabulary.Call_too_deep ]
+
+let kava_function messages = function
+  | Lower.Valued { id; parameters; body } ->
+      let f = frame messages parameters in
+      let code = List.concat_map (statement f returned_value) body in
+      (Lower.Func.index id, { arguments = List.length parameters; giving = 1; body = { locals = List.rev f.declared; code = enter @ code } })
+  | Lower.Void { id; parameters; body } ->
+      let f = frame messages parameters in
+      let code = List.concat_map (statement f returned_nothing) body in
+      (Lower.Func.index id, { arguments = List.length parameters; giving = 0; body = { locals = List.rev f.declared; code = enter @ code @ leave } })
+
+let top f = function
+  | Lower.Set_global { global; value = v } -> [ value f v; Global_set (Global (Lower.Global.index global)) ]
+  | Lower.Set_array_global { global; elements = items } ->
+      let place = [ Array_reference (Lower.Array_global.index global); I32_wrap_i64 ] in
+      let w = scalar_width (Lower.Array_global.scalar global) in
       let length = List.length items in
-      address held @ [ I64_const (Int64.of_int length); I64_store length_at ]
-      @ address held @ [ I64_const (Int64.of_int (reserved length)); I64_store capacity_at ]
-      @ address held @ reference held @ [ I64_const (Int64.of_int header_bytes); I64_add; I64_store elements_at ]
+      place @ [ I64_const (Int64.of_int length); I64_store length_at ]
+      @ place @ [ I64_const (Int64.of_int (reserved length)); I64_store capacity_at ]
+      @ place @ [ Array_reference (Lower.Array_global.index global); I64_const (Int64.of_int header_bytes); I64_add; I64_store elements_at ]
       @ List.concat
           (List.mapi
              (fun k item ->
-               expr [] a item
-               @ [ Local_set (a + 1); I64_const (Int64.of_int k); Local_set a;
-                   Element_address { elements = Behind header; index = a; width = w };
-                   Local_get (a + 1); stored w 0 ])
+               [ Element_address { elements = Behind_array (Lower.Array_global.index global); index = Bits (Int64.of_int k); width = w };
+                 value f item; stored w 0 ])
              items)
-  | Check.Statement s -> statement never messages [] a s
+  | Lower.Main_statement s -> statement f never_returned s
 
-let lower inlined =
-  let ({ Check.functions; main } as checked) = Check.Inlined.program inlined in
-  let a = Check.main_locals checked in
-  let messages = Check.texts checked in
+let assembled { Lower.functions; main; messages; globals; arrays } =
+  let f = frame messages [] in
+  let code = List.concat_map (top f) main in
   {
-    main =
-      {
-        locals =
-          List.init a (fun _ -> I64)
-          @ scratch
-          @ pointer_locals (Check.main_most_indexed checked);
-        code = List.concat_map (top messages a) main };
-    globals = Check.main_globals checked;
-    arrays =
-      List.map
-        (function Vocabulary.Some_scalar scalar, length -> { width = scalar_width scalar; slots = reserved length })
-        (Check.main_arrays checked);
-    functions = List.map (fun f -> (Check.function_index f, kava_function messages f)) functions;
+    main = { locals = List.rev f.declared; code };
+    globals;
+    arrays = List.map (fun (Vocabulary.Some_scalar scalar, length) -> { width = scalar_width scalar; slots = reserved length }) arrays;
+    functions = List.map (kava_function messages) functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine messages t)) Vocabulary.traps;
     push_routines = List.map (fun w -> (w, push_routine w)) widths;
@@ -829,7 +799,7 @@ let rec traps_in code =
       | F64_reinterpret_i64 | I64_reinterpret_f64 | Print_scratch
       | I32_store _ | I32_store8 | I64_load _ | I64_load8_u _ | I64_load32_s _ | I64_load32_u _ | I64_store _
       | I64_store8 _ | I64_store32 _ | Call _ | Drop | Select | Br _ | Br_if _ | Return | Unreachable
-      | Elements_pointer _ | Element_address _ | Copy_elements _ ->
+      | Element_address _ | Copy_elements _ ->
           [])
     code
 
@@ -849,19 +819,20 @@ let rec instr array_at scratch_at index scope bytes =
   | Array_reference k ->
       byte 0x42;
       signed64 bytes (Int64.of_int (array_at k))
-  | Elements_pointer header ->
-      let at = match header with Array_header (Check.Some_held held) -> address held | Header_local local -> [ Local_get local ] in
-      List.iter (instr array_at scratch_at index scope bytes) (at @ [ I64_load elements_at; I32_wrap_i64 ])
   | Element_address { elements; index = i; width = w } ->
-      let pointer = match elements with Hoisted local -> Local_get local | Behind header -> Elements_pointer header in
-      List.iter (instr array_at scratch_at index scope bytes)
-        [ pointer; Local_get i; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul; I32_add ]
+      let pointer =
+        match elements with
+        | Elements_local local -> [ Local_get local ]
+        | Behind_header_local local -> [ Local_get local; I64_load elements_at; I32_wrap_i64 ]
+        | Behind_array k -> [ Array_reference k; I32_wrap_i64; I64_load elements_at; I32_wrap_i64 ]
+      in
+      List.iter (instr array_at scratch_at index scope bytes) (pointer @ [ pushed i; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul; I32_add ])
   | Copy_elements { header; block; counter; length; width = w } ->
       List.iter (instr array_at scratch_at index scope bytes)
         [ I64_const 0L; Local_set counter;
           Loop
             [ Local_get block; I32_wrap_i64; Local_get counter; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul;
-              I32_add; Element_address { elements = Behind (Header_local header); index = counter; width = w }; copied w 0;
+              I32_add; Element_address { elements = Behind_header_local header; index = Local counter; width = w }; copied w 0;
               stored w 0; Local_get counter; I64_const 1L; I64_add; Local_tee counter; Local_get length; I64_lt_u; Br_if 0 ] ]
   | Local_get i ->
       byte 0x20;
@@ -1156,4 +1127,4 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
       name b (String.concat "" messages));
   Buffer.contents out
 
-let run inlined = encode (lower inlined)
+let run program = encode (assembled program)

@@ -190,7 +190,7 @@ type top =
   | Set_array_global : { global : 'k Array_global.t; elements : 'k Value.t list } -> top
   | Main_statement : nothing statement -> top
 
-type program = { functions : func list; main : top list; messages : string list }
+type program = { functions : func list; main : top list; messages : string list; globals : int; arrays : (some_scalar * int) list }
 
 type numbering = { mutable temporaries : int; mutable variables : int }
 
@@ -227,6 +227,18 @@ let define : type t. numbering -> t operation -> t =
   | Bounds_checked _ -> Bounded.make index
   | Element_at { elements; at = _ } -> Value.make index (Elements.scalar elements)
   | Offset { index = _; by } -> Value.make index (Integer_scalar (Small.integer by))
+
+let constant_given : type k. k Value.t giving -> Int64.t option =
+ fun { computed; gives } ->
+  match computed with
+  | [ Define (defined, operation) ] -> (
+      match operation with
+      | Constant value -> if Value.index defined = Value.index gives then Some (value_bits value) else None
+      | F64_constant f -> if Value.index defined = Value.index gives then Some (F64.bits f) else None
+      | Get _ | Read_global _ | Arithmetic _ | Negate _ | Call _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _ | Choose _ | Global_header _ | Choose_header _
+      | Length _ | Elements_pointer _ | Bounds_checked _ | Element_at _ | Offset _ ->
+          None)
+  | [] | _ :: _ :: _ -> None
 
 module Slots = Map.Make (Int)
 
@@ -591,4 +603,10 @@ let main tops =
 
 let program inlined =
   let ({ Check.functions; main = tops } as checked) = Check.Inlined.program inlined in
-  { functions = List.map func functions; main = main tops; messages = Check.texts checked }
+  {
+    functions = List.map func functions;
+    main = main tops;
+    messages = Check.texts checked;
+    globals = Check.main_globals checked;
+    arrays = Check.main_arrays checked;
+  }

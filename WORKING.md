@@ -197,9 +197,9 @@ lengths) properties of those temporaries computed by one dataflow engine,
 and x86 generated from it with virtual registers and one allocator. The
 checked record stays the language's meaning, for the VM and Pascal. Until
 it lands no optimization is half underway (Steve 12-28: "I don't want to be
-refactoring against a moving target."). It is compiler_layers/lower, and x86
-is generated from it, with linear scan as its one allocator; wasm moves to it
-second, and the facts come after. Code shared by two backends doesn't break the layer rule, as
+refactoring against a moving target."). It is compiler_layers/lower: x86
+is generated from it, with linear scan as its one allocator, and wasm from it; the
+facts come next. Code shared by two backends doesn't break the layer rule, as
 a backend reading past check would ("It's more about layers reaching up 2+
 layers being a problem"); the first shared library is vocabulary (Steve
 12-28: "yes, go ahead with the vocabulary library"). The VM doesn't veto lifting a fact, but a fact the VM
@@ -362,7 +362,8 @@ reason by itself, a function holding a loop is never inlined (its call is
 paid once a loop, not once a pass), and nothing on a recursion's path is
 inlined, so the 1000-call depth limit stays exact. Check gives two types:
 the checked record, which the VM and Pascal take, and an Inlined record
-only check can make, which wasm and x86 take. In it, besides the calls
+only check can make, from which Lower builds the IR wasm and x86 take. In
+it, besides the calls
 inlined, each const global bound to a literal is read as that literal, as
 Roc's twin does with its top-level constants (q467; Steve 12-28: "yes, go
 ahead with q467"). Any function kava inlines
