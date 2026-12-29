@@ -427,7 +427,8 @@ let holding integer relation =
   | Vocabulary.Signed, Vocabulary.Greater_equal -> Greater_or_equal
   | Vocabulary.Unsigned, Vocabulary.Greater_equal -> Above_or_equal
 
-let immediate s v = match integer s v with Virtual (Integer_constant (_, bits)) -> Imm32.of_bits bits | Virtual (Integer_temporary _ | Integer_variable _) | Fixed _ -> None
+let constant_bits = function Virtual (Integer_constant (_, bits)) -> Some bits | Virtual (Integer_temporary _ | Integer_variable _) | Fixed _ -> None
+let immediate s v = Option.bind (constant_bits (integer s v)) Imm32.of_bits
 
 let compared s left right =
   let l = integer s left in
@@ -512,7 +513,7 @@ let integer_arithmetic s kind operator t left right =
       | In_place code -> puts s (Mov (t, l) :: code)
       | Through_rax code ->
           put s (Mov (rax, l));
-          put s (match r with Virtual (Integer_constant (_, bits)) -> Mov_imm (rcx, bits) | Virtual (Integer_temporary _ | Integer_variable _) | Fixed _ -> Mov (rcx, r));
+          put s (match constant_bits r with Some bits -> Mov_imm (rcx, bits) | None -> Mov (rcx, r));
           puts s code;
           put s (Mov (t, rax)))
 
@@ -776,17 +777,33 @@ let select_main main =
   List.iter (top s) main;
   List.rev s.code
 
-type ('r, 'x) move_shape = Integer_move of 'r * 'r | Float_move of 'x * 'x | Other
+type ('r, 'x) shape =
+  | Integer_move of 'r * 'r
+  | Float_move of 'x * 'x
+  | Defines_only of 'r
+  | Argument_loaded of 'r * int
+  | Marks_top of int
+  | Marks_exit of int
+  | Calls_defined
+  | Other
 
-let move_shape = function
+let shape = function
   | Mov (d, s) -> Integer_move (d, s)
   | Movsd (d, s) -> Float_move (d, s)
-  | Mov_imm _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _
-  | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
-  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _
-  | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _
-  | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _
-  | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
+  | Mov_imm (r, _) | Lea_array (r, _) | Load_global (r, _) | Load_memory (r, _) -> Defines_only r
+  | Load_argument (r, k) -> Argument_loaded (r, k)
+  | Here (Loop_top k) -> Marks_top k
+  | Here (Loop_exit k) -> Marks_exit k
+  | Call (Defined _) -> Calls_defined
+  | Here
+      ( Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _ | Unhalved _ | Converted _
+      | Printed _ | Epilogue )
+  | Call (Routine _)
+  | Load _ | Store _ | Load_xmm _ | Store_xmm _ | Store_global _ | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _
+  | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
+  | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _
+  | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _
+  | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall ->
       Other
 
 type integer_location = In_register of reg | Integer_spilled of slot | Constant of Int64.t
@@ -837,38 +854,14 @@ let unread_dropped code =
   let integers, floats = read_anywhere code in
   let unread = function Virtual v -> not (Hashtbl.mem integers v) | Fixed _ -> false in
   List.filter
-    (function
-      | Mov_imm (r, _) | Mov (r, _) | Lea_array (r, _) | Load_global (r, _) | Load_memory (r, _) -> not (unread r)
-      | Movsd (x, _) -> Hashtbl.mem floats x
-      | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Store_global _ | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _
-      | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _
-      | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi
-      | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _
-      | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _
-      | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
-          true)
+    (fun i ->
+      match shape i with
+      | Defines_only r | Integer_move (r, _) -> not (unread r)
+      | Float_move (x, _) -> Hashtbl.mem floats x
+      | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other -> true)
     code
 
 let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
-
-
-type mark = Marks_top of int | Marks_exit of int | Calls_defined | Plain
-
-let mark = function
-  | Here (Loop_top k) -> Marks_top k
-  | Here (Loop_exit k) -> Marks_exit k
-  | Call (Defined _) -> Calls_defined
-  | Here
-      ( Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _ | Unhalved _ | Converted _
-      | Printed _ | Epilogue )
-  | Call (Routine _)
-  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _
-  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _
-  | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo
-  | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _
-  | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _
-  | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall ->
-      Plain
 
 type any_virtual = Integer_virtual of integer_virtual | Float_virtual of float_virtual
 type forward = Integer_forward of int * integer_virtual | Float_forward of int * float_virtual
@@ -876,13 +869,11 @@ type forward = Integer_forward of int * integer_virtual | Float_forward of int *
 let forwardable = function
   | Integer_move (Virtual (Integer_temporary t), Virtual (Integer_variable v)) -> Some (Integer_forward (t, Integer_variable v))
   | Float_move (Float_temporary t, Float_variable v) -> Some (Float_forward (t, Float_variable v))
-  | Integer_move (Virtual (Integer_temporary _), (Virtual (Integer_temporary _ | Integer_constant _) | Fixed _))
-  | Integer_move (Virtual (Integer_variable _), (Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _))
-  | Integer_move (Virtual (Integer_constant _), (Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _))
-  | Integer_move (Fixed _, (Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _))
+  | Integer_move ((Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _), (Virtual (Integer_temporary _ | Integer_constant _) | Fixed _))
+  | Integer_move ((Virtual (Integer_variable _ | Integer_constant _) | Fixed _), Virtual (Integer_variable _))
   | Float_move (Float_temporary _, Float_temporary _)
   | Float_move (Float_variable _, (Float_temporary _ | Float_variable _))
-  | Other ->
+  | Defines_only _ | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other ->
       None
 
 let reads_forwarded code =
@@ -901,7 +892,9 @@ let reads_forwarded code =
   let clear p q key =
     let ok = ref true in
     for k = p + 1 to q do
-      (match mark code.(k) with Marks_top _ | Marks_exit _ -> ok := false | Calls_defined | Plain -> ());
+      (match shape code.(k) with
+      | Marks_top _ | Marks_exit _ -> ok := false
+      | Integer_move _ | Float_move _ | Defines_only _ | Argument_loaded _ | Calls_defined | Other -> ());
       let { reads = _; writes; float_reads = _; float_writes } = uses code.(k) in
       match key with
       | Integer_virtual v -> if List.mem (Virtual v) writes then ok := false
@@ -910,7 +903,7 @@ let reads_forwarded code =
     !ok
   in
   for p = 0 to n - 1 do
-    match forwardable (move_shape code.(p)) with
+    match forwardable (shape code.(p)) with
     | Some (Integer_forward (t, variable)) ->
         let temporary = Integer_temporary t in
         let q = Hashtbl.find last (Integer_virtual temporary) in
@@ -918,9 +911,7 @@ let reads_forwarded code =
           dropped.(p) <- true;
           let renamed = function
             | Virtual (Integer_temporary u) -> if u = t then Virtual variable else Virtual (Integer_temporary u)
-            | Virtual (Integer_variable u) -> Virtual (Integer_variable u)
-            | Virtual (Integer_constant (u, bits)) -> Virtual (Integer_constant (u, bits))
-            | Fixed r -> Fixed r
+            | (Virtual (Integer_variable _ | Integer_constant _) | Fixed _) as r -> r
           in
           for k = p + 1 to q do
             code.(k) <- mapped renamed Fun.id code.(k)
@@ -939,17 +930,6 @@ let reads_forwarded code =
   List.filteri (fun p _ -> not dropped.(p)) (Array.to_list code)
 
 let argument_slot k = Slot (-3 - k)
-
-let argument_loaded = function
-  | Load_argument (Virtual v, k) -> Some (v, k)
-  | Load_argument (Fixed _, _)
-  | Mov_imm _ | Mov _ | Load _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Load_global _ | Store_global _ | Lea_array _ | Load_memory _ | Store_memory _
-  | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _
-  | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _
-  | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _
-  | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _
-  | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Here _ | Call _ | Ret | Syscall ->
-      None
 
 type interval = { start : int; finish : int }
 
@@ -1017,16 +997,22 @@ let scanned pool spilled_anyway weight hint intervals =
 let allocate code =
   let integers = Hashtbl.create 64 and floats = Hashtbl.create 16 in
   let tops = Hashtbl.create 8 and loops = ref [] and calls = ref [] in
+  let integer_hints = Hashtbl.create 64 and float_hints = Hashtbl.create 16 in
+  let written = Hashtbl.create 64 and arguments = Hashtbl.create 8 in
   List.iteri
     (fun p i ->
-      (match mark i with
+      (match shape i with
       | Marks_top k -> Hashtbl.replace tops k p
       | Marks_exit k -> loops := (Hashtbl.find tops k, p) :: !loops
       | Calls_defined -> calls := p :: !calls
-      | Plain -> ());
+      | Integer_move (Virtual d, Virtual s) -> if not (Hashtbl.mem integer_hints d) then Hashtbl.replace integer_hints d s
+      | Float_move (d, s) -> if not (Hashtbl.mem float_hints d) then Hashtbl.replace float_hints d s
+      | Argument_loaded (Virtual v, k) -> Hashtbl.replace arguments v k
+      | Integer_move ((Virtual _ | Fixed _), _) | Argument_loaded (Fixed _, _) | Defines_only _ | Other -> ());
       let { reads; writes; float_reads; float_writes } = uses i in
       List.iter (fun v -> touched integers v p) (virtuals_of (reads @ writes));
-      List.iter (fun x -> touched floats x p) (float_reads @ float_writes))
+      List.iter (fun x -> touched floats x p) (float_reads @ float_writes);
+      List.iter (fun v -> Hashtbl.replace written v ((match Hashtbl.find_opt written v with Some k -> k | None -> 0) + 1)) (virtuals_of writes))
     code;
   let depth p = List.length (List.filter (fun (top, exit) -> top <= p && p <= exit) !loops) in
   let weights = Hashtbl.create 64 in
@@ -1038,35 +1024,23 @@ let allocate code =
       List.iter (fun x -> weighed (Float_virtual x) p) (float_reads @ float_writes))
     code;
   let weight key = match Hashtbl.find_opt weights key with Some w -> w | None -> 0 in
-  let integer_hints = Hashtbl.create 64 and float_hints = Hashtbl.create 16 in
-  List.iter
-    (fun i ->
-      match move_shape i with
-      | Integer_move (Virtual d, Virtual s) -> if not (Hashtbl.mem integer_hints d) then Hashtbl.replace integer_hints d s
-      | Float_move (d, s) -> if not (Hashtbl.mem float_hints d) then Hashtbl.replace float_hints d s
-      | Integer_move ((Virtual _ | Fixed _), _) | Other -> ())
-    code;
   stretched !loops integers;
   stretched !loops floats;
   let crosses_call { start; finish } = List.exists (fun p -> start < p && p < finish) !calls in
-  let constant = function Integer_constant (_, bits) -> Some bits | Integer_temporary _ | Integer_variable _ -> None in
-  let integer_weight v = if Option.is_some (constant v) then 0 else weight (Integer_virtual v) in
+  let integer_weight v = match v with Integer_constant _ -> 0 | Integer_temporary _ | Integer_variable _ -> weight (Integer_virtual v) in
   let integer_homes, integer_spilled = scanned pool (fun _ -> false) integer_weight (Hashtbl.find_opt integer_hints) (by_start integers) in
   let float_homes, float_spilled = scanned [ Xmm2; Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] crosses_call (fun x -> weight (Float_virtual x)) (Hashtbl.find_opt float_hints) (by_start floats) in
-  let written = Hashtbl.create 64 and arguments = Hashtbl.create 8 in
-  List.iter
-    (fun i ->
-      let { reads = _; writes; float_reads = _; float_writes = _ } = uses i in
-      List.iter (fun v -> Hashtbl.replace written v ((match Hashtbl.find_opt written v with Some k -> k | None -> 0) + 1)) (virtuals_of writes);
-      match argument_loaded i with Some (v, k) -> Hashtbl.replace arguments v k | None -> ())
-    code;
-  let in_argument v = if Hashtbl.find_opt written v = Some 1 then Hashtbl.find_opt arguments v else None in
-  let own = List.filter (fun v -> Option.is_none (in_argument v) && Option.is_none (constant v)) integer_spilled in
+  let slotless v =
+    match v with
+    | Integer_constant (_, bits) -> Some (Constant bits)
+    | Integer_temporary _ | Integer_variable _ ->
+        if Hashtbl.find_opt written v = Some 1 then Option.map (fun k -> Integer_spilled (argument_slot k)) (Hashtbl.find_opt arguments v) else None
+  in
+  let own = List.filter (fun v -> Option.is_none (slotless v)) integer_spilled in
   let slots = List.length own in
   Allocation.make
     (List.mapi (fun k v -> (v, Integer_spilled (Slot k))) own
-    @ List.filter_map (fun v -> Option.map (fun k -> (v, Integer_spilled (argument_slot k))) (in_argument v)) integer_spilled
-    @ List.filter_map (fun v -> Option.map (fun bits -> (v, Constant bits)) (constant v)) integer_spilled
+    @ List.filter_map (fun v -> Option.map (fun home -> (v, home)) (slotless v)) integer_spilled
     @ Hashtbl.fold (fun v r all -> (v, In_register r) :: all) integer_homes [])
     (List.mapi (fun k x -> (x, Float_spilled (Slot (slots + k)))) float_spilled @ Hashtbl.fold (fun x r all -> (x, In_xmm r) :: all) float_homes [])
     (slots + List.length float_spilled)
@@ -1077,13 +1051,9 @@ let float_scratch = [ Xmm0; Xmm1 ]
 let placed allocation i =
   let location = function Fixed r -> In_register r | Virtual v -> Allocation.integer allocation v in
   let float_location = Allocation.float allocation in
-  let constant_home v = match Allocation.integer allocation v with Constant _ -> true | In_register _ | Integer_spilled _ -> false in
-  if List.exists constant_home (virtuals_of (uses i).writes) then []
-  else
-  match (argument_loaded i, move_shape i) with
-  | Some (v, k), _ when Allocation.integer allocation v = Integer_spilled (argument_slot k) -> []
-  | (Some _ | None), shape -> (
-  match shape with
+  match shape i with
+  | Defines_only r when (match location r with Constant _ -> true | In_register _ | Integer_spilled _ -> false) -> []
+  | Argument_loaded (r, k) when location r = Integer_spilled (argument_slot k) -> []
   | Integer_move (d, s) -> (
       match (location d, location s) with
       | In_register d, In_register s -> if d = s then [] else [ Mov (d, s) ]
@@ -1099,7 +1069,7 @@ let placed allocation i =
       | Float_spilled slot, In_xmm s -> [ Store_xmm (slot, s) ]
       | In_xmm d, Float_spilled slot -> [ Load_xmm (d, slot) ]
       | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
-  | Other ->
+  | Defines_only _ | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other ->
       let { reads; writes; float_reads; float_writes } = uses i in
       let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ | Constant _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
       let float_spilled = List.filter (fun x -> match float_location x with Float_spilled _ -> true | In_xmm _ -> false) (distinct (float_reads @ float_writes)) in
@@ -1131,7 +1101,7 @@ let placed allocation i =
       @ List.filter_map (fun (x, r) -> if List.mem x float_reads then Some (Load_xmm (r, float_slot_of x)) else None) float_scratch_of
       @ [ mapped register xmm_of i ]
       @ List.filter_map (fun (v, r) -> if List.mem v written_virtuals then Some (stored v r) else None) scratch
-      @ List.filter_map (fun (x, r) -> if List.mem x float_writes then Some (Store_xmm (float_slot_of x, r)) else None) float_scratch_of)
+      @ List.filter_map (fun (x, r) -> if List.mem x float_writes then Some (Store_xmm (float_slot_of x, r)) else None) float_scratch_of
 
 let assigned allocation code = List.concat_map (placed allocation) code
 
