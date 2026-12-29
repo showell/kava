@@ -85,7 +85,9 @@ local SIZES = {fib = 5000, rocco = 3000}
 local program = arg("program", "fib")
 local who = arg("who", "kava-x86")
 local n = arg("n", SIZES[program])
-local hot = hot_code(race_contestant(program, n, HOT_DIR, who), n, 2)
+local contestant = race_contestant(program, n, HOT_DIR, who)
+local image = contestant.image
+local hot = hot_code(contestant, n, 2)
 
 local by_at = {}
 local start = nil
@@ -197,7 +199,7 @@ print("uiCA's cycles a pass at the alignments 0, 4, ..., 60: " .. decimal(lowest
 print(row)
 local tool = "loop_cycles"
 if program ~= "fib" then tool = "loop_cycles_" .. program end
-perf_record(tool, who, n, {
+perf_record(tool, who, n, image, {
   {name = "uica_cycles_lowest", value = decimal(lowest)},
   {name = "uica_cycles_highest", value = decimal(highest)},
   {name = "taken_jumps_left_out", value = "" .. taken},

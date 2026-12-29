@@ -25,7 +25,9 @@ use("./perf_record.shale")
 local SIZES = {fib = 20000, rocco = 3000}
 local program = arg("program", "fib")
 local n = arg("n", SIZES[program])
-local hot = hot_code(race_contestant(program, n, HOT_DIR, arg("who", "kava-x86")), n, arg("share", 2))
+local contestant = race_contestant(program, n, HOT_DIR, arg("who", "kava-x86"))
+local image = contestant.image
+local hot = hot_code(contestant, n, arg("share", 2))
 local total = hot.total
 local sums = hot.sums
 local hottest = hot.hottest
@@ -43,7 +45,7 @@ end
 print("")
 local tool = "hot_loop"
 if program ~= "fib" then tool = "hot_loop_" .. program end
-perf_record(tool, hot.who, hot.n, {
+perf_record(tool, hot.who, hot.n, image, {
   {name = "instructions_a_pass", value = tenths(sums[1], hottest)},
   {name = "branches_a_pass", value = tenths(sums[2], hottest)},
   {name = "mispredicts_per_100_passes", value = tenths(sums[3] * 100, hottest)},

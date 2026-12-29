@@ -24,5 +24,5 @@ local wanted = first_line(oracle.out)
 print("race: F(" .. n .. "), " .. #wanted .. " digits, " .. runs .. " round(s)")
 local medians = timed_runs(WHO, contestants, runs, "F(N)", wanted)
 for c in contestants do
-  perf_record("run_fib_race", c.name, n, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. medians[c.name]}})
+  perf_record("run_fib_race", c.name, n, c.image, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. medians[c.name]}})
 end

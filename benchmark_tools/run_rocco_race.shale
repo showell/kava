@@ -42,5 +42,5 @@ print("race: rocco, " .. rounds .. " rounds, checksum " .. wanted .. " (" .. ora
 print("race: Roc reads ROUNDS, NODES and POINTS at run time; kava's are constants, since kava has no arguments")
 local medians = timed_runs(WHO, contestants, runs, "checksum", wanted)
 for c in contestants do
-  perf_record("run_rocco_race", c.name, rounds, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. medians[c.name]}})
+  perf_record("run_rocco_race", c.name, rounds, c.image, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. medians[c.name]}})
 end

@@ -1,7 +1,7 @@
-commit	tree	tool	who	n	figure	value
-0f0a935	changed	hot_loop	kava-x86	5000	instructions_a_pass	22.7
-0f0a935	changed	hot_loop	kava-x86	5000	branches_a_pass	4.9
-0f0a935	changed	hot_loop	kava-x86	5000	mispredicts_per_100_passes	1.3
+commit	tree	tool	who	n	figure	value	code
+1a9cde9	changed	hot_loop	kava-x86	5000	instructions_a_pass	22.7	d996e2bd740f3cb4901ab466dfb06b1cc5ec9c46545cbbb4d17c718e52194af0
+1a9cde9	changed	hot_loop	kava-x86	5000	branches_a_pass	4.9	d996e2bd740f3cb4901ab466dfb06b1cc5ec9c46545cbbb4d17c718e52194af0
+1a9cde9	changed	hot_loop	kava-x86	5000	mispredicts_per_100_passes	1.3	d996e2bd740f3cb4901ab466dfb06b1cc5ec9c46545cbbb4d17c718e52194af0
 0f0a935	changed	loop_cycles	kava-x86	5000	uica_cycles_lowest	8.00
 0f0a935	changed	loop_cycles	kava-x86	5000	uica_cycles_highest	8.00
 0f0a935	changed	loop_cycles	kava-x86	5000	taken_jumps_left_out	0
@@ -30,23 +30,23 @@ b476c90	changed	run_fib_race	roc	300000	median_wall_ms_3_rounds	6723
 0f0a935	changed	loop_cycles	kava-wasm-v8	5000	taken_jumps_left_out	1
 0f0a935	changed	range_loop_two_arrays	kava-wasm	16	median_wall_ms_3_rounds	774
 0f0a935	changed	range_loop_two_arrays	kava-wasm-v8	16	median_wall_ms_3_rounds	567
-0f0a935	changed	range_loop_two_arrays	kava-x86	16	median_wall_ms_3_rounds	320
+fdf8f8d	changed	range_loop_two_arrays	kava-x86	16	median_wall_ms_3_rounds	345
 0f0a935	changed	range_loop_two_arrays	kava-wasm	1000	median_wall_ms_3_rounds	724
 0f0a935	changed	range_loop_two_arrays	kava-wasm-v8	1000	median_wall_ms_3_rounds	468
-0f0a935	changed	range_loop_two_arrays	kava-x86	1000	median_wall_ms_3_rounds	228
+fdf8f8d	changed	range_loop_two_arrays	kava-x86	1000	median_wall_ms_3_rounds	201
 0f0a935	changed	range_loop_two_arrays	kava-wasm	1000000	median_wall_ms_3_rounds	788
 0f0a935	changed	range_loop_two_arrays	kava-wasm-v8	1000000	median_wall_ms_3_rounds	679
-0f0a935	changed	range_loop_two_arrays	kava-x86	1000000	median_wall_ms_3_rounds	484
-0f0a935	changed	run_fib_race	kava-x86	740000	median_wall_ms_1_rounds	15156
+fdf8f8d	changed	range_loop_two_arrays	kava-x86	1000000	median_wall_ms_3_rounds	425
+fdf8f8d	changed	run_fib_race	kava-x86	740000	median_wall_ms_1_rounds	14460
 0f0a935	changed	run_fib_race	kava-wasm	740000	median_wall_ms_1_rounds	27620
 0f0a935	changed	run_fib_race	kava-wasm-v8	740000	median_wall_ms_1_rounds	21318
 0f0a935	changed	run_fib_race	kava-wasm-v8-defaults	740000	median_wall_ms_1_rounds	22293
-0f0a935	changed	run_fib_race	roc	740000	median_wall_ms_1_rounds	39920
-0f0a935	changed	run_rocco_race	kava-x86	60000	median_wall_ms_3_rounds	5669
+fdf8f8d	changed	run_fib_race	roc	740000	median_wall_ms_1_rounds	40260
+bc82520	changed	run_rocco_race	kava-x86	60000	median_wall_ms_3_rounds	5691
 0f0a935	changed	run_rocco_race	kava-wasm	60000	median_wall_ms_3_rounds	5480
 0f0a935	changed	run_rocco_race	kava-wasm-v8	60000	median_wall_ms_3_rounds	5311
 0f0a935	changed	run_rocco_race	kava-wasm-v8-defaults	60000	median_wall_ms_3_rounds	5313
-0f0a935	changed	run_rocco_race	roc	60000	median_wall_ms_3_rounds	2880
+bc82520	changed	run_rocco_race	roc	60000	median_wall_ms_3_rounds	2896
 bc82520	changed	hot_loop_rocco	kava-x86	3000	instructions_a_pass	572.8
 bc82520	changed	hot_loop_rocco	kava-x86	3000	branches_a_pass	85.0
 bc82520	changed	hot_loop_rocco	kava-x86	3000	mispredicts_per_100_passes	0.3

@@ -44,6 +44,6 @@ for s in SIZES do
     end
     local m = perf_median(walls)
     print(e.name .. " at " .. s.size .. " elements: median " .. m .. " ms over " .. runs .. " timed run(s)")
-    perf_record("range_loop_two_arrays", e.name, s.size, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. m}})
+    perf_record("range_loop_two_arrays", e.name, s.size, e.image, {{name = "median_wall_ms_" .. runs .. "_rounds", value = "" .. m}})
   end
 end
