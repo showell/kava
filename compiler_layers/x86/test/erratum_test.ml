@@ -11,6 +11,10 @@ let held name ~top units wanted =
   let got = X86.Erratum.shift ~top units in
   if got <> wanted then fail (Printf.sprintf "%s: top %d, units [%s]: %s, wanted %s" name top (units_text units) (shown got) (shown wanted))
 
+let padded name ~at length wanted =
+  let got = X86.Erratum.padding ~at length in
+  if got <> wanted then fail (Printf.sprintf "%s: at %d, length %d: padding %d, wanted %d" name at length got wanted)
+
 let clean at length = at / 32 = (at + length - 1) / 32 && (at + length) mod 32 <> 0
 
 let by_trying ~top units =
@@ -30,11 +34,21 @@ let () =
   held "two units leaving none" ~top:0 [ (0, 16); (16, 16) ] None;
   held "a 32-byte unit" ~top:0 [ (0, 32) ] None;
   held "a unit past 32 bytes" ~top:5 [ (0, 40) ] None;
-  held "a fused pair and a jmp, as in fib's limb loop" ~top:0x40026d [ (60, 5); (70, 2) ] (by_trying ~top:0x40026d [ (60, 5); (70, 2) ]);
+  held "a fused pair and a jmp, as in fib's limb loop" ~top:0x40026d [ (60, 5); (70, 2) ] (Some 0);
+  padded "a jump inside its line pads nothing" ~at:0 2 0;
+  padded "a jump ending on a line moves to the next" ~at:30 2 2;
+  padded "a jump on a line's last byte moves to the next" ~at:31 1 1;
+  padded "a jump crossing a line moves to the next" ~at:60 6 4;
   Random.init 486;
   for _ = 1 to 5000 do
     let top = Random.int 5000 in
     let units = List.init (Random.int 7) (fun _ -> (Random.int 300, 1 + Random.int 14)) in
     held "against trying every shift" ~top units (by_trying ~top units)
+  done;
+  for _ = 1 to 5000 do
+    let at = Random.int 5000 and length = 1 + Random.int 31 in
+    let wanted = if clean at length then 0 else 32 - (at mod 32) in
+    padded "against the line's next start" ~at length wanted;
+    if not (clean (at + wanted) length) then fail (Printf.sprintf "at %d, length %d: still on a line after padding %d" at length wanted)
   done;
   if !failures > 0 then exit 1

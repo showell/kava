@@ -16,8 +16,6 @@ end
 
 let imm = Imm32.of_int
 
-type displacement = No_displacement | Byte_displacement of int | Four_byte_displacement of int
-
 module Element_constant : sig
   type t
 
@@ -1361,6 +1359,7 @@ let condition_code = function
   | Less -> Some 0x8c
   | Parity -> Some 0x8a
 
+type displacement = No_displacement | Byte_displacement of int | Four_byte_displacement of int
 
 let instruction (i : machine) =
   let b = Buffer.create 16 in
@@ -1369,30 +1368,42 @@ let instruction (i : machine) =
   let rex ~w ~r ~x ~base = 0x40 lor (w lsl 3) lor (r lsl 2) lor (x lsl 1) lor base in
   let wide ~r ~x ~base = byte (rex ~w:1 ~r ~x ~base) in
   let narrow ~r ~x ~base = if r lor x lor base <> 0 then byte (rex ~w:0 ~r ~x ~base) in
-  let register_pair op dst src =
-    wide ~r:(high src) ~x:0 ~base:(high dst);
+  let direct field rm = byte (0xc0 lor (field lsl 3) lor rm) in
+  let xmm = function Xmm0 -> 0 | Xmm1 -> 1 | Xmm2 -> 2 | Xmm3 -> 3 | Xmm4 -> 4 | Xmm5 -> 5 | Xmm6 -> 6 | Xmm7 -> 7 in
+  let register_pair prefix op dst src =
+    prefix ~r:(high src) ~x:0 ~base:(high dst);
     byte op;
-    byte (0xc0 lor (low src lsl 3) lor low dst)
+    direct (low src) (low dst)
   in
-  let extended op extension reg =
-    wide ~r:0 ~x:0 ~base:(high reg);
+  let two_byte_pair op dst src =
+    wide ~r:(high dst) ~x:0 ~base:(high src);
+    byte 0x0f;
     byte op;
-    byte (0xc0 lor (extension lsl 3) lor low reg)
+    direct (low dst) (low src)
   in
-  let sized_immediate ~short ~long n modrm =
+  let extended prefix op extension reg =
+    prefix ~r:0 ~x:0 ~base:(high reg);
+    byte op;
+    direct extension (low reg)
+  in
+  let sized_immediate ~short ~long ~field ~rm n =
     match Imm32.signed_byte n with
     | Some k ->
         byte short;
-        modrm ();
+        direct field rm;
         byte (k land 0xff)
     | None ->
         byte long;
-        modrm ();
+        direct field rm;
         Buffer.add_int32_le b (Imm32.to_int32 n)
   in
   let immediate extension reg n =
     wide ~r:0 ~x:0 ~base:(high reg);
-    sized_immediate ~short:0x83 ~long:0x81 n (fun () -> byte (0xc0 lor (extension lsl 3) lor low reg))
+    sized_immediate ~short:0x83 ~long:0x81 ~field:extension ~rm:(low reg) n
+  in
+  let relative place =
+    int32 0;
+    Some place
   in
   let displacement_of base disp =
     if disp = 0 && low base <> low Rbp then No_displacement
@@ -1419,12 +1430,22 @@ let instruction (i : machine) =
     byte op;
     based (low reg) Rbp (slot_displacement s)
   in
+  let xmm_frame_operand op x s =
+    byte 0xf2;
+    byte 0x0f;
+    byte op;
+    based (xmm x) Rbp (slot_displacement s)
+  in
+  let limb op reg index =
+    wide ~r:(high reg) ~x:(high index) ~base:0;
+    byte op;
+    based_indexed (low reg) Rsp index (scale Eight)
+  in
   let rip_relative op reg place =
     wide ~r:(high reg) ~x:0 ~base:0;
     byte op;
     byte (0x05 lor (low reg lsl 3));
-    int32 0;
-    Some place
+    relative place
   in
   let stack_relative op reg disp =
     wide ~r:(high reg) ~x:0 ~base:0;
@@ -1457,8 +1478,7 @@ let instruction (i : machine) =
         None
     | Static { array; at } ->
         byte (0x05 lor (field lsl 3));
-        int32 0;
-        Some (Element_place { array; displacement = Element_constant.displacement at (width_bytes w) })
+        relative (Element_place { array; displacement = Element_constant.displacement at (width_bytes w) })
   in
   let load_element into address load =
     let r = high into and x, bb = address_highs address in
@@ -1492,19 +1512,18 @@ let instruction (i : machine) =
         byte 0x89);
     element_operand (low from) address w
   in
-  let xmm = function Xmm0 -> 0 | Xmm1 -> 1 | Xmm2 -> 2 | Xmm3 -> 3 | Xmm4 -> 4 | Xmm5 -> 5 | Xmm6 -> 6 | Xmm7 -> 7 in
   let sse_pair prefix op a c =
     byte prefix;
     byte 0x0f;
     byte op;
-    byte (0xc0 lor (xmm a lsl 3) lor xmm c)
+    direct (xmm a) (xmm c)
   in
   let sse_with_register prefix op ~field ~rm ~r ~rm_high =
     byte prefix;
     wide ~r ~x:0 ~base:rm_high;
     byte 0x0f;
     byte op;
-    byte (0xc0 lor (field lsl 3) lor rm)
+    direct field rm
   in
   let f64_element op x address =
     let index_bit, base_bit = address_highs address in
@@ -1516,16 +1535,12 @@ let instruction (i : machine) =
   in
   let short_code condition = match condition_code condition with Some code -> code - 0x10 | None -> 0xeb in
   let jump condition place =
-    match condition_code condition with
-    | None ->
-        byte 0xe9;
-        int32 0;
-        Some place
+    (match condition_code condition with
+    | None -> byte 0xe9
     | Some code ->
         byte 0x0f;
-        byte code;
-        int32 0;
-        Some place
+        byte code);
+    relative place
   in
   let target =
     match i with
@@ -1539,7 +1554,7 @@ let instruction (i : machine) =
            | Some k ->
                wide ~r:0 ~x:0 ~base:(high reg);
                byte 0xc7;
-               byte (0xc0 lor low reg);
+               direct 0 (low reg);
                Buffer.add_int32_le b (Imm32.to_int32 k)
            | None ->
                wide ~r:0 ~x:0 ~base:(high reg);
@@ -1547,7 +1562,7 @@ let instruction (i : machine) =
                Buffer.add_int64_le b n);
         None
     | Mov (dst, src) ->
-        register_pair 0x89 dst src;
+        register_pair wide 0x89 dst src;
         None
     | Load (reg, s) ->
         frame_operand 0x8b reg s;
@@ -1556,66 +1571,41 @@ let instruction (i : machine) =
         frame_operand 0x89 reg s;
         None
     | Load_xmm (x, s) ->
-        byte 0xf2;
-        byte 0x0f;
-        byte 0x10;
-        based (xmm x) Rbp (slot_displacement s);
+        xmm_frame_operand 0x10 x s;
         None
     | Store_xmm (s, x) ->
-        byte 0xf2;
-        byte 0x0f;
-        byte 0x11;
-        based (xmm x) Rbp (slot_displacement s);
+        xmm_frame_operand 0x11 x s;
         None
     | Movsd (a, c) ->
         sse_pair 0xf2 0x10 a c;
         None
     | Load_argument (reg, k) ->
-        wide ~r:(high reg) ~x:0 ~base:0;
-        byte 0x8b;
-        based (low reg) Rbp (16 + (8 * k));
+        frame_operand 0x8b reg (argument_slot k);
         None
     | Add (dst, src) ->
-        register_pair 0x01 dst src;
+        register_pair wide 0x01 dst src;
         None
     | Sub (dst, src) ->
-        register_pair 0x29 dst src;
+        register_pair wide 0x29 dst src;
         None
     | Imul (dst, src) ->
-        wide ~r:(high dst) ~x:0 ~base:(high src);
-        byte 0x0f;
-        byte 0xaf;
-        byte (0xc0 lor (low dst lsl 3) lor low src);
+        two_byte_pair 0xaf dst src;
         None
     | Add32 (dst, src) ->
-        narrow ~r:(high src) ~x:0 ~base:(high dst);
-        byte 0x01;
-        byte (0xc0 lor (low src lsl 3) lor low dst);
+        register_pair narrow 0x01 dst src;
         None
     | Sub32 (dst, src) ->
-        narrow ~r:(high src) ~x:0 ~base:(high dst);
-        byte 0x29;
-        byte (0xc0 lor (low src lsl 3) lor low dst);
+        register_pair narrow 0x29 dst src;
         None
     | Mul32 reg ->
-        narrow ~r:0 ~x:0 ~base:(high reg);
-        byte 0xf7;
-        byte (0xc0 lor (4 lsl 3) lor low reg);
+        extended narrow 0xf7 4 reg;
         None
-    | Cmov (condition, dst, src) -> (
-        match condition_code condition with
-        | None ->
-            register_pair 0x89 dst src;
-            None
-        | Some code ->
-            wide ~r:(high dst) ~x:0 ~base:(high src);
-            byte 0x0f;
-            byte (code - 0x40);
-            byte (0xc0 lor (low dst lsl 3) lor low src);
-            None)
+    | Cmov (condition, dst, src) ->
+        (match condition_code condition with None -> register_pair wide 0x89 dst src | Some code -> two_byte_pair (code - 0x40) dst src);
+        None
     | Imul_imm (reg, n) ->
         wide ~r:(high reg) ~x:0 ~base:(high reg);
-        sized_immediate ~short:0x6b ~long:0x69 n (fun () -> byte (0xc0 lor (low reg lsl 3) lor low reg));
+        sized_immediate ~short:0x6b ~long:0x69 ~field:(low reg) ~rm:(low reg) n;
         None
     | Add_imm (reg, n) ->
         immediate 0 reg n;
@@ -1627,40 +1617,38 @@ let instruction (i : machine) =
         immediate 4 reg n;
         None
     | Cmp (x, y) ->
-        register_pair 0x39 x y;
+        register_pair wide 0x39 x y;
         None
     | Cmp_imm (reg, n) ->
         immediate 7 reg n;
         None
     | Test (x, y) ->
-        register_pair 0x85 x y;
+        register_pair wide 0x85 x y;
         None
     | Zero reg ->
-        narrow ~r:(high reg) ~x:0 ~base:(high reg);
-        byte 0x31;
-        byte (0xc0 lor (low reg lsl 3) lor low reg);
+        register_pair narrow 0x31 reg reg;
         None
     | Inc reg ->
-        extended 0xff 0 reg;
+        extended wide 0xff 0 reg;
         None
     | Dec reg ->
-        extended 0xff 1 reg;
+        extended wide 0xff 1 reg;
         None
     | Neg reg ->
-        extended 0xf7 3 reg;
+        extended wide 0xf7 3 reg;
         None
     | Cqo ->
         byte 0x48;
         byte 0x99;
         None
     | Idiv reg ->
-        extended 0xf7 7 reg;
+        extended wide 0xf7 7 reg;
         None
     | Mul reg ->
-        extended 0xf7 4 reg;
+        extended wide 0xf7 4 reg;
         None
     | Div reg ->
-        extended 0xf7 6 reg;
+        extended wide 0xf7 6 reg;
         None
     | Push reg ->
         narrow ~r:0 ~x:0 ~base:(high reg);
@@ -1741,39 +1729,33 @@ let instruction (i : machine) =
         byte 0x0f;
         byte 0x3a;
         byte 0x0b;
-        byte (0xc0 lor (xmm a lsl 3) lor xmm c);
+        direct (xmm a) (xmm c);
         byte 0x00;
         None
     | Cvttsd2si (reg, x) ->
         sse_with_register 0xf2 0x2c ~field:(low reg) ~rm:(xmm x) ~r:(high reg) ~rm_high:0;
         None
     | Shr_imm (reg, n) ->
-        extended 0xc1 5 reg;
+        extended wide 0xc1 5 reg;
         byte n;
         None
     | Or (dst, src) ->
-        register_pair 0x09 dst src;
+        register_pair wide 0x09 dst src;
         None
     | Xor (dst, src) ->
-        register_pair 0x31 dst src;
+        register_pair wide 0x31 dst src;
         None
     | And (dst, src) ->
-        register_pair 0x21 dst src;
+        register_pair wide 0x21 dst src;
         None
     | Store_stack (disp, reg) ->
         stack_relative 0x89 reg disp;
         None
     | Load_limb (reg, index) ->
-        wide ~r:(high reg) ~x:(high index) ~base:0;
-        byte 0x8b;
-        byte (0x04 lor (low reg lsl 3));
-        byte (0xc0 lor (low index lsl 3) lor low Rsp);
+        limb 0x8b reg index;
         None
     | Store_limb (index, reg) ->
-        wide ~r:(high reg) ~x:(high index) ~base:0;
-        byte 0x89;
-        byte (0x04 lor (low reg lsl 3));
-        byte (0xc0 lor (low index lsl 3) lor low Rsp);
+        limb 0x89 reg index;
         None
     | Load_byte (reg, base, disp) ->
         narrow ~r:(high reg) ~x:0 ~base:(high base);
@@ -1789,8 +1771,7 @@ let instruction (i : machine) =
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
         byte 0xe8;
-        int32 0;
-        Some (Callee callee)
+        relative (Callee callee)
     | Here _ -> None
     | Ret ->
         byte 0xc3;
@@ -1805,6 +1786,7 @@ let instruction (i : machine) =
 module Erratum = struct
   let line = 32
   let touches at length = at / line <> (at + length - 1) / line || (at + length) mod line = 0
+  let padding ~at length = if touches at length then line - (at mod line) else 0
   let wrapped n = ((n mod line) + line) mod line
 
   let shift ~top units =
@@ -1849,75 +1831,72 @@ type piece = Instruction of encoded | Padding of string
 
 let piece_bytes = function Instruction { bytes; label = _; flow = _; target = _ } | Padding bytes -> bytes
 let transfers i = match i.flow with Transfers -> true | Sets_fusible_flags | Falls_through -> false
+let sets_fusible_flags i = match i.flow with Sets_fusible_flags -> true | Transfers | Falls_through -> false
 
-type loops_found = { in_loop : bool array; closed_at : int option array }
+type erratum_unit = Alone of encoded | Fused of encoded * encoded
 
-let looped instructions =
-  let n = Array.length instructions in
-  let in_loop = Array.make n false and closed_at = Array.make n None in
-  let labels = Hashtbl.create 16 in
+let unit_instructions = function Alone i -> [ i ] | Fused (flags, jump) -> [ flags; jump ]
+let unit_length u = List.fold_left (fun total i -> total + String.length i.bytes) 0 (unit_instructions u)
+let unit_transfers = function Alone i -> transfers i | Fused (_, _) -> true
+
+let rec erratum_units = function
+  | [] -> []
+  | flags :: jump :: rest when sets_fusible_flags flags && transfers jump -> Fused (flags, jump) :: erratum_units rest
+  | i :: rest -> Alone i :: erratum_units rest
+
+type loop = { top : int; last : int }
+
+let loops_of units =
+  let labels = Hashtbl.create 16 and closed = Hashtbl.create 16 in
   Array.iteri
-    (fun k { label; target; flow = _; bytes = _ } ->
-      Option.iter (fun l -> Hashtbl.replace labels l k) label;
-      match target with
-      | Some (Inner l) ->
-          Option.iter
-            (fun top ->
-              for i = top to k do
-                in_loop.(i) <- true
-              done;
-              closed_at.(top) <- Some k)
-            (Hashtbl.find_opt labels l)
-      | Some (Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) | None -> ())
-    instructions;
-  { in_loop; closed_at }
+    (fun k u ->
+      List.iter
+        (fun { label; target; flow = _; bytes = _ } ->
+          Option.iter (fun l -> Hashtbl.replace labels l k) label;
+          match target with
+          | Some (Inner l) -> Option.iter (fun top -> Hashtbl.replace closed top k) (Hashtbl.find_opt labels l)
+          | Some (Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) | None -> ())
+        (unit_instructions u))
+    units;
+  List.sort (fun a b -> compare a.last b.last) (Hashtbl.fold (fun top last loops -> { top; last } :: loops) closed [])
 
 let jumps_off_lines code_at blocks =
   let block_placed at instructions =
-    let instructions = Array.of_list instructions in
-    let n = Array.length instructions in
-    let { in_loop; closed_at } = looped instructions in
-    let unit_length k =
-      match instructions.(k).flow with
-      | Sets_fusible_flags when k + 1 < n && transfers instructions.(k + 1) -> 2
-      | Sets_fusible_flags | Transfers | Falls_through -> 1
-    in
-    let unit k = List.init (unit_length k) (fun i -> instructions.(k + i)) in
-    let length k = List.fold_left (fun total i -> total + String.length i.bytes) 0 (unit k) in
-    let padding at k = if in_loop.(k) && List.exists transfers (unit k) && Erratum.touches (code_at + at) (length k) then Erratum.line - ((code_at + at) mod Erratum.line) else 0 in
-    let innermost k last =
-      let rec none j = j > last || (Option.is_none closed_at.(j) && none (j + 1)) in
-      none (k + 1)
-    in
+    let units = Array.of_list (erratum_units instructions) in
+    let loops = loops_of units in
+    let in_loop k = List.exists (fun { top; last } -> top <= k && k <= last) loops in
+    let innermost { top; last } = not (List.exists (fun inner -> top < inner.top && inner.top <= last) loops) in
     let rec jump_units last offset k =
       if k > last then []
       else
-        let rest = jump_units last (offset + length k) (k + unit_length k) in
-        if List.exists transfers (unit k) then (offset, length k) :: rest else rest
+        let rest = jump_units last (offset + unit_length units.(k)) (k + 1) in
+        if unit_transfers units.(k) then (offset, unit_length units.(k)) :: rest else rest
     in
-    let shift at k =
-      match closed_at.(k) with
-      | Some last when innermost k last -> Option.value ~default:0 (Erratum.shift ~top:(code_at + at) (jump_units last 0 k))
-      | Some _ | None -> 0
+    let padding at k =
+      match List.find_opt (fun loop -> loop.top = k) loops with
+      | Some loop when innermost loop -> Option.value ~default:0 (Erratum.shift ~top:(code_at + at) (jump_units loop.last 0 k))
+      | Some _ | None -> if unit_transfers units.(k) && in_loop k then Erratum.padding ~at:(code_at + at) (unit_length units.(k)) else 0
     in
+    let starts = Array.make (Array.length units) 0 in
     let rec placed at k pieces =
-      if k >= n then (at, List.rev pieces)
+      if k >= Array.length units then (at, List.rev pieces)
       else
-        let s = shift at k in
-        let at, pieces = if s > 0 then (at + s, Padding (nops s) :: pieces) else (at, pieces) in
         let p = padding at k in
+        starts.(k) <- at + p;
         let pieces = if p > 0 then Padding (nops p) :: pieces else pieces in
-        placed (at + p + length k) (k + unit_length k) (List.rev_append (List.map (fun i -> Instruction i) (unit k)) pieces)
+        placed (at + p + unit_length units.(k)) (k + 1) (List.rev_append (List.map (fun i -> Instruction i) (unit_instructions units.(k))) pieces)
     in
-    placed at 0 []
+    let at, pieces = placed at 0 [] in
+    (at, pieces, List.map (fun { top; last } -> (starts.(top), starts.(last) + unit_length units.(last))) loops)
   in
-  List.rev
-    (snd
-       (List.fold_left
-          (fun (at, placed_blocks) (entry, instructions) ->
-            let at, pieces = block_placed at instructions in
-            (at, (entry, pieces) :: placed_blocks))
-          (0, []) blocks))
+  let _, placed, loops =
+    List.fold_left
+      (fun (at, placed, loops) (entry, instructions) ->
+        let at, pieces, block_loops = block_placed at instructions in
+        (at, (entry, pieces) :: placed, List.rev_append block_loops loops))
+      (0, [], []) blocks
+  in
+  (List.rev placed, List.rev loops)
 
 type image = { image : string; loops : (int * int) list }
 
@@ -1935,7 +1914,7 @@ let encode { blocks; messages; globals; arrays } =
     { label = here i; flow = flow i; bytes; target }
   in
   let code_at = base + headers in
-  let encoded = jumps_off_lines code_at (List.map (fun (entry, instrs) -> (entry, List.map encoded instrs)) blocks) in
+  let encoded, loops = jumps_off_lines code_at (List.map (fun (entry, instrs) -> (entry, List.map encoded instrs)) blocks) in
   let length pieces = List.fold_left (fun total piece -> total + String.length (piece_bytes piece)) 0 pieces in
   let starts = Hashtbl.create 64 in
   let code_end =
@@ -1955,7 +1934,6 @@ let encode { blocks; messages; globals; arrays } =
   let total = headers + code_end + String.length (String.concat "" messages) in
   let globals_at = (total + page - 1) / page * page in
   let code = Buffer.create 4096 in
-  let loops = ref [] in
   List.iter
     (fun (_, pieces) ->
       let labels = Hashtbl.create 16 in
@@ -1978,12 +1956,8 @@ let encode { blocks; messages; globals; arrays } =
           | Padding bytes | Instruction { target = None; bytes; label = _; flow = _ } -> Buffer.add_string code bytes
           | Instruction { target = Some place; bytes; label = _; flow = _ } ->
               let after = Buffer.length code + String.length bytes in
-              let goes_to = locate place in
-              (match place with
-              | Inner _ when goes_to < after -> loops := (code_at + goes_to, code_at + after) :: !loops
-              | Inner _ | Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _ -> ());
               Buffer.add_string code (String.sub bytes 0 (String.length bytes - 4));
-              Buffer.add_int32_le code (Int32.of_int (goes_to - after)))
+              Buffer.add_int32_le code (Int32.of_int (locate place - after)))
         pieces)
     encoded;
   List.iter (fun text -> Buffer.add_string code text) messages;
@@ -2023,7 +1997,7 @@ let encode { blocks; messages; globals; arrays } =
     u64 memory;
     u64 page);
   Buffer.add_buffer elf code;
-  { image = Buffer.contents elf; loops = List.rev !loops }
+  { image = Buffer.contents elf; loops = List.map (fun (top, after) -> (code_at + top, code_at + after)) loops }
 
 let hoisting = Lower.Per_range
 let run program = (encode (assembled program)).image
