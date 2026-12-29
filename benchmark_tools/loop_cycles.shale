@@ -7,6 +7,7 @@
 --   shale benchmark_tools/loop_cycles.shale who=kava-wasm-v8 -- V8's TurboFan code
 --   shale benchmark_tools/loop_cycles.shale who=roc
 --   shale benchmark_tools/loop_cycles.shale program=rocco routine=0x403777   -- one routine, laid out as a call runs it
+--   shale benchmark_tools/loop_cycles.shale program=rocco routine=0x403777 table=1   -- and uiCA's table: each instruction's uops on each port
 --
 -- program=rocco (its n the rounds) picks the rocco race's contestant, but
 -- its hottest code is a straight routine that returns, not a loop, so the
@@ -93,6 +94,7 @@ local contestant = race_contestant(program, n, HOT_DIR, who)
 local image = contestant.image
 local hot = hot_code(contestant, n, 2)
 local routine = arg("routine", "")
+local show_table = arg("table", "") == "1"
 
 local by_at = {}
 local start = nil
@@ -188,9 +190,13 @@ local report = run({"python3", "uiCA.py", "-raw", "-arch", "CLX", bin}, {cwd = U
 if report.code ~= 0 then cycles_fail("uiCA: " .. report.out) end
 print("")
 print("uiCA at alignment 0 (`python3 uiCA.py -raw -arch CLX " .. bin .. "` in " .. UICA .. " gives its table):")
+local in_table = false
 for l in lines(report.out) do
-  if find(l, "\xe2\x94\x8c") ~= nil then break end
-  if trimmed(l) ~= "" and sub(l, 1, 4) ~= "J - " and sub(l, 1, 4) ~= "M - " then print("  " .. l) end
+  if find(l, "\xe2\x94\x8c") ~= nil then
+    if not show_table then break end
+    in_table = true
+  end
+  if in_table or (trimmed(l) ~= "" and sub(l, 1, 4) ~= "J - " and sub(l, 1, 4) ~= "M - ") then print("  " .. l) end
 end
 local lowest = nil
 local highest = nil
