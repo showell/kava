@@ -259,7 +259,9 @@ and a range loop's guard rest on it. Deques and the like will be written
 without sugar (Steve 12-27: "kava-native arrays will never gain pop").
 Steve 12-29 left the door open ("I forgot you should never say 'never'"):
 Check's walk of the arrays a push or an argument reaches is what a pop would
-join, and its exhaustive matches make that decision unmissable.
+join, and its exhaustive matches make that decision unmissable. Lower rests
+on it too, silently: it reuses a passed bounds check for every later read of
+the same index and array, so a pop would have to end that reuse.
 
 **Types don't convert until kava has the function.** Between two types there
 is a `to_T` function when the conversion always works, a function named for
@@ -376,6 +378,16 @@ ahead with q467"). Any function kava inlines
 that Roc doesn't is named in a race report (Steve 12-28: "I'm generally
 skeptical of aggressive inlining... function calls should be cheap unless
 you're in a really hot loop").
+
+**An optimization lands in two steps: a diff review, then a refactor
+challenge.** The diff gets the normal cold review (brief.shale
+role=diff_review) before its commit; after the commit, an agent is
+challenged to make it better by one metric it names, clarity, conciseness
+or performance, touching adjacent code and types freely, and the session
+reviews, gates and commits what it hands back as a tidy commit. Steve 12-29:
+"For this phase of trying to improve benchmark results, we are going to be
+writing particularly tricky code in some cases (if we're not careful). So
+let's keep the discipline that we just used."
 
 ## 7. Working with Steve
 

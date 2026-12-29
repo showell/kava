@@ -253,7 +253,27 @@ type hoisted = Hoisted : 'k Check.held * 'k Elements.t -> hoisted
 type proved_pair = Proved_pair : 'k Check.held * Bounded.t -> proved_pair
 type proving = { counter_slot : int; mutable pairs : proved_pair list }
 
-type checked = { mutable passed : (int * Bounded.t) list }
+type operand_key = Temporary of int | Known_value of value
+
+module Operands = Map.Make (struct
+  type t = operand_key
+
+  let compare = compare
+end)
+
+module Arrays = Map.Make (struct
+  type t = Check.array_identity
+
+  let compare = compare
+end)
+
+module Computed = Map.Make (struct
+  type t = integer_valued operator * operand_key * operand_key
+
+  let compare = compare
+end)
+
+type established = { mutable checks : Bounded.t Arrays.t Operands.t; mutable values : integer_valued Value.t Computed.t }
 
 type env = {
   numbering : numbering;
@@ -261,7 +281,7 @@ type env = {
   arrays : array_local Slots.t;
   hoisted : hoisted list;
   ranges : proving list;
-  checked : checked;
+  established : established;
   fixed : int Slots.t;
 }
 
@@ -284,12 +304,35 @@ let within_fixed : type k. env -> k Check.held -> integer_valued Value.t -> bool
       | Some value, Some length -> Int64.unsigned_compare (value_bits value) (Int64.of_int length) < 0
       | None, _ | Some _, None -> false)
 
-let nested env = { env with checked = { passed = env.checked.passed } }
+let nested env = { env with established = { checks = env.established.checks; values = env.established.values } }
+
+let operand_key env value = match known env value with Some found -> Known_value found | None -> Temporary (Value.index value)
 
 let bounds_checked env defs held index found =
-  let at = if within_fixed env held index then emit env defs (Known_in_bounds index) else emit env defs (Bounds_checked { index; header = found }) in
-  env.checked.passed <- (Value.index index, at) :: env.checked.passed;
-  at
+  if within_fixed env held index then emit env defs (Known_in_bounds index)
+  else
+    let operand = operand_key env index in
+    let array = Check.identity held in
+    let arrays = Option.value (Operands.find_opt operand env.established.checks) ~default:Arrays.empty in
+    match Arrays.find_opt array arrays with
+    | Some at -> at
+    | None ->
+        let at = emit env defs (Bounds_checked { index; header = found }) in
+        env.established.checks <- Operands.add operand (Arrays.add array at arrays) env.established.checks;
+        at
+
+let reused : type k. env -> k operator -> k Value.t -> operand_key -> (unit -> k Value.t) -> k Value.t =
+ fun env operator left right made ->
+  match Value.scalar left with
+  | F64_scalar -> made ()
+  | Integer_scalar _ -> (
+      let key = (operator, operand_key env left, right) in
+      match Computed.find_opt key env.established.values with
+      | Some value -> value
+      | None ->
+          let value = made () in
+          env.established.values <- Computed.add key value env.established.values;
+          value)
 
 let computes defs = List.rev_map (fun d -> Compute d) !defs
 let local_slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
@@ -365,10 +408,20 @@ let small_added : type k. k operator -> k Check.arithmetic -> k small_added =
       | Check.Binary _ ->
           Not_small_added)
 
+let constant_of : type k. k Check.arithmetic -> value option = function
+  | Check.Operand (Check.Constant value) -> Some value
+  | Check.Operand
+      ( Check.F64_constant _ | Check.Read _ | Check.Read_global _ | Check.Call _ | Check.Index _ | Check.Index_proved _ | Check.Length _ | Check.Sqrt _
+      | Check.To_f64 _ | Check.Widened _ | Check.Rounded_to_i64 _ | Check.Negate _ | Check.Chosen _ )
+  | Check.Binary _ ->
+      None
+
 let passed env left by =
   match (Value.scalar left, known env left) with
   | Integer_scalar _, Some _ -> None
-  | Integer_scalar integer, None -> if integer = Small.integer by then List.assoc_opt (Value.index left) env.checked.passed else None
+  | Integer_scalar integer, None ->
+      if integer <> Small.integer by then None
+      else Option.bind (Operands.find_opt (Temporary (Value.index left)) env.established.checks) (fun arrays -> Option.map snd (Arrays.choose_opt arrays))
 
 let i64_folded : integer_valued operator -> Int64.t -> Int64.t -> Int64.t option =
  fun operator a b ->
@@ -438,11 +491,20 @@ and arithmetic : type k. env -> defs -> k Check.arithmetic -> k Value.t =
   | Check.Binary (operator, left, right) -> (
       let left = arithmetic env defs left in
       let general () =
-        let right = arithmetic env defs right in
-        match folded env defs operator left right with Some value -> value | None -> emit env defs (Arithmetic { operator; left; right })
+        let finish right = match folded env defs operator left right with Some value -> value | None -> emit env defs (Arithmetic { operator; left; right }) in
+        match constant_of right with
+        | Some value -> reused env operator left (Known_value value) (fun () -> finish (arithmetic env defs right))
+        | None ->
+            let right = arithmetic env defs right in
+            reused env operator left (operand_key env right) (fun () -> finish right)
       in
       match small_added operator right with
-      | Small_added by -> ( match passed env left by with Some index -> emit env defs (Offset { index; by }) | None -> general ())
+      | Small_added by -> (
+          match passed env left by with
+          | Some index ->
+              let by_value = value_of (Small.integer by) (Int64.of_int (Small.int by)) in
+              reused env operator left (Known_value by_value) (fun () -> emit env defs (Offset { index; by }))
+          | None -> general ())
       | Not_small_added -> general ())
 
 and expr : type k. env -> defs -> k Check.expr -> k Value.t =
@@ -613,7 +675,7 @@ let empty fixed =
     arrays = Slots.empty;
     hoisted = [];
     ranges = [];
-    checked = { passed = [] };
+    established = { checks = Operands.empty; values = Computed.empty };
     fixed;
   }
 

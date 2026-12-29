@@ -122,15 +122,17 @@ let held_scalar = function
 let array_local_slot local = Frame_slot.index (Array_local.frame_slot local)
 let local_slot local = Frame_slot.index (Local.frame_slot local)
 
+type array_identity = Global_array_identity of int | Parameter_identity of int
+
+let identity : type k. k held -> array_identity = function
+  | Local_held local -> Parameter_identity (array_local_slot local)
+  | Global_held global -> Global_array_identity (Array_global.index global)
+
 let same_held : type a b. a held -> b held -> (a, b) same option =
  fun found want ->
   match same_scalar (held_scalar found) (held_scalar want) with
   | None -> None
-  | Some Same -> (
-      match (found, want) with
-      | Local_held f, Local_held w -> if array_local_slot f = array_local_slot w then Some Same else None
-      | Global_held f, Global_held w -> if Array_global.index f = Array_global.index w then Some Same else None
-      | Local_held _, Global_held _ | Global_held _, Local_held _ -> None)
+  | Some Same -> if identity found = identity want then Some Same else None
 
 let same_array found want =
   match (found, want) with Some_held f, Some_held w -> Option.is_some (same_held f w)
@@ -1493,7 +1495,7 @@ end
 type array_key = Global_array of int | Frame_array of frame * int
 
 let array_key frame (Some_held held) =
-  match held with Global_held global -> Global_array (Array_global.index global) | Local_held local -> Frame_array (frame, array_local_slot local)
+  match identity held with Global_array_identity index -> Global_array index | Parameter_identity slot -> Frame_array (frame, slot)
 
 let fixed_lengths ({ functions = _; main } as checked) =
   let reaches = Walk_program_to_list_each_array_a_push_or_an_argument_reaches.walk checked in

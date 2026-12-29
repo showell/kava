@@ -56,6 +56,10 @@ type some_held = Some_held : 'k held -> some_held
 val held_scalar : 'k held -> 'k scalar
 val same_array : some_held -> some_held -> bool
 
+type array_identity = Global_array_identity of int | Parameter_identity of int
+
+val identity : 'k held -> array_identity
+
 module Proof : sig
   type 'k t
 
