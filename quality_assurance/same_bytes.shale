@@ -34,9 +34,14 @@
 -- count, and the run fails; the outputs stay in _build/same_bytes/ to read.
 -- A run that passes removes the folder; one that fails removes the base's
 -- tree, and one that stops early leaves it for the next run's start to
--- remove. It reports the time its commands took, builds included.
+-- remove. It reports the time its commands took, builds included. As it
+-- ends, passing or failing, it writes _build/same_bytes.stamp
+-- (same_bytes_stamp.shale): the base, HEAD, the working tree's hash, its
+-- last line and every pair that differs, which brief.shale role=diff_review
+-- puts in slot 7, refusing one of another tree.
 
 use("./programs.shale")
+use("./same_bytes_stamp.shale")
 
 const WHO = "same_bytes.shale"
 const OUT = "_build/same_bytes"
@@ -115,16 +120,17 @@ end
 local resolved = run({"git", "rev-parse", "--verify", BASE .. "^{commit}"}, {timeout_ms = 10000, whole = 1000})
 if resolved.ended ~= "exit" or resolved.code ~= 0 then same_fail("base=" .. BASE .. " names no commit: " .. trim(resolved.out)) end
 local commit = sub(trim(resolved.out), 1, 12)
-local head = run({"git", "rev-parse", "--short=12", "HEAD"}, {timeout_ms = 10000, whole = 1000})
 local status = run({"git", "status", "--porcelain", "--untracked-files=all"}, {timeout_ms = 10000, whole = 1000000})
 local changed = 0
 local untracked = 0
 for line in lines(status.out) do
   if starts_with(line, "??") then untracked = untracked + 1 elseif line ~= "" then changed = changed + 1 end
 end
-local tree = "the working tree at " .. trim(head.out) .. " with " .. changed .. " changed and " .. untracked .. " untracked files"
+local stamp_head = head_commit(WHO)
+local stamp_tree = working_tree_hash(WHO)
+local tree = "the working tree at " .. stamp_head .. " with " .. changed .. " changed and " .. untracked .. " untracked files"
 
-local ms = resolved.ms + head.ms + status.ms
+local ms = resolved.ms + status.ms
 if exists(OUT) then remove_tree(OUT) end
 mkdir(BASE_TREE)
 local tar = OUT .. "/base.tar"
@@ -149,6 +155,7 @@ end
 
 local found = kava_programs(WHO)
 local differ = {}
+local all_differs = {}
 local differing = 0
 local compiles = 0
 for stem in found.programs do
@@ -171,6 +178,7 @@ for stem in found.programs do
     if d ~= "" then
       if not has_key(differ, e.what) then differ[e.what] = {} end
       push(differ[e.what], source .. ": " .. d)
+      push(all_differs, source .. " on " .. e.what .. ": " .. d)
       differing = differing + 1
     end
   end
@@ -187,8 +195,12 @@ if differing > 0 then
     print("        on " .. what .. ": " .. #differ[what] .. " programs differ")
   end
   print("time " .. ms .. " ms, " .. compiles .. " compiles")
+  write_same_bytes_stamp(commit, stamp_head, stamp_tree, differing .. " program and output pairs differ between " .. commit .. " and " .. tree .. "; time " .. ms .. " ms, " .. compiles .. " compiles", all_differs)
   same_fail(differing .. " program and output pairs differ between " .. commit .. " and " .. tree .. " (named above; the outputs are in " .. OUT .. "/base and " .. OUT .. "/now)")
 end
 remove_tree(OUT)
 print("ok   " .. #found.programs .. " programs, the same on vm, wasm, x86, Pascal, tokens and loops, refusals included")
-print("held " .. tree .. " to " .. commit .. "; time " .. ms .. " ms, " .. compiles .. " compiles")
+local held_line = "held " .. tree .. " to " .. commit .. "; time " .. ms .. " ms, " .. compiles .. " compiles"
+write_same_bytes_stamp(commit, stamp_head, stamp_tree, sub(held_line, 6), {})
+print(held_line)
+print("stamped " .. SAME_BYTES_STAMP .. ", which a diff review's brief (brief.shale) reads")

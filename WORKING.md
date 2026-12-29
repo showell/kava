@@ -517,7 +517,7 @@ Steve 12-27: "A fib program should say fib! Also, I originally set a plan to hav
 
 The brief names the column's program and the rules of this file the change applies. Any part of the diff with no fact behind it is a finding.
 
-Does the diff change what a backend emits? The session runs `shale quality_assurance/same_bytes.shale` on the uncommitted diff and pastes its last lines into the brief, which name the tree it held; for a refactor or a tidy, a run that fails, a run of another tree, or no run, is a finding. If the diff does change what a backend emits, everything else it carries (a type change, a rename, a tidy) is a finding: the rule "A refactor changes no byte" (section 6).
+Does the diff change what a backend emits? The session runs `shale quality_assurance/same_bytes.shale` on the uncommitted diff, and the brief carries its stamp (brief.shale refuses a diff review's brief without one of this working tree): for a refactor or a tidy, a failing stamp is a finding. A behaviour commit's stamp fails, naming every program and output that differ, and each must be the fix's, none collateral. If the diff does change what a backend emits, everything else it carries (a type change, a rename, a tidy) is a finding: the rule "A refactor changes no byte" (section 6).
 
 #### 8. What came from kava-compiler
 

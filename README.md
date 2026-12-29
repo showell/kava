@@ -66,7 +66,9 @@ targets: x86-64 executables, wasm, and kava's own VM, with Pascal a fourth
   `mutations.shale`'s, whose anchors the gate holds to one match each. And
   `same_bytes.shale`, run by hand before a commit meant to change no output:
   it builds a base commit's compilers (HEAD's by default) and holds every
-  program's bytes on every backend, refusals included, to theirs.
+  program's bytes on every backend, refusals included, to theirs, leaving a
+  stamp of the tree it held (`same_bytes_stamp.shale`) that a diff review's
+  brief (`brief.shale`) carries and refuses without.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.

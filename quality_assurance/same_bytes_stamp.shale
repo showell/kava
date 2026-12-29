@@ -1,0 +1,87 @@
+-- quality_assurance/same_bytes_stamp.shale: the stamp same_bytes.shale
+-- leaves when it ends, and what a diff review's brief (brief.shale) reads
+-- of it, so slot 7 of the brief is the run's own record, never a paste
+-- (q505; Steve 12-29: "Agree with your lean.").
+--
+--   use("./same_bytes_stamp.shale")
+--   local head, tree = head_commit(who), working_tree_hash(who)   before it builds
+--   write_same_bytes_stamp(base, head, tree, held, differs)    as it ends
+--   same_bytes_record(who)    the stamp's lines, or a stop: none, or stale
+--
+-- The stamp is _build/same_bytes.stamp, a line each:
+--   base <commit>      the commit held to
+--   head <commit>      HEAD when it ran
+--   tree <hash>        the working tree it built (working_tree_hash)
+--   held <words>       its last line: what it held to what, and how long
+--   outcome passed     or `outcome failed`, then a line for each pair that
+--   differs <source> on <output>: <where it first differs>
+-- A record is current while HEAD and the working tree's hash are the
+-- stamp's: an edit, a new file or a removed one since makes it another
+-- tree's, and the brief refuses it.
+
+const SAME_BYTES_STAMP = "_build/same_bytes.stamp"
+
+function stamp_fail(who, what)
+  fail(who .. ": " .. what)
+end
+
+-- HEAD, as same_bytes names a commit (12 hex digits).
+function head_commit(who)
+  local head = run({"git", "rev-parse", "--short=12", "HEAD"}, {timeout_ms = 10000, whole = 1000})
+  if head.ended ~= "exit" or head.code ~= 0 then stamp_fail(who, "git rev-parse HEAD: " .. trim(head.out)) end
+  return trim(head.out)
+end
+
+-- A hash of the working tree's difference from HEAD, its untracked files'
+-- contents included (not the ignored ones, such as _build), by git and
+-- writing nothing: the diff's bytes, then each untracked file's path and
+-- blob hash, hashed as one text.
+function working_tree_hash(who)
+  local diff = run({"git", "diff", "HEAD", "--binary"}, {timeout_ms = 60000, whole = 64000000})
+  if diff.ended ~= "exit" or diff.code ~= 0 then stamp_fail(who, "git diff HEAD: " .. sub(trim(diff.out), 1, 400)) end
+  local others = run({"git", "-c", "core.quotepath=off", "ls-files", "--others", "--exclude-standard"}, {timeout_ms = 60000, whole = 1000000})
+  if others.ended ~= "exit" or others.code ~= 0 then stamp_fail(who, "git ls-files --others: " .. trim(others.out)) end
+  local listing = {diff.out, "-- untracked"}
+  local paths = {}
+  for p in lines(others.out) do
+    if p ~= "" then push(paths, p) end
+  end
+  if #paths > 0 then
+    local blobs = run({"git", "hash-object", "--stdin-paths"}, {timeout_ms = 60000, whole = 1000000, stdin = join(paths, "\n") .. "\n"})
+    if blobs.ended ~= "exit" or blobs.code ~= 0 then stamp_fail(who, "git hash-object: " .. trim(blobs.out)) end
+    local hashes = lines(blobs.out)
+    for k = 1, #paths do push(listing, paths[k] .. " " .. get(hashes, k, "")) end
+  end
+  local h = run({"git", "hash-object", "--stdin"}, {timeout_ms = 60000, whole = 1000, stdin = join(listing, "\n")})
+  if h.ended ~= "exit" or h.code ~= 0 then stamp_fail(who, "git hash-object --stdin: " .. trim(h.out)) end
+  return trim(h.out)
+end
+
+-- The stamp of a run that held the working tree to `base`, `head` and
+-- `tree` as the run found them before it built (head_commit,
+-- working_tree_hash): `held` its last line, `differs` a line for each
+-- differing pair (none: it passed).
+function write_same_bytes_stamp(base, head, tree, held, differs)
+  local out = {"base " .. base, "head " .. head, "tree " .. tree, "held " .. held}
+  if #differs == 0 then push(out, "outcome passed") else push(out, "outcome failed") end
+  for d in differs do push(out, "differs " .. d) end
+  replace(SAME_BYTES_STAMP, join(out, "\n") .. "\n")
+  return nil
+end
+
+-- The stamp's lines while it is current, else a stop saying why.
+function same_bytes_record(who)
+  if not exists(SAME_BYTES_STAMP) then stamp_fail(who, "no " .. SAME_BYTES_STAMP .. ": run shale quality_assurance/same_bytes.shale on the change first") end
+  local got = {}
+  for l in lines(read(SAME_BYTES_STAMP)) do
+    local m = re_find(l, "^([a-z]+) (.*)$")
+    if m ~= nil and not has_key(got, m.groups[1]) then got[m.groups[1]] = m.groups[2] end
+  end
+  for field in {"base", "head", "tree", "held", "outcome"} do
+    if not has_key(got, field) then stamp_fail(who, SAME_BYTES_STAMP .. " has no " .. field .. " line: run same_bytes.shale again") end
+  end
+  local head = head_commit(who)
+  if got.head ~= head then stamp_fail(who, SAME_BYTES_STAMP .. " is of HEAD " .. got.head .. ", and HEAD is " .. head .. ": run same_bytes.shale again") end
+  if got.tree ~= working_tree_hash(who) then stamp_fail(who, SAME_BYTES_STAMP .. " is of another working tree than this one (an edit since it ran): run same_bytes.shale again") end
+  return lines(trim(read(SAME_BYTES_STAMP)))
+end

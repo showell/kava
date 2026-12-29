@@ -15,11 +15,15 @@
 -- implementer gets "The implementer", a reviewer "The review brief". The note
 -- is the column's types note; slots is the session's filled slots (the
 -- program, the standing calls applied, what to read first, known unknowns,
--- out of scope), written for this column. role=task is work outside a
+-- out of scope), written for this column; a diff review's brief adds
+-- same_bytes.shale's stamp of the working tree as slot 7's record, and
+-- refuses to be written without a current one (same_bytes_stamp.shale).
+-- role=task is work outside a
 -- column (a tool, a recipe, a lint): the preamble, then the task file whole. Nothing about the box is copied
 -- here: the brief names the docs that hold it.
 
 const WHO = "brief.shale"
+use("./same_bytes_stamp.shale")
 const ROLES = {implementer = "## The implementer", types_review = "## The review brief", diff_review = "## The review brief", task = ""}
 
 function brief_fail(what)
@@ -70,6 +74,9 @@ end
 if role ~= "task" then push(parts, section(read("WORKING.md"), ROLES[role])) end
 if slots ~= "" then
   push(parts, "\n## This column's slots, filled by the session\n\n" .. read(slots))
+end
+if role == "diff_review" then
+  push(parts, "\n## Slot 7's record: same_bytes.shale's stamp of this working tree\n\n" .. join(same_bytes_record(WHO), "\n") .. "\n")
 end
 
 mkdir("_build/briefs")
