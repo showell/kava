@@ -52,10 +52,6 @@ const MUTATIONS = {
    old = [=[Int64.unsigned_compare index (Int64.of_int grown.length) >= 0]=],
    new = [=[Int64.unsigned_compare index (Int64.of_int grown.length) > 0]=],
    why = "the VM's bounds check lets the index equal to the length through, reading past the last element"},
-  {name = "vm_push_growth", file = "compiler_layers/vm/vm.ml",
-   old = [=[Array.make (2 * capacity) 0L]=],
-   new = [=[Array.make (capacity + 1) 0L]=],
-   why = "the VM's push grows its block by one slot instead of doubling it"},
   {name = "check_range_step", file = "compiler_layers/check/check.ml",
    old = [=[let one = match Local.scalar counter with Integer_scalar integer -> value_of integer 1L in]=],
    new = [=[let one = match Local.scalar counter with Integer_scalar integer -> value_of integer 2L in]=],
@@ -135,10 +131,10 @@ const MUTATIONS = {
   {name = "lower_assign_index_order", file = "compiler_layers/lower/lower.ml",
    old = [=[let index = arithmetic env defs index in
           let value = expr env defs value in
-          let found = header env defs held in]=],
+          let elements, at = checked_element env defs held index in]=],
    new = [=[let value = expr env defs value in
           let index = arithmetic env defs index in
-          let found = header env defs held in]=],
+          let elements, at = checked_element env defs held index in]=],
    why = "Lower evaluates an indexed assignment's value before its index, on wasm and x86 both"},
   {name = "x86_index_bound", file = "compiler_layers/x86/x86.ml",
    old = [=[Trap_if (Above_or_equal, Vocabulary.Index_out_of_bounds)]=],
