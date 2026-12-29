@@ -4,17 +4,34 @@ module Imm32 : sig
   val of_int : int -> t
   val of_bits : Int64.t -> t option
   val to_int32 : t -> Int32.t
-  val signed_byte : t -> int option
+  type signed_byte
+
+  val signed_byte : t -> signed_byte option
+  val signed_byte_bits : signed_byte -> int
 end = struct
   type t = Int32.t
+  type signed_byte = int
 
   let of_bits bits = if Int64.compare bits (-2147483648L) >= 0 && Int64.compare bits 2147483647L <= 0 then Some (Int64.to_int32 bits) else None
   let of_int n = match of_bits (Int64.of_int n) with Some n -> n | None -> invalid_arg "Imm32.of_int: not a 32-bit immediate"
   let to_int32 n = n
   let signed_byte n = if Int32.compare n (-128l) >= 0 && Int32.compare n 127l <= 0 then Some (Int32.to_int n) else None
+  let signed_byte_bits k = k land 0xff
 end
 
 let imm = Imm32.of_int
+
+module Stack_bytes : sig
+  type t
+
+  val of_int : int -> t
+  val imm : t -> Imm32.t
+end = struct
+  type t = Imm32.t
+
+  let of_int n = if n < 0 then invalid_arg "Stack_bytes.of_int: a negative size" else imm n
+  let imm n = n
+end
 
 module Element_constant : sig
   type t
@@ -29,7 +46,7 @@ end = struct
 end
 
 
-type reg = Rax | Rcx | Rdx | Rbx | Rsp | Rbp | Rsi | Rdi | R8 | R9 | R10 | R11 | R12 | R13 | R14 | R15
+type reg = Rax | Rcx | Rdx | Rbx | Rsi | Rdi | R8 | R9 | R10 | R11 | R12 | R13 | R14 | R15
 type channel = Out of Vocabulary.ending | Diagnostic
 type stream = Stdout | Stderr
 type width = One | Four | Eight
@@ -181,6 +198,11 @@ type ('r, 'x) instr =
   | Store_limb of 'r * 'r
   | Load_byte of 'r * 'r * int
   | Store_byte of 'r * int * 'r
+  | Grow_stack of Stack_bytes.t
+  | Shrink_stack of Stack_bytes.t
+  | Enter_frame of Stack_bytes.t
+  | Enter_main_frame of Stack_bytes.t
+  | Leave_frame
   | Here of label
   | Call of callee
   | Ret
@@ -310,6 +332,11 @@ let mapped f g = function
   | Store_limb (i, r) -> Store_limb (f i, f r)
   | Load_byte (r, b, d) -> Load_byte (f r, f b, d)
   | Store_byte (b, d, r) -> Store_byte (f b, d, f r)
+  | Grow_stack n -> Grow_stack n
+  | Shrink_stack n -> Shrink_stack n
+  | Enter_frame n -> Enter_frame n
+  | Enter_main_frame n -> Enter_main_frame n
+  | Leave_frame -> Leave_frame
   | Here l -> Here l
   | Call c -> Call c
   | Ret -> Ret
@@ -347,7 +374,7 @@ let uses = function
   | Movq_from_xmm (r, x) | Cvttsd2si (r, x) -> { (writing [ r ]) with float_reads = [ x ] }
   | Addsd (a, c) | Subsd (a, c) | Mulsd (a, c) | Divsd (a, c) -> { untouched with float_reads = [ a; c ]; float_writes = [ a ] }
   | Ucomisd (a, c) -> { untouched with float_reads = [ a; c ] }
-  | Cqo | Store_dl_at_rsi | Jump _ | Jump_equality _ | Trap_if _ | Here _ | Call _ | Ret | Syscall -> untouched
+  | Cqo | Store_dl_at_rsi | Jump _ | Jump_equality _ | Trap_if _ | Here _ | Call _ | Ret | Syscall | Grow_stack _ | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame -> untouched
 
 let exit_with fixed code = [ Mov_imm (fixed Rax, 60L); Mov_imm (fixed Rdi, Int64.of_int code); Syscall ]
 let stream_fd = function Stdout -> 1L | Stderr -> 2L
@@ -681,7 +708,7 @@ and invoke s index arguments =
       | Lower.Array_argument h -> put s (Push (header s h)))
     arguments;
   put s (Call (Defined index));
-  match arguments with [] -> () | _ :: _ -> put s (Add_imm (Fixed Rsp, imm (8 * List.length arguments)))
+  match arguments with [] -> () | _ :: _ -> put s (Shrink_stack (Stack_bytes.of_int (8 * List.length arguments)))
 
 let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.statement -> unit =
  fun s returned found ->
@@ -709,7 +736,7 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
         @ between @ shown 16 Vocabulary.Same_line
         @ between @ shown 8 Vocabulary.Same_line
         @ between @ shown 0 Vocabulary.Newline
-        @ [ Add_imm (Fixed Rsp, imm 32) ])
+        @ [ Shrink_stack (Stack_bytes.of_int 32) ])
   | Lower.Expect { at; relation; actual; expected } ->
       let k = label s in
       let scalar = Lower.Value.scalar actual in
@@ -843,7 +870,8 @@ let shape = function
   | Store_f64_element _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _
   | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _
-  | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall ->
+  | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall | Grow_stack _
+  | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame ->
       Other
 
 type integer_location = In_register of reg | Integer_spilled of slot | Remade of remade
@@ -1154,13 +1182,13 @@ let kava_function f =
   let allocation = allocate code in
   let frame = Allocation.frame allocation in
   let saved = List.mapi (fun j home -> (Slot (frame + j), home)) (saved_registers allocation code) in
-  [ Push Rbp; Mov (Rbp, Rsp); Sub_imm (Rsp, imm (8 * (frame + List.length saved))) ]
+  [ Enter_frame (Stack_bytes.of_int (8 * (frame + List.length saved))) ]
   @ List.map (fun (s, home) -> Store (s, home)) saved
   @ [ Inc Rbx; Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater, Vocabulary.Call_too_deep) ]
   @ assigned allocation code
   @ [ Here Epilogue; Dec Rbx ]
   @ List.map (fun (s, home) -> Load (home, s)) saved
-  @ [ Mov (Rsp, Rbp); Pop Rbp; Ret ]
+  @ [ Leave_frame; Ret ]
 
 let function_index = function Lower.Valued { id; parameters = _; body = _ } -> Lower.Func.index id | Lower.Void { id; parameters = _; body = _ } -> Lower.Func.index id
 
@@ -1182,13 +1210,13 @@ let digits (signedness, channel) =
         [ Here Digit_loop; Zero Rdx; Div Rcx; Add_imm (Rdx, imm 48); Dec Rsi; Store_dl_at_rsi;
           Test (Rax, Rax); Jump (Not_zero, Digit_loop) ]
   in
-  [ Sub_imm (Rsp, imm buffer_bytes); Lea_stack (Rsi, buffer_bytes) ]
+  [ Grow_stack (Stack_bytes.of_int buffer_bytes); Lea_stack (Rsi, buffer_bytes) ]
   @ start
   @ (match signedness with Vocabulary.Signed -> [ Mov (Rdi, Rax) ] | Vocabulary.Unsigned -> [])
   @ [ Mov_imm (Rcx, 10L) ]
   @ digit_loop
   @ [ Lea_stack (Rdx, buffer_bytes); Sub (Rdx, Rsi);
-      Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall; Add_imm (Rsp, imm buffer_bytes); Ret ]
+      Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall; Shrink_stack (Stack_bytes.of_int buffer_bytes); Ret ]
 
 
 
@@ -1207,7 +1235,7 @@ let f64_text =
   let here label = Here (Printed label) in
   let put c = [ Mov_imm (Rdx, Int64.of_int (Char.code c)); Store_byte (Rsi, 0, Rdx); Inc Rsi ] in
   let put_text s = List.concat_map put (List.init (String.length s) (String.get s)) in
-  [ Sub_imm (Rsp, imm frame); Mov (Rdi, Rax) ]
+  [ Grow_stack (Stack_bytes.of_int frame); Mov (Rdi, Rax) ]
   @ [ Mov_imm (Rcx, 0x7FF0000000000000L); Mov (Rdx, Rdi); And (Rdx, Rcx); Cmp (Rdx, Rcx); go Not_zero Finite ]
   @ [ Mov_imm (Rcx, fraction_mask); Test (Rdi, Rcx); go Not_zero Not_a_number ]
   @ [ Test (Rdi, Rdi); go Not_negative Infinite ] @ put '-' @ [ here Infinite ] @ put_text "inf" @ [ go Always Finished ]
@@ -1262,7 +1290,7 @@ let f64_text =
       Zero Rdx; Mov_imm (Rcx, 100L); Div Rcx; Add_imm (Rax, imm 48); Store_byte (Rsi, 0, Rax); Inc Rsi; Mov (Rax, Rdx);
       here Small_exponent; Zero Rdx; Mov_imm (Rcx, 10L); Div Rcx; Add_imm (Rax, imm 48); Store_byte (Rsi, 0, Rax); Inc Rsi;
       Add_imm (Rdx, imm 48); Store_byte (Rsi, 0, Rdx); Inc Rsi;
-      here Finished; Add_imm (Rsp, imm frame); Ret ]
+      here Finished; Shrink_stack (Stack_bytes.of_int frame); Ret ]
 
 let print_f64 channel =
   let ending =
@@ -1270,10 +1298,10 @@ let print_f64 channel =
     | Out Vocabulary.Newline -> [ Mov_imm (Rdx, 10L); Store_byte (Rsi, 0, Rdx); Inc Rsi ]
     | Out Vocabulary.Same_line | Diagnostic -> []
   in
-  [ Sub_imm (Rsp, imm text_bytes_of_any_f64); Lea_stack (Rsi, 0); Call (Routine F64_text) ]
+  [ Grow_stack (Stack_bytes.of_int text_bytes_of_any_f64); Lea_stack (Rsi, 0); Call (Routine F64_text) ]
   @ ending
   @ [ Mov (Rdx, Rsi); Lea_stack (Rsi, 0); Sub (Rdx, Rsi); Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd (stream_of channel)); Syscall;
-      Add_imm (Rsp, imm text_bytes_of_any_f64); Ret ]
+      Shrink_stack (Stack_bytes.of_int text_bytes_of_any_f64); Ret ]
 
 let push_routine w =
   [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);
@@ -1299,7 +1327,7 @@ let assembled { Lower.functions; main; messages; globals; arrays } =
   let allocation = allocate code in
   {
     blocks =
-      [ (Main, [ Mov (Rbp, Rsp); Sub_imm (Rsp, imm (8 * Allocation.frame allocation)); Zero Rbx ] @ assigned allocation code @ exit_with Fun.id 0) ]
+      [ (Main, [ Enter_main_frame (Stack_bytes.of_int (8 * Allocation.frame allocation)); Zero Rbx ] @ assigned allocation code @ exit_with Fun.id 0) ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
       @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Vocabulary.traps
       @ List.map (fun w -> (Entry (Routine (Array_push w)), push_routine w)) widths
@@ -1316,8 +1344,6 @@ let number = function
   | Rcx -> 1
   | Rdx -> 2
   | Rbx -> 3
-  | Rsp -> 4
-  | Rbp -> 5
   | Rsi -> 6
   | Rdi -> 7
   | R8 -> 8
@@ -1332,6 +1358,11 @@ let number = function
 let low reg = number reg land 7
 let high reg = number reg lsr 3
 
+type hardware_register = Stack_pointer | Frame_pointer | General of reg
+
+let hardware_low = function Stack_pointer -> 4 | Frame_pointer -> 5 | General reg -> low reg
+let hardware_high = function Stack_pointer | Frame_pointer -> 0 | General reg -> high reg
+
 let here = function
   | Here label -> Some label
   | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
@@ -1339,7 +1370,8 @@ let here = function
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _ | Load_memory _
   | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
-  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
+  | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _
+  | Grow_stack _ | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame ->
       None
 
 
@@ -1359,7 +1391,7 @@ let condition_code = function
   | Less -> Some 0x8c
   | Parity -> Some 0x8a
 
-type displacement = No_displacement | Byte_displacement of int | Four_byte_displacement of int
+type displacement = No_displacement | Byte_displacement of Imm32.signed_byte | Four_byte_displacement of Imm32.t
 
 type reach = Near | Short
 type patch = No_patch | Rel32 of place | Rel8 of label
@@ -1394,55 +1426,69 @@ let rec instruction reach (i : machine) =
     | Some k ->
         byte short;
         direct field rm;
-        byte (k land 0xff)
+        byte (Imm32.signed_byte_bits k)
     | None ->
         byte long;
         direct field rm;
         Buffer.add_int32_le b (Imm32.to_int32 n)
   in
-  let immediate extension reg n =
-    wide ~r:0 ~x:0 ~base:(high reg);
-    sized_immediate ~short:0x83 ~long:0x81 ~field:extension ~rm:(low reg) n
+  let immediate extension base n =
+    wide ~r:0 ~x:0 ~base:(hardware_high base);
+    sized_immediate ~short:0x83 ~long:0x81 ~field:extension ~rm:(hardware_low base) n
+  in
+  let stack_pointer_from_frame () =
+    wide ~r:0 ~x:0 ~base:0;
+    byte 0x89;
+    direct (hardware_low Frame_pointer) (hardware_low Stack_pointer)
+  in
+  let frame_from_stack_pointer n =
+    wide ~r:0 ~x:0 ~base:0;
+    byte 0x89;
+    direct (hardware_low Stack_pointer) (hardware_low Frame_pointer);
+    immediate 5 Stack_pointer n
   in
   let relative place =
     int32 0;
     Rel32 place
   in
+  let rm_index_byte = 4 and rm_displacement_only = 5 and first_rex_byte_register = 4 in
   let displacement_of base disp =
-    if disp = 0 && low base <> low Rbp then No_displacement
-    else match Imm32.signed_byte (imm disp) with Some k -> Byte_displacement k | None -> Four_byte_displacement disp
+    if disp = 0 && hardware_low base <> rm_displacement_only then No_displacement
+    else
+      let d = imm disp in
+      match Imm32.signed_byte d with Some k -> Byte_displacement k | None -> Four_byte_displacement d
   in
   let mod_bits = function No_displacement -> 0x00 | Byte_displacement _ -> 0x40 | Four_byte_displacement _ -> 0x80 in
-  let displaced = function No_displacement -> () | Byte_displacement k -> byte (k land 0xff) | Four_byte_displacement disp -> int32 disp in
+  let displaced = function No_displacement -> () | Byte_displacement k -> byte (Imm32.signed_byte_bits k) | Four_byte_displacement d -> Buffer.add_int32_le b (Imm32.to_int32 d) in
   let based field base disp =
     let d = displacement_of base disp in
-    byte (mod_bits d lor (field lsl 3) lor low base);
-    if low base = low Rsp then byte 0x24;
+    byte (mod_bits d lor (field lsl 3) lor hardware_low base);
+    if hardware_low base = rm_index_byte then byte 0x24;
     displaced d
   in
   let based_indexed field base index scaled =
     let d = displacement_of base 0 in
-    byte (mod_bits d lor (field lsl 3) lor low Rsp);
-    byte ((scaled lsl 6) lor (low index lsl 3) lor low base);
+    byte (mod_bits d lor (field lsl 3) lor rm_index_byte);
+    byte ((scaled lsl 6) lor (low index lsl 3) lor hardware_low base);
     displaced d
   in
-  let byte_register_prefix ~r ~x ~base reg = if r lor x lor base <> 0 || low reg >= low Rsp then byte (rex ~w:0 ~r ~x ~base) in
+  let byte_register_prefix ~r ~x ~base reg = if r lor x lor base <> 0 || low reg >= first_rex_byte_register then byte (rex ~w:0 ~r ~x ~base) in
   let slot_displacement (Slot s) = -8 * (s + 1) in
   let frame_operand op reg s =
     wide ~r:(high reg) ~x:0 ~base:0;
     byte op;
-    based (low reg) Rbp (slot_displacement s)
+    based (low reg) Frame_pointer (slot_displacement s)
   in
   let xmm_frame_operand op x s =
     byte 0xf2;
     byte 0x0f;
     byte op;
-    based (xmm x) Rbp (slot_displacement s)
+    based (xmm x) Frame_pointer (slot_displacement s)
   in
   let limb op reg index =
     wide ~r:(high reg) ~x:(high index) ~base:0;
     byte op;
-    based_indexed (low reg) Rsp index (scale Eight)
+    based_indexed (low reg) Stack_pointer index (scale Eight)
   in
   let rip_relative op reg place =
     wide ~r:(high reg) ~x:0 ~base:0;
@@ -1453,13 +1499,13 @@ let rec instruction reach (i : machine) =
   let stack_relative op reg disp =
     wide ~r:(high reg) ~x:0 ~base:0;
     byte op;
-    based (low reg) Rsp disp
+    based (low reg) Stack_pointer disp
   in
   let addressed op reg memory =
     let header base field_at =
       wide ~r:(high reg) ~x:0 ~base:(high base);
       byte op;
-      based (low reg) base field_at
+      based (low reg) (General base) field_at
     in
     match memory with
     | Length_at base -> header base length_at
@@ -1474,10 +1520,10 @@ let rec instruction reach (i : machine) =
   let element_operand field address w =
     match address with
     | Indexed { elements = base; index = By_register index } ->
-        based_indexed field base index (scale w);
+        based_indexed field (General base) index (scale w);
         No_patch
     | Indexed { elements = base; index = By_constant k } ->
-        based field base (Element_constant.displacement k (width_bytes w));
+        based field (General base) (Element_constant.displacement k (width_bytes w));
         No_patch
     | Static { array; at } ->
         byte (0x05 lor (field lsl 3));
@@ -1620,19 +1666,19 @@ let rec instruction reach (i : machine) =
         sized_immediate ~short:0x6b ~long:0x69 ~field:(low reg) ~rm:(low reg) n;
         No_patch
     | Add_imm (reg, n) ->
-        immediate 0 reg n;
+        immediate 0 (General reg) n;
         No_patch
     | Sub_imm (reg, n) ->
-        immediate 5 reg n;
+        immediate 5 (General reg) n;
         No_patch
     | And_imm (reg, n) ->
-        immediate 4 reg n;
+        immediate 4 (General reg) n;
         No_patch
     | Cmp (x, y) ->
         register_pair wide 0x39 x y;
         No_patch
     | Cmp_imm (reg, n) ->
-        immediate 7 reg n;
+        immediate 7 (General reg) n;
         No_patch
     | Test (x, y) ->
         register_pair wide 0x85 x y;
@@ -1773,17 +1819,34 @@ let rec instruction reach (i : machine) =
         narrow ~r:(high reg) ~x:0 ~base:(high base);
         byte 0x0f;
         byte 0xb6;
-        based (low reg) base disp;
+        based (low reg) (General base) disp;
         No_patch
     | Store_byte (base, disp, reg) ->
         byte_register_prefix ~r:(high reg) ~x:0 ~base:(high base) reg;
         byte 0x88;
-        based (low reg) base disp;
+        based (low reg) (General base) disp;
         No_patch
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
         byte 0xe8;
         relative (Callee callee)
+    | Grow_stack n ->
+        immediate 5 Stack_pointer (Stack_bytes.imm n);
+        No_patch
+    | Shrink_stack n ->
+        immediate 0 Stack_pointer (Stack_bytes.imm n);
+        No_patch
+    | Enter_frame n ->
+        byte (0x50 lor hardware_low Frame_pointer);
+        frame_from_stack_pointer (Stack_bytes.imm n);
+        No_patch
+    | Enter_main_frame n ->
+        frame_from_stack_pointer (Stack_bytes.imm n);
+        No_patch
+    | Leave_frame ->
+        stack_pointer_from_frame ();
+        byte (0x58 lor hardware_low Frame_pointer);
+        No_patch
     | Here _ -> No_patch
     | Ret ->
         byte 0xc3;
@@ -1829,25 +1892,34 @@ let rec nops n =
 type flow = Sets_fusible_flags | Transfers | Falls_through
 
 let flow = function
-  | Cmp _ | Cmp_imm _ | Cmp_memory _ | Test _ | Add _ | Sub _ | And _ | Add_imm _ | Sub_imm _ | And_imm _ | Add32 _ | Sub32 _ | Inc _ | Dec _ -> Sets_fusible_flags
+  | Cmp _ | Cmp_imm _ | Cmp_memory _ | Test _ | Add _ | Sub _ | And _ | Add_imm _ | Sub_imm _ | And_imm _ | Add32 _ | Sub32 _ | Inc _ | Dec _ | Grow_stack _ | Shrink_stack _ | Enter_frame _
+  | Enter_main_frame _ ->
+      Sets_fusible_flags
   | Jump _ | Jump_equality _ | Trap_if _ | Call _ | Ret -> Transfers
   | Here _ | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Imul _ | Imul_imm _ | Cmov _ | Mul32 _ | Zero _ | Neg _ | Cqo
   | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _
   | Load_memory _ | Store_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Syscall | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _
   | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | Store_stack _ | Load_limb _ | Store_limb _
-  | Load_byte _ | Store_byte _ ->
+  | Load_byte _ | Store_byte _ | Leave_frame ->
       Falls_through
 
-type encoded = { label : label option; flow : flow; bytes : string; patch : patch }
+type encoded = { labels : label list; flow : flow; bytes : string; patch : patch }
 
-let encoded reach i =
+let labelled machines =
+  let rec marked held = function
+    | [] -> if held = [] then [] else invalid_arg "encode: a label ends its block, marking no instruction"
+    | i :: rest -> ( match here i with Some l -> marked (l :: held) rest | None -> (List.rev held, i) :: marked [] rest)
+  in
+  marked [] machines
+
+let encoded reach (labels, i) =
   let bytes, patch = instruction reach i in
-  { label = here i; flow = flow i; bytes; patch }
+  { labels; flow = flow i; bytes; patch }
 
 let fits_rel8 d = Option.is_some (Imm32.signed_byte (imm d))
 type piece = Instruction of encoded | Padding of string
 
-let piece_bytes = function Instruction { bytes; label = _; flow = _; patch = _ } | Padding bytes -> bytes
+let piece_bytes = function Instruction { bytes; labels = _; flow = _; patch = _ } | Padding bytes -> bytes
 let transfers i = match i.flow with Transfers -> true | Sets_fusible_flags | Falls_through -> false
 let sets_fusible_flags i = match i.flow with Sets_fusible_flags -> true | Transfers | Falls_through -> false
 
@@ -1866,14 +1938,14 @@ type loop = { top : int; last : int }
 type placed_block = { block_end : int; pieces : piece list; loop_spans : (int * int) list; ends : int array }
 
 let loops_of units =
-  let labels = Hashtbl.create 16 and closed = Hashtbl.create 16 in
+  let label_units = Hashtbl.create 16 and closed = Hashtbl.create 16 in
   Array.iteri
     (fun k u ->
       List.iter
-        (fun { label; patch; flow = _; bytes = _ } ->
-          Option.iter (fun l -> Hashtbl.replace labels l k) label;
+        (fun { labels; patch; flow = _; bytes = _ } ->
+          List.iter (fun l -> Hashtbl.replace label_units l k) labels;
           match patch with
-          | Rel32 (Inner l) | Rel8 l -> Option.iter (fun top -> Hashtbl.replace closed top k) (Hashtbl.find_opt labels l)
+          | Rel32 (Inner l) | Rel8 l -> Option.iter (fun top -> Hashtbl.replace closed top k) (Hashtbl.find_opt label_units l)
           | Rel32 (Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) | No_patch -> ())
         (unit_instructions u))
     units;
@@ -1891,10 +1963,12 @@ let jumps_off_lines code_at blocks =
         let rest = jump_units last (offset + unit_length units.(k)) (k + 1) in
         if unit_transfers units.(k) then (offset, unit_length units.(k)) :: rest else rest
     in
+    let own_padding at k = if unit_transfers units.(k) && in_loop k then Erratum.padding ~at:(code_at + at) (unit_length units.(k)) else 0 in
     let padding at k =
       match List.find_opt (fun loop -> loop.top = k) loops with
-      | Some loop when innermost loop -> Option.value ~default:0 (Erratum.shift ~top:(code_at + at) (jump_units loop.last 0 k))
-      | Some _ | None -> if unit_transfers units.(k) && in_loop k then Erratum.padding ~at:(code_at + at) (unit_length units.(k)) else 0
+      | Some loop when innermost loop -> (
+          match Erratum.shift ~top:(code_at + at) (jump_units loop.last 0 k) with Some s -> s | None -> own_padding at k)
+      | Some _ | None -> own_padding at k
     in
     let starts = Array.make (Array.length units) 0 in
     let ends = ref [] in
@@ -1917,13 +1991,13 @@ let jumps_off_lines code_at blocks =
     { block_end = at; pieces; loop_spans = List.map (fun { top; last } -> (starts.(top), starts.(last) + unit_length units.(last))) loops; ends = Array.of_list (List.rev !ends) }
   in
   let block_settled at machines =
-    let machines = Array.of_list machines in
+    let machines = Array.of_list (labelled machines) in
     let as_short = Array.map (encoded Short) machines and as_near = Array.map (encoded Near) machines in
     let rec settled reaches =
       let chosen = Array.mapi (fun k reach -> match reach with Short -> as_short.(k) | Near -> as_near.(k)) reaches in
       let placed = block_placed at (Array.to_list chosen) in
       let label_at = Hashtbl.create 16 in
-      Array.iteri (fun k { label; flow = _; bytes = _; patch = _ } -> Option.iter (fun l -> Hashtbl.replace label_at l placed.ends.(k)) label) chosen;
+      Array.iteri (fun k { labels; bytes; flow = _; patch = _ } -> List.iter (fun l -> Hashtbl.replace label_at l (placed.ends.(k) - String.length bytes)) labels) chosen;
       let in_reach k = match chosen.(k).patch with Rel8 l -> fits_rel8 (Hashtbl.find label_at l - placed.ends.(k)) | Rel32 _ | No_patch -> true in
       let next = Array.mapi (fun k reach -> if in_reach k then reach else Near) reaches in
       if next = reaches then placed else settled next
@@ -1977,7 +2051,7 @@ let encode { blocks; messages; globals; arrays } =
       ignore
         (List.fold_left
            (fun at piece ->
-             (match piece with Instruction { label; bytes = _; flow = _; patch = _ } -> Option.iter (fun l -> Hashtbl.replace labels l at) label | Padding _ -> ());
+             (match piece with Instruction { labels = marked; bytes = _; flow = _; patch = _ } -> List.iter (fun l -> Hashtbl.replace labels l at) marked | Padding _ -> ());
              at + String.length (piece_bytes piece))
            (Buffer.length code) pieces);
       let rec locate = function
@@ -1990,11 +2064,11 @@ let encode { blocks; messages; globals; arrays } =
       in
       List.iter
         (function
-          | Padding bytes | Instruction { patch = No_patch; bytes; label = _; flow = _ } -> Buffer.add_string code bytes
-          | Instruction { patch = Rel32 place; bytes; label = _; flow = _ } ->
+          | Padding bytes | Instruction { patch = No_patch; bytes; labels = _; flow = _ } -> Buffer.add_string code bytes
+          | Instruction { patch = Rel32 place; bytes; labels = _; flow = _ } ->
               Buffer.add_string code (String.sub bytes 0 (String.length bytes - 4));
               Buffer.add_int32_le code (Int32.of_int (locate place - (Buffer.length code + 4)))
-          | Instruction { patch = Rel8 label; bytes; label = _; flow = _ } ->
+          | Instruction { patch = Rel8 label; bytes; labels = _; flow = _ } ->
               Buffer.add_string code (String.sub bytes 0 (String.length bytes - 1));
               let d = locate (Inner label) - (Buffer.length code + 1) in
               if not (fits_rel8 d) then invalid_arg "encode: a short jump out of reach";

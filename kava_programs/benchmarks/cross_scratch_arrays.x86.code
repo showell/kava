@@ -1,4 +1,4 @@
-sha256 8bad35e2949ba999f75849872667f0a763ed27b578bf029cf0d1c80429e32fa0, every byte of the executable; objdump reads its messages as instructions too
+sha256 20d25b3f3611553449221fa2dc3780120280982213aa17414ce00eb9fc6fe2d5, every byte of the executable; objdump reads its messages as instructions too
   4000b0:	mov    rbp,rsp
   4000b3:	sub    rsp,0x8
   4000b7:	xor    ebx,ebx
@@ -94,7 +94,7 @@ sha256 8bad35e2949ba999f75849872667f0a763ed27b578bf029cf0d1c80429e32fa0, every b
   4002ac:	mov    rdx,r9
   4002af:	call   0x40076d
   4002b4:	inc    r8
-  4002b7:	jmp    0x40023e
+  4002b7:	jmp    0x400240
   4002b9:	mov    eax,0x0
   4002be:	movq   xmm2,rax
   4002c3:	movsd  QWORD PTR [rbp-0x8],xmm2
@@ -697,7 +697,7 @@ sha256 8bad35e2949ba999f75849872667f0a763ed27b578bf029cf0d1c80429e32fa0, every b
   400c05:	xor    esi,esi
   400c07:	mov    rax,QWORD PTR [rsp+0x620]
   400c0f:	cmp    rdi,rax
-  400c12:	jae    0x400c3c
+  400c12:	jae    0x400c40
   400c14:	mov    rax,QWORD PTR [rsp+rdi*8]
   400c18:	mov    rcx,QWORD PTR [rsp+0x628]
   400c20:	mul    rcx
