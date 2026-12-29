@@ -614,6 +614,7 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
       let i = integer s index in
       puts s [ Cmp_memory (i, Length_at (header s found)); Trap_if (Above_or_equal, Vocabulary.Index_out_of_bounds) ];
       alias s (Lower.Bounded.index defined) i
+  | Lower.Known_in_bounds index -> alias s (Lower.Bounded.index defined) (integer s index)
   | Lower.Element_at { elements = found; at } -> (
       let e = elements s found in
       let index = bounded s at in

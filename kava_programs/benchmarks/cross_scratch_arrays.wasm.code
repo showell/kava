@@ -35,420 +35,376 @@
   (local $10 i64)
   (local $11 i64)
   (local $12 i64)
-  (local $13 i64)
-  (block $block3
-   (block $block2
-    (block $block1
-     (block $block
-      (global.set $global$1
-       (i64.const 40)
+  (block $block2
+   (block $block1
+    (block $block
+     (global.set $global$1
+      (i64.const 40)
+     )
+     (global.set $global$2
+      (i64.const 1000)
+     )
+     (global.set $global$3
+      (i64.const 3)
+     )
+     (global.set $global$4
+      (i64.const 4517329193108106637)
+     )
+     (global.set $global$5
+      (i64.const 4696837146684686336)
+     )
+     (global.set $global$6
+      (i64.const 17)
+     )
+     (global.set $global$7
+      (i64.const 4625196817309499392)
+     )
+     (global.set $global$8
+      (i64.const 4602678819172646912)
+     )
+     (i64.store
+      (i32.wrap_i64
+       (i64.const 296)
       )
-      (global.set $global$2
-       (i64.const 1000)
+      (i64.const 0)
+     )
+     (i64.store offset=8
+      (i32.wrap_i64
+       (i64.const 296)
       )
-      (global.set $global$3
-       (i64.const 3)
+      (i64.const 1)
+     )
+     (i64.store offset=16
+      (i32.wrap_i64
+       (i64.const 296)
       )
-      (global.set $global$4
-       (i64.const 4517329193108106637)
+      (i64.add
+       (i64.const 296)
+       (i64.const 24)
       )
-      (global.set $global$5
-       (i64.const 4696837146684686336)
+     )
+     (i64.store
+      (i32.wrap_i64
+       (i64.const 328)
       )
-      (global.set $global$6
-       (i64.const 17)
+      (i64.const 3)
+     )
+     (i64.store offset=8
+      (i32.wrap_i64
+       (i64.const 328)
       )
-      (global.set $global$7
-       (i64.const 4625196817309499392)
+      (i64.const 3)
+     )
+     (i64.store offset=16
+      (i32.wrap_i64
+       (i64.const 328)
       )
-      (global.set $global$8
-       (i64.const 4602678819172646912)
+      (i64.add
+       (i64.const 328)
+       (i64.const 24)
       )
-      (i64.store
+     )
+     (i64.store
+      (i32.add
        (i32.wrap_i64
-        (i64.const 296)
-       )
-       (i64.const 0)
-      )
-      (i64.store offset=8
-       (i32.wrap_i64
-        (i64.const 296)
-       )
-       (i64.const 1)
-      )
-      (i64.store offset=16
-       (i32.wrap_i64
-        (i64.const 296)
-       )
-       (i64.add
-        (i64.const 296)
-        (i64.const 24)
-       )
-      )
-      (i64.store
-       (i32.wrap_i64
-        (i64.const 328)
-       )
-       (i64.const 3)
-      )
-      (i64.store offset=8
-       (i32.wrap_i64
-        (i64.const 328)
-       )
-       (i64.const 3)
-      )
-      (i64.store offset=16
-       (i32.wrap_i64
-        (i64.const 328)
-       )
-       (i64.add
-        (i64.const 328)
-        (i64.const 24)
-       )
-      )
-      (i64.store
-       (i32.add
-        (i32.wrap_i64
-         (i64.load offset=16
-          (i32.wrap_i64
-           (i64.const 328)
-          )
-         )
-        )
-        (i32.mul
+        (i64.load offset=16
          (i32.wrap_i64
-          (i64.const 0)
+          (i64.const 328)
          )
-         (i32.const 8)
         )
        )
-       (i64.const 4603579539098121011)
-      )
-      (i64.store
-       (i32.add
+       (i32.mul
         (i32.wrap_i64
-         (i64.load offset=16
-          (i32.wrap_i64
-           (i64.const 328)
-          )
-         )
+         (i64.const 0)
         )
-        (i32.mul
-         (i32.wrap_i64
-          (i64.const 1)
-         )
-         (i32.const 8)
-        )
+        (i32.const 8)
        )
-       (i64.const 0)
       )
-      (i64.store
-       (i32.add
-        (i32.wrap_i64
-         (i64.load offset=16
-          (i32.wrap_i64
-           (i64.const 328)
-          )
-         )
-        )
-        (i32.mul
-         (i32.wrap_i64
-          (i64.const 2)
-         )
-         (i32.const 8)
-        )
-       )
-       (i64.const 4605380978949069210)
-      )
-      (i64.store
+      (i64.const 4603579539098121011)
+     )
+     (i64.store
+      (i32.add
        (i32.wrap_i64
-        (i64.const 376)
+        (i64.load offset=16
+         (i32.wrap_i64
+          (i64.const 328)
+         )
+        )
        )
-       (i64.const 3)
+       (i32.mul
+        (i32.wrap_i64
+         (i64.const 1)
+        )
+        (i32.const 8)
+       )
       )
-      (i64.store offset=8
+      (i64.const 0)
+     )
+     (i64.store
+      (i32.add
        (i32.wrap_i64
-        (i64.const 376)
+        (i64.load offset=16
+         (i32.wrap_i64
+          (i64.const 328)
+         )
+        )
        )
-       (i64.const 3)
+       (i32.mul
+        (i32.wrap_i64
+         (i64.const 2)
+        )
+        (i32.const 8)
+       )
       )
-      (i64.store offset=16
+      (i64.const 4605380978949069210)
+     )
+     (i64.store
+      (i32.wrap_i64
+       (i64.const 376)
+      )
+      (i64.const 3)
+     )
+     (i64.store offset=8
+      (i32.wrap_i64
+       (i64.const 376)
+      )
+      (i64.const 3)
+     )
+     (i64.store offset=16
+      (i32.wrap_i64
+       (i64.const 376)
+      )
+      (i64.add
+       (i64.const 376)
+       (i64.const 24)
+      )
+     )
+     (i64.store
+      (i32.add
        (i32.wrap_i64
-        (i64.const 376)
-       )
-       (i64.add
-        (i64.const 376)
-        (i64.const 24)
-       )
-      )
-      (i64.store
-       (i32.add
-        (i32.wrap_i64
-         (i64.load offset=16
-          (i32.wrap_i64
-           (i64.const 376)
-          )
-         )
-        )
-        (i32.mul
+        (i64.load offset=16
          (i32.wrap_i64
-          (i64.const 0)
+          (i64.const 376)
          )
-         (i32.const 8)
         )
        )
-       (i64.const 0)
-      )
-      (i64.store
-       (i32.add
+       (i32.mul
         (i32.wrap_i64
-         (i64.load offset=16
-          (i32.wrap_i64
-           (i64.const 376)
-          )
-         )
+         (i64.const 0)
         )
-        (i32.mul
+        (i32.const 8)
+       )
+      )
+      (i64.const 0)
+     )
+     (i64.store
+      (i32.add
+       (i32.wrap_i64
+        (i64.load offset=16
          (i32.wrap_i64
-          (i64.const 1)
+          (i64.const 376)
          )
-         (i32.const 8)
         )
        )
-       (i64.const 0)
-      )
-      (i64.store
-       (i32.add
+       (i32.mul
         (i32.wrap_i64
-         (i64.load offset=16
-          (i32.wrap_i64
-           (i64.const 376)
-          )
-         )
+         (i64.const 1)
         )
-        (i32.mul
+        (i32.const 8)
+       )
+      )
+      (i64.const 0)
+     )
+     (i64.store
+      (i32.add
+       (i32.wrap_i64
+        (i64.load offset=16
          (i32.wrap_i64
-          (i64.const 2)
-         )
-         (i32.const 8)
-        )
-       )
-       (i64.const 0)
-      )
-      (local.set $0
-       (i64.mul
-        (i64.const 1000)
-        (i64.const 3)
-       )
-      )
-      (br_if $block
-       (if (result i32)
-        (i64.eq
-         (i64.const 3)
-         (i64.const -1)
-        )
-        (then
-         (i64.eq
-          (i64.const 1000)
-          (i64.const -9223372036854775808)
+          (i64.const 376)
          )
         )
-        (else
-         (if (result i32)
-          (i64.eqz
-           (i64.const 3)
+       )
+       (i32.mul
+        (i32.wrap_i64
+         (i64.const 2)
+        )
+        (i32.const 8)
+       )
+      )
+      (i64.const 0)
+     )
+     (local.set $0
+      (i64.const 0)
+     )
+     (loop $label
+      (if
+       (i64.lt_s
+        (local.get $0)
+        (i64.const 3000)
+       )
+       (then
+        (br_if $block
+         (i64.eqz
+          (i64.const 17)
+         )
+        )
+        (local.set $1
+         (if (result i64)
+          (i64.eq
+           (i64.const 17)
+           (i64.const -1)
           )
           (then
-           (i32.const 0)
+           (i64.const 0)
           )
           (else
-           (i64.ne
-            (i64.div_s
-             (local.get $0)
-             (i64.const 3)
-            )
-            (i64.const 1000)
-           )
-          )
-         )
-        )
-       )
-      )
-      (local.set $1
-       (i64.const 0)
-      )
-      (loop $label
-       (if
-        (i64.lt_s
-         (local.get $1)
-         (local.get $0)
-        )
-        (then
-         (br_if $block1
-          (i64.eqz
-           (i64.const 17)
-          )
-         )
-         (local.set $2
-          (if (result i64)
-           (i64.eq
+           (i64.rem_s
+            (local.get $0)
             (i64.const 17)
-            (i64.const -1)
-           )
-           (then
-            (i64.const 0)
-           )
-           (else
-            (i64.rem_s
-             (local.get $1)
-             (i64.const 17)
-            )
            )
           )
          )
-         (local.set $3
-          (i64.reinterpret_f64
-           (f64.convert_i64_s
+        )
+        (local.set $2
+         (i64.reinterpret_f64
+          (f64.convert_i64_s
+           (local.get $1)
+          )
+         )
+        )
+        (local.set $3
+         (i64.reinterpret_f64
+          (f64.div
+           (f64.reinterpret_i64
             (local.get $2)
            )
-          )
-         )
-         (local.set $4
-          (i64.reinterpret_f64
-           (f64.div
-            (f64.reinterpret_i64
-             (local.get $3)
-            )
-            (f64.reinterpret_i64
-             (i64.const 4625196817309499392)
-            )
+           (f64.reinterpret_i64
+            (i64.const 4625196817309499392)
            )
           )
          )
-         (local.set $5
-          (i64.reinterpret_f64
-           (f64.sub
-            (f64.reinterpret_i64
-             (local.get $4)
-            )
-            (f64.reinterpret_i64
-             (i64.const 4602678819172646912)
-            )
+        )
+        (local.set $4
+         (i64.reinterpret_f64
+          (f64.sub
+           (f64.reinterpret_i64
+            (local.get $3)
+           )
+           (f64.reinterpret_i64
+            (i64.const 4602678819172646912)
            )
           )
          )
-         (call $19
-          (local.get $5)
-          (i64.const 296)
-         )
-         (local.set $1
-          (i64.add
-           (local.get $1)
-           (i64.const 1)
-          )
-         )
-         (br $label)
         )
+        (call $19
+         (local.get $4)
+         (i64.const 296)
+        )
+        (local.set $0
+         (i64.add
+          (local.get $0)
+          (i64.const 1)
+         )
+        )
+        (br $label)
        )
       )
-      (local.set $6
-       (i64.const 0)
-      )
-      (local.set $7
-       (i64.const 0)
-      )
-      (loop $label1
-       (if
-        (i64.lt_s
-         (local.get $7)
-         (i64.const 40)
-        )
-        (then
-         (local.set $8
-          (local.get $6)
-         )
-         (local.set $9
-          (call $20)
-         )
-         (local.set $10
-          (i64.reinterpret_f64
-           (f64.add
-            (f64.reinterpret_i64
-             (local.get $8)
-            )
-            (f64.reinterpret_i64
-             (local.get $9)
-            )
-           )
-          )
-         )
-         (local.set $6
-          (local.get $10)
-         )
-         (local.set $7
-          (i64.add
-           (local.get $7)
-           (i64.const 1)
-          )
-         )
-         (br $label1)
-        )
-       )
-      )
-      (local.set $11
-       (local.get $6)
-      )
-      (local.set $12
-       (i64.reinterpret_f64
-        (f64.mul
-         (f64.reinterpret_i64
-          (local.get $11)
-         )
-         (f64.reinterpret_i64
-          (i64.const 4696837146684686336)
-         )
-        )
-       )
-      )
-      (local.set $13
-       (local.get $12)
-      )
-      (br_if $block2
-       (i32.eqz
-        (i32.and
-         (f64.ge
-          (f64.reinterpret_i64
-           (local.get $13)
-          )
-          (f64.reinterpret_i64
-           (i64.const -4332462841530417152)
-          )
-         )
-         (f64.lt
-          (f64.reinterpret_i64
-           (local.get $13)
-          )
-          (f64.reinterpret_i64
-           (i64.const 4890909195324358656)
-          )
-         )
-        )
-       )
-      )
-      (local.set $13
-       (i64.trunc_f64_s
-        (f64.reinterpret_i64
-         (local.get $13)
-        )
-       )
-      )
-      (call $1
-       (local.get $13)
-      )
-      (br $block3)
      )
-     (call $11)
-     (unreachable)
+     (local.set $5
+      (i64.const 0)
+     )
+     (local.set $6
+      (i64.const 0)
+     )
+     (loop $label1
+      (if
+       (i64.lt_s
+        (local.get $6)
+        (i64.const 40)
+       )
+       (then
+        (local.set $7
+         (local.get $5)
+        )
+        (local.set $8
+         (call $20)
+        )
+        (local.set $9
+         (i64.reinterpret_f64
+          (f64.add
+           (f64.reinterpret_i64
+            (local.get $7)
+           )
+           (f64.reinterpret_i64
+            (local.get $8)
+           )
+          )
+         )
+        )
+        (local.set $5
+         (local.get $9)
+        )
+        (local.set $6
+         (i64.add
+          (local.get $6)
+          (i64.const 1)
+         )
+        )
+        (br $label1)
+       )
+      )
+     )
+     (local.set $10
+      (local.get $5)
+     )
+     (local.set $11
+      (i64.reinterpret_f64
+       (f64.mul
+        (f64.reinterpret_i64
+         (local.get $10)
+        )
+        (f64.reinterpret_i64
+         (i64.const 4696837146684686336)
+        )
+       )
+      )
+     )
+     (local.set $12
+      (local.get $11)
+     )
+     (br_if $block1
+      (i32.eqz
+       (i32.and
+        (f64.ge
+         (f64.reinterpret_i64
+          (local.get $12)
+         )
+         (f64.reinterpret_i64
+          (i64.const -4332462841530417152)
+         )
+        )
+        (f64.lt
+         (f64.reinterpret_i64
+          (local.get $12)
+         )
+         (f64.reinterpret_i64
+          (i64.const 4890909195324358656)
+         )
+        )
+       )
+      )
+     )
+     (local.set $12
+      (i64.trunc_f64_s
+       (f64.reinterpret_i64
+        (local.get $12)
+       )
+      )
+     )
+     (call $1
+      (local.get $12)
+     )
+     (br $block2)
     )
     (call $12)
     (unreachable)
@@ -1594,12 +1550,6 @@
   (local $38 i64)
   (local $39 i64)
   (local $40 i64)
-  (local $41 i64)
-  (local $42 i64)
-  (local $43 i64)
-  (local $44 i64)
-  (local $45 i64)
-  (local $46 i64)
   (local $scratch i64)
   (block $block3
    (block $block2
@@ -1741,62 +1691,31 @@
           )
          )
          (local.set $8
-          (i64.add
-           (i64.const 0)
-           (i64.const 2)
-          )
-         )
-         (br_if $block1
-          (i64.lt_s
-           (i64.and
-            (i64.xor
-             (i64.const 0)
-             (local.get $8)
-            )
-            (i64.xor
-             (i64.const 2)
-             (local.get $8)
-            )
-           )
-           (i64.const 0)
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (local.get $8)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 328)
-            )
-           )
-          )
-         )
-         (local.set $9
           (i64.load
            (i32.add
             (local.get $2)
             (i32.mul
              (i32.wrap_i64
-              (local.get $8)
+              (i64.const 2)
              )
              (i32.const 8)
             )
            )
           )
          )
-         (local.set $10
+         (local.set $9
           (i64.reinterpret_f64
            (f64.mul
             (f64.reinterpret_i64
              (local.get $7)
             )
             (f64.reinterpret_i64
-             (local.get $9)
+             (local.get $8)
             )
            )
           )
          )
-         (local.set $11
+         (local.set $10
           (i64.add
            (local.get $5)
            (i64.const 2)
@@ -1807,11 +1726,11 @@
            (i64.and
             (i64.xor
              (local.get $5)
-             (local.get $11)
+             (local.get $10)
             )
             (i64.xor
              (i64.const 2)
-             (local.get $11)
+             (local.get $10)
             )
            )
            (i64.const 0)
@@ -1819,7 +1738,7 @@
          )
          (br_if $block2
           (i64.ge_u
-           (local.get $11)
+           (local.get $10)
            (i64.load
             (i32.wrap_i64
              (i64.const 296)
@@ -1827,13 +1746,26 @@
            )
           )
          )
-         (local.set $12
+         (local.set $11
           (i64.load
            (i32.add
             (local.get $1)
             (i32.mul
              (i32.wrap_i64
-              (local.get $11)
+              (local.get $10)
+             )
+             (i32.const 8)
+            )
+           )
+          )
+         )
+         (local.set $12
+          (i64.load
+           (i32.add
+            (local.get $2)
+            (i32.mul
+             (i32.wrap_i64
+              (i64.const 1)
              )
              (i32.const 8)
             )
@@ -1841,79 +1773,25 @@
           )
          )
          (local.set $13
-          (i64.add
-           (i64.const 0)
-           (i64.const 1)
-          )
-         )
-         (br_if $block1
-          (i64.lt_s
-           (i64.and
-            (i64.xor
-             (i64.const 0)
-             (local.get $13)
+          (i64.reinterpret_f64
+           (f64.mul
+            (f64.reinterpret_i64
+             (local.get $11)
             )
-            (i64.xor
-             (i64.const 1)
-             (local.get $13)
-            )
-           )
-           (i64.const 0)
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (local.get $13)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 328)
+            (f64.reinterpret_i64
+             (local.get $12)
             )
            )
           )
          )
          (local.set $14
-          (i64.load
-           (i32.add
-            (local.get $2)
-            (i32.mul
-             (i32.wrap_i64
-              (local.get $13)
-             )
-             (i32.const 8)
-            )
-           )
-          )
-         )
-         (local.set $15
-          (i64.reinterpret_f64
-           (f64.mul
-            (f64.reinterpret_i64
-             (local.get $12)
-            )
-            (f64.reinterpret_i64
-             (local.get $14)
-            )
-           )
-          )
-         )
-         (local.set $16
           (i64.reinterpret_f64
            (f64.sub
             (f64.reinterpret_i64
-             (local.get $10)
+             (local.get $9)
             )
             (f64.reinterpret_i64
-             (local.get $15)
-            )
-           )
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (i64.const 0)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 376)
+             (local.get $13)
             )
            )
           )
@@ -1928,15 +1806,9 @@
             (i32.const 8)
            )
           )
-          (local.get $16)
+          (local.get $14)
          )
-         (local.set $17
-          (i64.add
-           (i64.const 0)
-           (i64.const 1)
-          )
-         )
-         (local.set $18
+         (local.set $15
           (i64.add
            (local.get $5)
            (i64.const 2)
@@ -1947,11 +1819,11 @@
            (i64.and
             (i64.xor
              (local.get $5)
-             (local.get $18)
+             (local.get $15)
             )
             (i64.xor
              (i64.const 2)
-             (local.get $18)
+             (local.get $15)
             )
            )
            (i64.const 0)
@@ -1959,7 +1831,55 @@
          )
          (br_if $block2
           (i64.ge_u
-           (local.get $18)
+           (local.get $15)
+           (i64.load
+            (i32.wrap_i64
+             (i64.const 296)
+            )
+           )
+          )
+         )
+         (local.set $16
+          (i64.load
+           (i32.add
+            (local.get $1)
+            (i32.mul
+             (i32.wrap_i64
+              (local.get $15)
+             )
+             (i32.const 8)
+            )
+           )
+          )
+         )
+         (local.set $17
+          (i64.load
+           (i32.add
+            (local.get $2)
+            (i32.mul
+             (i32.wrap_i64
+              (i64.const 0)
+             )
+             (i32.const 8)
+            )
+           )
+          )
+         )
+         (local.set $18
+          (i64.reinterpret_f64
+           (f64.mul
+            (f64.reinterpret_i64
+             (local.get $16)
+            )
+            (f64.reinterpret_i64
+             (local.get $17)
+            )
+           )
+          )
+         )
+         (br_if $block2
+          (i64.ge_u
+           (local.get $5)
            (i64.load
             (i32.wrap_i64
              (i64.const 296)
@@ -1973,19 +1893,9 @@
             (local.get $1)
             (i32.mul
              (i32.wrap_i64
-              (local.get $18)
+              (local.get $5)
              )
              (i32.const 8)
-            )
-           )
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (i64.const 0)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 328)
             )
            )
           )
@@ -1996,7 +1906,7 @@
             (local.get $2)
             (i32.mul
              (i32.wrap_i64
-              (i64.const 0)
+              (i64.const 2)
              )
              (i32.const 8)
             )
@@ -2015,6 +1925,30 @@
            )
           )
          )
+         (local.set $22
+          (i64.reinterpret_f64
+           (f64.sub
+            (f64.reinterpret_i64
+             (local.get $18)
+            )
+            (f64.reinterpret_i64
+             (local.get $21)
+            )
+           )
+          )
+         )
+         (i64.store
+          (i32.add
+           (local.get $0)
+           (i32.mul
+            (i32.wrap_i64
+             (i64.const 1)
+            )
+            (i32.const 8)
+           )
+          )
+          (local.get $22)
+         )
          (br_if $block2
           (i64.ge_u
            (local.get $5)
@@ -2025,7 +1959,7 @@
            )
           )
          )
-         (local.set $22
+         (local.set $23
           (i64.load
            (i32.add
             (local.get $1)
@@ -2034,22 +1968,6 @@
               (local.get $5)
              )
              (i32.const 8)
-            )
-           )
-          )
-         )
-         (local.set $23
-          (i64.add
-           (i64.const 0)
-           (i64.const 2)
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (local.get $23)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 328)
             )
            )
           )
@@ -2060,7 +1978,7 @@
             (local.get $2)
             (i32.mul
              (i32.wrap_i64
-              (local.get $23)
+              (i64.const 1)
              )
              (i32.const 8)
             )
@@ -2071,7 +1989,7 @@
           (i64.reinterpret_f64
            (f64.mul
             (f64.reinterpret_i64
-             (local.get $22)
+             (local.get $23)
             )
             (f64.reinterpret_i64
              (local.get $24)
@@ -2080,149 +1998,35 @@
           )
          )
          (local.set $26
-          (i64.reinterpret_f64
-           (f64.sub
-            (f64.reinterpret_i64
-             (local.get $21)
-            )
-            (f64.reinterpret_i64
-             (local.get $25)
-            )
-           )
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (local.get $17)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 376)
-            )
-           )
-          )
-         )
-         (i64.store
-          (i32.add
-           (local.get $0)
-           (i32.mul
-            (i32.wrap_i64
-             (local.get $17)
-            )
-            (i32.const 8)
-           )
-          )
-          (local.get $26)
-         )
-         (local.set $27
           (i64.add
-           (i64.const 0)
-           (i64.const 2)
+           (local.get $5)
+           (i64.const 1)
           )
          )
          (br_if $block2
           (i64.ge_u
-           (local.get $5)
+           (local.get $26)
            (i64.load
             (i32.wrap_i64
              (i64.const 296)
+            )
+           )
+          )
+         )
+         (local.set $27
+          (i64.load
+           (i32.add
+            (local.get $1)
+            (i32.mul
+             (i32.wrap_i64
+              (local.get $26)
+             )
+             (i32.const 8)
             )
            )
           )
          )
          (local.set $28
-          (i64.load
-           (i32.add
-            (local.get $1)
-            (i32.mul
-             (i32.wrap_i64
-              (local.get $5)
-             )
-             (i32.const 8)
-            )
-           )
-          )
-         )
-         (local.set $29
-          (i64.add
-           (i64.const 0)
-           (i64.const 1)
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (local.get $29)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 328)
-            )
-           )
-          )
-         )
-         (local.set $30
-          (i64.load
-           (i32.add
-            (local.get $2)
-            (i32.mul
-             (i32.wrap_i64
-              (local.get $29)
-             )
-             (i32.const 8)
-            )
-           )
-          )
-         )
-         (local.set $31
-          (i64.reinterpret_f64
-           (f64.mul
-            (f64.reinterpret_i64
-             (local.get $28)
-            )
-            (f64.reinterpret_i64
-             (local.get $30)
-            )
-           )
-          )
-         )
-         (local.set $32
-          (i64.add
-           (local.get $5)
-           (i64.const 1)
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (local.get $32)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 296)
-            )
-           )
-          )
-         )
-         (local.set $33
-          (i64.load
-           (i32.add
-            (local.get $1)
-            (i32.mul
-             (i32.wrap_i64
-              (local.get $32)
-             )
-             (i32.const 8)
-            )
-           )
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (i64.const 0)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 328)
-            )
-           )
-          )
-         )
-         (local.set $34
           (i64.load
            (i32.add
             (local.get $2)
@@ -2235,36 +2039,26 @@
            )
           )
          )
-         (local.set $35
+         (local.set $29
           (i64.reinterpret_f64
            (f64.mul
             (f64.reinterpret_i64
-             (local.get $33)
+             (local.get $27)
             )
             (f64.reinterpret_i64
-             (local.get $34)
+             (local.get $28)
             )
            )
           )
          )
-         (local.set $36
+         (local.set $30
           (i64.reinterpret_f64
            (f64.sub
             (f64.reinterpret_i64
-             (local.get $31)
+             (local.get $25)
             )
             (f64.reinterpret_i64
-             (local.get $35)
-            )
-           )
-          )
-         )
-         (br_if $block2
-          (i64.ge_u
-           (local.get $27)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 376)
+             (local.get $29)
             )
            )
           )
@@ -2274,27 +2068,17 @@
            (local.get $0)
            (i32.mul
             (i32.wrap_i64
-             (local.get $27)
+             (i64.const 2)
             )
             (i32.const 8)
            )
           )
-          (local.get $36)
+          (local.get $30)
          )
-         (local.set $37
+         (local.set $31
           (local.get $3)
          )
-         (br_if $block2
-          (i64.ge_u
-           (i64.const 0)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 376)
-            )
-           )
-          )
-         )
-         (local.set $38
+         (local.set $32
           (i64.load
            (i32.add
             (local.get $0)
@@ -2307,29 +2091,19 @@
            )
           )
          )
-         (local.set $39
+         (local.set $33
           (i64.reinterpret_f64
            (f64.add
             (f64.reinterpret_i64
-             (local.get $37)
+             (local.get $31)
             )
             (f64.reinterpret_i64
-             (local.get $38)
+             (local.get $32)
             )
            )
           )
          )
-         (br_if $block2
-          (i64.ge_u
-           (i64.const 1)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 376)
-            )
-           )
-          )
-         )
-         (local.set $40
+         (local.set $34
           (i64.load
            (i32.add
             (local.get $0)
@@ -2342,29 +2116,19 @@
            )
           )
          )
-         (local.set $41
+         (local.set $35
           (i64.reinterpret_f64
            (f64.add
             (f64.reinterpret_i64
-             (local.get $39)
+             (local.get $33)
             )
             (f64.reinterpret_i64
-             (local.get $40)
+             (local.get $34)
             )
            )
           )
          )
-         (br_if $block2
-          (i64.ge_u
-           (i64.const 2)
-           (i64.load
-            (i32.wrap_i64
-             (i64.const 376)
-            )
-           )
-          )
-         )
-         (local.set $42
+         (local.set $36
           (i64.load
            (i32.add
             (local.get $0)
@@ -2377,20 +2141,20 @@
            )
           )
          )
-         (local.set $43
+         (local.set $37
           (i64.reinterpret_f64
            (f64.add
             (f64.reinterpret_i64
-             (local.get $41)
+             (local.get $35)
             )
             (f64.reinterpret_i64
-             (local.get $42)
+             (local.get $36)
             )
            )
           )
          )
          (local.set $3
-          (local.get $43)
+          (local.get $37)
          )
          (local.set $4
           (i64.add
@@ -2402,17 +2166,7 @@
         )
        )
       )
-      (br_if $block2
-       (i64.ge_u
-        (i64.const 2)
-        (i64.load
-         (i32.wrap_i64
-          (i64.const 328)
-         )
-        )
-       )
-      )
-      (local.set $44
+      (local.set $38
        (i64.load
         (i32.add
          (local.get $2)
@@ -2425,24 +2179,14 @@
         )
        )
       )
-      (local.set $45
+      (local.set $39
        (i64.reinterpret_f64
         (f64.add
          (f64.reinterpret_i64
-          (local.get $44)
+          (local.get $38)
          )
          (f64.reinterpret_i64
           (i64.const 4517329193108106637)
-         )
-        )
-       )
-      )
-      (br_if $block2
-       (i64.ge_u
-        (i64.const 2)
-        (i64.load
-         (i32.wrap_i64
-          (i64.const 328)
          )
         )
        )
@@ -2457,15 +2201,15 @@
          (i32.const 8)
         )
        )
-       (local.get $45)
+       (local.get $39)
       )
-      (local.set $46
+      (local.set $40
        (local.get $3)
       )
       (return
        (block (result i64)
         (local.set $scratch
-         (local.get $46)
+         (local.get $40)
         )
         (global.set $global$0
          (i32.sub

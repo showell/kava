@@ -1421,6 +1421,132 @@ let function_body_lengths f =
   | Void { id = _; body = Void_returns_anywhere statements } -> walk (fun () -> []) statements
   | Void { id = _; body = Void_returns_at_end statements } -> walk never statements
 
+module Fixed_length : sig
+  type t
+
+  val make : int -> int -> t
+  val global : t -> int
+  val length : t -> int
+end = struct
+  type t = { global : int; length : int }
+
+  let make global length = { global; length }
+  let global { global; length = _ } = global
+  let length { global = _; length } = length
+end
+
+type reach = Pushes of some_held | Passes of { callee : int; slot : int; held : some_held }
+type reaches = { in_functions : (int * reach list) list; in_main : reach list }
+
+module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
+  let rec operand : type k. reach list -> k operand -> reach list =
+   fun found -> function
+    | Constant _ | F64_constant _ | Read _ | Read_global _ | Length _ | Index_proved _ -> found
+    | Sqrt argument -> expr found argument
+    | To_f64 argument -> expr found argument
+    | Rounded_to_i64 { argument; rounding = _ } -> expr found argument
+    | Negate negated -> arithmetic found negated
+    | Widened { argument; wider = _ } -> expr found argument
+    | Index { held = _; index } -> arithmetic found index
+    | Call { func; arguments } -> List.fold_left (argument (Func.index func)) found arguments
+    | Chosen { condition; chosen; otherwise } -> expr (expr (comparison found condition) chosen) otherwise
+
+  and argument callee found = function
+    | Scalar_argument { parameter = _; value } -> expr found value
+    | Array_argument { parameter; array } -> array_expr callee (array_local_slot parameter) found array
+
+  and array_expr : type k. int -> int -> reach list -> k array_expr -> reach list =
+   fun callee slot found -> function
+    | Held held -> Passes { callee; slot; held = Some_held held } :: found
+    | Choose_held { condition; chosen; otherwise } -> array_expr callee slot (array_expr callee slot (comparison found condition) chosen) otherwise
+
+  and arithmetic : type k. reach list -> k arithmetic -> reach list =
+   fun found -> function Operand o -> operand found o | Binary (_, left, right) -> arithmetic (arithmetic found left) right
+
+  and expr : type k. reach list -> k expr -> reach list =
+   fun found -> function
+    | Arithmetic a -> arithmetic found a
+    | Choose { condition; chosen; otherwise } -> expr (expr (comparison found condition) chosen) otherwise
+
+  and comparison found (Compare (_, left, right)) = arithmetic (arithmetic found left) right
+
+  let rec step values found = function
+    | Print { ending = _; value } -> expr found value
+    | Draw_line { x1; y1; x2; y2 } -> expr (expr (expr (expr found x1) y1) x2) y2
+    | Assign { local = _; value } -> expr found value
+    | Assign_index { held = _; index; value } -> expr (arithmetic found index) value
+    | Assign_proved { proof = _; value } -> expr found value
+    | Push { held; value } -> Pushes (Some_held held) :: expr found value
+    | Expect { at = _; relation = _; actual; expected } -> arithmetic (arithmetic found actual) expected
+    | If { condition; chosen; otherwise } -> List.fold_left (statement values) (List.fold_left (statement values) (comparison found condition) chosen) otherwise
+    | Run { func; arguments } -> List.fold_left (argument (Func.index func)) found arguments
+    | Return r -> List.fold_left expr found (values r)
+    | Loop (While { condition; body }) -> List.fold_left (looped values) (comparison found condition) body
+    | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) -> List.fold_left (looped values) (arithmetic (arithmetic found lo) hi) body
+
+  and looped values found = function Bind_each (Store { local = _; init }) -> expr found init | Each s -> step values found s
+  and statement values found = function Bind (Store { local = _; init }) -> expr found init | Step s -> step values found s
+
+  let top found = function
+    | Set_global { global = _; init } -> expr found init
+    | Set_array_global { global = _; elements } -> List.fold_left expr found elements
+    | Statement s -> statement never found s
+
+  let func = function
+    | Valued { id = _; body = Valued_returns_anywhere statements } -> List.fold_left (statement (fun value -> [ value ])) [] statements
+    | Valued { id = _; body = Valued_returns_at_end { statements; gives } } -> expr (List.fold_left (statement never) [] statements) gives
+    | Void { id = _; body = Void_returns_anywhere statements } -> List.fold_left (statement (fun () -> [])) [] statements
+    | Void { id = _; body = Void_returns_at_end statements } -> List.fold_left (statement never) [] statements
+
+  let walk { functions; main } = { in_functions = List.map (fun f -> (function_index f, func f)) functions; in_main = List.fold_left top [] main }
+end
+
+let parameters_pushed in_functions =
+  let passed_on = Hashtbl.create 16 in
+  let pushed = Hashtbl.create 16 in
+  let work = Stack.create () in
+  let mark pair =
+    if not (Hashtbl.mem pushed pair) then (
+      Hashtbl.replace pushed pair ();
+      Stack.push pair work)
+  in
+  List.iter
+    (fun (index, reaches) ->
+      List.iter
+        (function
+          | Pushes (Some_held (Local_held local)) -> mark (index, array_local_slot local)
+          | Passes { callee; slot; held = Some_held (Local_held local) } -> Hashtbl.add passed_on (callee, slot) (index, array_local_slot local)
+          | Pushes (Some_held (Global_held _)) | Passes { callee = _; slot = _; held = Some_held (Global_held _) } -> ())
+        reaches)
+    in_functions;
+  let rec drain () =
+    match Stack.pop_opt work with
+    | None -> ()
+    | Some pair ->
+        List.iter mark (Hashtbl.find_all passed_on pair);
+        drain ()
+  in
+  drain ();
+  pushed
+
+let pushed_global pushed changed = function
+  | Pushes (Some_held (Global_held global)) -> Hashtbl.replace changed (Array_global.index global) ()
+  | Passes { callee; slot; held = Some_held (Global_held global) } -> if Hashtbl.mem pushed (callee, slot) then Hashtbl.replace changed (Array_global.index global) ()
+  | Pushes (Some_held (Local_held _)) | Passes { callee = _; slot = _; held = Some_held (Local_held _) } -> ()
+
+let fixed_lengths ({ functions = _; main } as checked) =
+  let { in_functions; in_main } = Walk_program_to_list_each_array_a_push_or_an_argument_reaches.walk checked in
+  let pushed = parameters_pushed in_functions in
+  let changed = Hashtbl.create 16 in
+  List.iter (pushed_global pushed changed) in_main;
+  List.iter (fun (_, reaches) -> List.iter (pushed_global pushed changed) reaches) in_functions;
+  List.filter_map
+    (function
+      | Set_array_global { global; elements } ->
+          if Hashtbl.mem changed (Array_global.index global) then None else Some (Fixed_length.make (Array_global.index global) (List.length elements))
+      | Set_global _ | Statement _ -> None)
+    main
+
 let rec step scope returning local = function
   | Parse.If { at = _; condition; chosen; otherwise } ->
       let* condition = comparison scope condition in

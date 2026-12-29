@@ -192,14 +192,17 @@ Steve 12-27 doubted a shared IR between check and the backends was needed;
 on 12-28, after rocco showed the gap to Roc is all bookkeeping (where values
 live, and checks LLVM proves away), he agreed to one ("I agree with your
 leans"): a structured lower IR built from the Inlined record, its operands
-and results numbered temporaries, its facts (ranges, constants, fixed
-lengths) properties of those temporaries computed by one dataflow engine,
+and results numbered temporaries, its facts about values (ranges,
+constants) properties of those temporaries computed by one dataflow engine,
 and x86 generated from it with virtual registers and one allocator. The
 checked record stays the language's meaning, for the VM and Pascal. Until
 it lands no optimization is half underway (Steve 12-28: "I don't want to be
 refactoring against a moving target."). It is compiler_layers/lower: x86
 is generated from it, with linear scan as its one allocator, and wasm from it; the
-facts come next. Code shared by two backends doesn't break the layer rule, as
+facts come next, the first of them a constant's value, kept per temporary as Lower
+emits it. A fact about the whole program's arrays, which globals no push can
+reach, is Check's: only the checked tree sees calls and the arrays they pass
+(q481). Code shared by two backends doesn't break the layer rule, as
 a backend reading past check would ("It's more about layers reaching up 2+
 layers being a problem"); the first shared library is vocabulary (Steve
 12-28: "yes, go ahead with the vocabulary library"). The VM doesn't veto lifting a fact, but a fact the VM
@@ -254,6 +257,9 @@ refused arrays of arrays very clearly but got everything else right.").
 that holds before a loop's first pass holds on every pass; the range proof
 and a range loop's guard rest on it. Deques and the like will be written
 without sugar (Steve 12-27: "kava-native arrays will never gain pop").
+Steve 12-29 left the door open ("I forgot you should never say 'never'"):
+Check's walk of the arrays a push or an argument reaches is what a pop would
+join, and its exhaustive matches make that decision unmissable.
 
 **Types don't convert until kava has the function.** Between two types there
 is a `to_T` function when the conversion always works, a function named for

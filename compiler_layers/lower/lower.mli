@@ -79,6 +79,7 @@ type _ operation =
   | Length : 'k Header.t -> integer_valued Value.t operation
   | Elements_pointer : 'k Header.t -> 'k Elements.t operation
   | Bounds_checked : { index : integer_valued Value.t; header : 'k Header.t } -> Bounded.t operation
+  | Known_in_bounds : integer_valued Value.t -> Bounded.t operation
   | Element_at : { elements : 'k Elements.t; at : Bounded.t } -> 'k Value.t operation
   | Offset : { index : Bounded.t; by : Small.t } -> integer_valued Value.t operation
 

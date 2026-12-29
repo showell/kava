@@ -615,6 +615,9 @@ and define : type t. frame -> t -> t Lower.operation -> instr list =
   | Lower.Bounds_checked { index; header = found } ->
       alias f (Lower.Bounded.index defined) (read f (Lower.Value.index index));
       [ value f index; header f found; I32_wrap_i64; I64_load length_at; I64_ge_u; Trap_if Vocabulary.Index_out_of_bounds ]
+  | Lower.Known_in_bounds index ->
+      alias f (Lower.Bounded.index defined) (read f (Lower.Value.index index));
+      []
   | Lower.Element_at { elements = found; at } -> [ element_address f found at; loaded (Lower.Elements.scalar found) 0; into f defined ]
   | Lower.Offset { index; by } -> [ bounded f index; I64_const (Int64.of_int (Lower.Small.int by)); I64_add; into f defined ]
 
