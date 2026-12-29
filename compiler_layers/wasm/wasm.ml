@@ -825,17 +825,14 @@ let rec instr array_at scratch_at index scope bytes =
   | Array_reference k ->
       byte 0x42;
       signed64 bytes (Int64.of_int (array_at k))
-  | Element_address { elements; index = i; width = w } -> (
-      match (elements, i) with
-      | Fixed_array k, Bits at -> instr array_at scratch_at index scope bytes (I32_const (Int32.of_int (array_at k + header_bytes + (Int64.to_int at * width_bytes w))))
-      | (Elements_local _ | Behind_header_local _ | Fixed_array _), (Local _ | Bits _ | Array_at _) ->
-          let pointer =
-            match elements with
-            | Elements_local local -> [ Local_get local ]
-            | Behind_header_local local -> [ Local_get local; I64_load elements_at; I32_wrap_i64 ]
-            | Fixed_array k -> [ I32_const (Int32.of_int (array_at k + header_bytes)) ]
-          in
-          List.iter (instr array_at scratch_at index scope bytes) (pointer @ [ pushed i; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul; I32_add ]))
+  | Element_address { elements; index = i; width = w } ->
+      let scaled = [ pushed i; I32_wrap_i64; I32_const (Int32.of_int (width_bytes w)); I32_mul; I32_add ] in
+      List.iter (instr array_at scratch_at index scope bytes)
+        (match (elements, i) with
+        | Elements_local local, (Local _ | Bits _ | Array_at _) -> Local_get local :: scaled
+        | Behind_header_local local, (Local _ | Bits _ | Array_at _) -> [ Local_get local; I64_load elements_at; I32_wrap_i64 ] @ scaled
+        | Fixed_array k, Bits at -> [ I32_const (Int32.of_int (array_at k + header_bytes + (Int64.to_int at * width_bytes w))) ]
+        | Fixed_array k, (Local _ | Array_at _) -> I32_const (Int32.of_int (array_at k + header_bytes)) :: scaled)
   | Copy_elements { header; block; counter; length; width = w } ->
       List.iter (instr array_at scratch_at index scope bytes)
         [ I64_const 0L; Local_set counter;

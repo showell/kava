@@ -184,12 +184,14 @@ type ('r, 'x) instr =
   | Ret
   | Syscall
 
-type integer_virtual = Integer_temporary of int | Integer_variable of int | Integer_constant of int * Int64.t | Integer_elements of { id : int; array : int }
+type remade = Constant of Int64.t | Inline_elements of int
+type integer_virtual = Integer_temporary of int | Integer_variable of int | Integer_remade of int * remade
 type float_virtual = Float_temporary of int | Float_variable of int
 type virtual_register = Fixed of reg | Virtual of integer_virtual
 type selected = (virtual_register, float_virtual) instr
 type machine = (reg, xmm) instr
 
+let remake r = function Constant bits -> Mov_imm (r, bits) | Inline_elements k -> Lea_elements (r, k)
 let index_mapped f = function By_register r -> By_register (f r) | By_constant k -> By_constant k
 let index_reads = function By_register r -> [ r ] | By_constant _ -> []
 
@@ -452,16 +454,16 @@ let holding integer relation =
   | Vocabulary.Signed, Vocabulary.Greater_equal -> Greater_or_equal
   | Vocabulary.Unsigned, Vocabulary.Greater_equal -> Above_or_equal
 
-let constant_bits = function Virtual (Integer_constant (_, bits)) -> Some bits | Virtual (Integer_temporary _ | Integer_variable _ | Integer_elements _) | Fixed _ -> None
+let constant_bits = function Virtual (Integer_remade (_, Constant bits)) -> Some bits | Virtual (Integer_temporary _ | Integer_variable _ | Integer_remade (_, Inline_elements _)) | Fixed _ -> None
 let immediate s v = Option.bind (constant_bits (integer s v)) Imm32.of_bits
 
 let element_index_of r = match Option.bind (constant_bits r) Element_constant.of_bits with Some k -> By_constant k | None -> By_register r
 
 let element_address e bounded_at =
   match e with
-  | Virtual (Integer_elements { id = _; array }) -> (
+  | Virtual (Integer_remade (_, Inline_elements array)) -> (
       match element_index_of bounded_at with By_constant at -> Static { array; at } | By_register _ as index -> Indexed { elements = e; index })
-  | Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _) | Fixed _ -> Indexed { elements = e; index = element_index_of bounded_at }
+  | Virtual (Integer_temporary _ | Integer_variable _ | Integer_remade (_, Constant _)) | Fixed _ -> Indexed { elements = e; index = element_index_of bounded_at }
 
 let compared s left right =
   let l = integer s left in
@@ -563,16 +565,17 @@ let printer : type k. k Vocabulary.scalar -> channel -> routine =
   | Vocabulary.Integer_scalar integer -> Digits (Vocabulary.signedness integer, channel)
   | Vocabulary.F64_scalar -> Print_f64 channel
 
+let define_remade s index made =
+  let r = Virtual (Integer_remade (fresh s, made)) in
+  alias s index r;
+  put s (remake r made)
+
 let rec definition s (Lower.Define (defined, operation)) = define s defined operation
 
 and define : type t. selection -> t -> t Lower.operation -> unit =
  fun s defined operation ->
   match operation with
-  | Lower.Constant value ->
-      let bits = Vocabulary.value_bits value in
-      let r = Virtual (Integer_constant (fresh s, bits)) in
-      alias s (Lower.Value.index defined) r;
-      put s (Mov_imm (r, bits))
+  | Lower.Constant value -> define_remade s (Lower.Value.index defined) (Constant (Vocabulary.value_bits value))
   | Lower.F64_constant f -> puts s [ Mov_imm (rax, Vocabulary.F64.bits f); Movq_to_xmm (float s defined, rax) ]
   | Lower.Get var -> moved_into s (held_in s defined) (var_in var)
   | Lower.Read_global global -> (
@@ -645,11 +648,7 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
       puts s [ Mov (t, header s otherwise.gives); Here (Joined k) ]
   | Lower.Length found -> put s (Load_memory (integer s defined, Length_at (header s found)))
   | Lower.Elements_pointer found -> put s (Load_memory (elements s defined, Elements_at (header s found)))
-  | Lower.Fixed_elements global ->
-      let k = Lower.Array_global.index global in
-      let r = Virtual (Integer_elements { id = fresh s; array = k }) in
-      alias s (Lower.Elements.index defined) r;
-      put s (Lea_elements (r, k))
+  | Lower.Fixed_elements global -> define_remade s (Lower.Elements.index defined) (Inline_elements (Lower.Array_global.index global))
   | Lower.Bounds_checked { index; header = found } ->
       let i = integer s index in
       puts s [ Cmp_memory (i, Length_at (header s found)); Trap_if (Above_or_equal, Vocabulary.Index_out_of_bounds) ];
@@ -848,7 +847,7 @@ let shape = function
   | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall ->
       Other
 
-type integer_location = In_register of reg | Integer_spilled of slot | Constant of Int64.t | Inline_elements of int
+type integer_location = In_register of reg | Integer_spilled of slot | Remade of remade
 type float_location = In_xmm of xmm | Float_spilled of slot
 
 module Allocation : sig
@@ -911,8 +910,8 @@ type forward = Integer_forward of int * integer_virtual | Float_forward of int *
 let forwardable = function
   | Integer_move (Virtual (Integer_temporary t), Virtual (Integer_variable v)) -> Some (Integer_forward (t, Integer_variable v))
   | Float_move (Float_temporary t, Float_variable v) -> Some (Float_forward (t, Float_variable v))
-  | Integer_move ((Virtual (Integer_temporary _ | Integer_variable _ | Integer_constant _ | Integer_elements _) | Fixed _), (Virtual (Integer_temporary _ | Integer_constant _ | Integer_elements _) | Fixed _))
-  | Integer_move ((Virtual (Integer_variable _ | Integer_constant _ | Integer_elements _) | Fixed _), Virtual (Integer_variable _))
+  | Integer_move ((Virtual (Integer_temporary _ | Integer_variable _ | Integer_remade _) | Fixed _), (Virtual (Integer_temporary _ | Integer_remade _) | Fixed _))
+  | Integer_move ((Virtual (Integer_variable _ | Integer_remade _) | Fixed _), Virtual (Integer_variable _))
   | Float_move (Float_temporary _, Float_temporary _)
   | Float_move (Float_variable _, (Float_temporary _ | Float_variable _))
   | Defines_only _ | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other ->
@@ -953,7 +952,7 @@ let reads_forwarded code =
           dropped.(p) <- true;
           let renamed = function
             | Virtual (Integer_temporary u) -> if u = t then Virtual variable else Virtual (Integer_temporary u)
-            | (Virtual (Integer_variable _ | Integer_constant _ | Integer_elements _) | Fixed _) as r -> r
+            | (Virtual (Integer_variable _ | Integer_remade _) | Fixed _) as r -> r
           in
           for k = p + 1 to q do
             code.(k) <- mapped renamed Fun.id code.(k)
@@ -1069,13 +1068,12 @@ let allocate code =
   stretched !loops integers;
   stretched !loops floats;
   let crosses_call { start; finish } = List.exists (fun p -> start < p && p < finish) !calls in
-  let integer_weight v = match v with Integer_constant _ | Integer_elements _ -> 0 | Integer_temporary _ | Integer_variable _ -> weight (Integer_virtual v) in
+  let integer_weight v = match v with Integer_remade _ -> 0 | Integer_temporary _ | Integer_variable _ -> weight (Integer_virtual v) in
   let integer_homes, integer_spilled = scanned pool (fun _ -> false) integer_weight (Hashtbl.find_opt integer_hints) (by_start integers) in
   let float_homes, float_spilled = scanned [ Xmm2; Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] crosses_call (fun x -> weight (Float_virtual x)) (Hashtbl.find_opt float_hints) (by_start floats) in
   let slotless v =
     match v with
-    | Integer_constant (_, bits) -> Some (Constant bits)
-    | Integer_elements { id = _; array } -> Some (Inline_elements array)
+    | Integer_remade (_, made) -> Some (Remade made)
     | Integer_temporary _ | Integer_variable _ ->
         if Hashtbl.find_opt written v = Some 1 then Option.map (fun k -> Integer_spilled (argument_slot k)) (Hashtbl.find_opt arguments v) else None
   in
@@ -1095,7 +1093,7 @@ let placed allocation i =
   let location = function Fixed r -> In_register r | Virtual v -> Allocation.integer allocation v in
   let float_location = Allocation.float allocation in
   match shape i with
-  | Defines_only r when (match location r with Constant _ | Inline_elements _ -> true | In_register _ | Integer_spilled _ -> false) -> []
+  | Defines_only r when (match location r with Remade _ -> true | In_register _ | Integer_spilled _ -> false) -> []
   | Argument_loaded (r, k) when location r = Integer_spilled (argument_slot k) -> []
   | Integer_move (d, s) -> (
       match (location d, location s) with
@@ -1103,10 +1101,9 @@ let placed allocation i =
       | Integer_spilled slot, In_register s -> [ Store (slot, s) ]
       | In_register d, Integer_spilled slot -> [ Load (d, slot) ]
       | Integer_spilled d, Integer_spilled s -> [ Load (R11, s); Store (d, R11) ]
-      | In_register d, Constant bits -> [ Mov_imm (d, bits) ]
-      | Integer_spilled d, Constant bits -> [ Mov_imm (R11, bits); Store (d, R11) ]
-      | (In_register _ | Integer_spilled _), Inline_elements _ -> invalid_arg "placed: a move from an elements address"
-      | (Constant _ | Inline_elements _), (In_register _ | Integer_spilled _ | Constant _ | Inline_elements _) -> invalid_arg "placed: a move into a constant or an elements address")
+      | In_register d, Remade made -> [ remake d made ]
+      | Integer_spilled d, Remade made -> [ remake R11 made; Store (d, R11) ]
+      | Remade _, (In_register _ | Integer_spilled _ | Remade _) -> invalid_arg "placed: a move into a remade value")
   | Float_move (d, s) -> (
       match (float_location d, float_location s) with
       | In_xmm d, In_xmm s -> if d = s then [] else [ Movsd (d, s) ]
@@ -1115,7 +1112,7 @@ let placed allocation i =
       | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
   | Defines_only _ | Argument_loaded _ | Marks_top _ | Marks_exit _ | Calls_defined | Other ->
       let { reads; writes; float_reads; float_writes } = uses i in
-      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ | Constant _ | Inline_elements _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
+      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ | Remade _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
       let float_spilled = List.filter (fun x -> match float_location x with Float_spilled _ -> true | In_xmm _ -> false) (distinct (float_reads @ float_writes)) in
       let fixed = List.filter_map (function Fixed r -> Some r | Virtual _ -> None) (reads @ writes) in
       if spilled <> [] && List.exists (fun r -> List.mem r integer_scratch) fixed then invalid_arg "placed: a spilled operand beside a fixed scratch register";
@@ -1125,20 +1122,19 @@ let placed allocation i =
       let reloaded v r =
         match Allocation.integer allocation v with
         | Integer_spilled s -> Load (r, s)
-        | Constant bits -> Mov_imm (r, bits)
-        | Inline_elements k -> Lea_elements (r, k)
+        | Remade made -> remake r made
         | In_register _ -> invalid_arg "placed: not spilled"
       in
       let stored v r =
         match Allocation.integer allocation v with
         | Integer_spilled s -> Store (s, r)
-        | Constant _ | Inline_elements _ -> invalid_arg "placed: a write to a constant or an elements address"
+        | Remade _ -> invalid_arg "placed: a write to a remade value"
         | In_register _ -> invalid_arg "placed: not spilled"
       in
       let float_slot_of x = match float_location x with Float_spilled s -> s | In_xmm _ -> invalid_arg "placed: not spilled" in
       let register = function
         | Fixed r -> r
-        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ | Constant _ | Inline_elements _ -> List.assoc v scratch)
+        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ | Remade _ -> List.assoc v scratch)
       in
       let xmm_of x = match float_location x with In_xmm x -> x | Float_spilled _ -> List.assoc x float_scratch_of in
       let read_virtuals = virtuals_of reads and written_virtuals = virtuals_of writes in
