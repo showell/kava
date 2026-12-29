@@ -1397,7 +1397,7 @@ let rec instruction (i : machine) =
     | Elements_at base -> header base elements_at
   in
   let displaced field base disp =
-    byte (0x80 lor (low field lsl 3) lor low base);
+    byte (0x80 lor (field lsl 3) lor low base);
     if low base = low Rsp then byte 0x24;
     int32 disp
   in
@@ -1405,7 +1405,7 @@ let rec instruction (i : machine) =
   let element_operand field base index w =
     match index with
     | By_register index ->
-        byte (0x44 lor (low field lsl 3));
+        byte (0x44 lor (field lsl 3));
         byte ((scale w lsl 6) lor (low index lsl 3) lor low base);
         byte 0
     | By_constant k -> displaced field base (Element_constant.displacement k (width_bytes w))
@@ -1427,7 +1427,7 @@ let rec instruction (i : machine) =
     | Eight_bytes ->
         wide ~r ~x ~base:bb;
         byte 0x8b);
-    element_operand into base index (load_width load)
+    element_operand (low into) base index (load_width load)
   in
   let store_element from base index w =
     let r = high from and x = index_high index and bb = high base in
@@ -1441,7 +1441,7 @@ let rec instruction (i : machine) =
     | Eight ->
         wide ~r ~x ~base:bb;
         byte 0x89);
-    element_operand from base index w
+    element_operand (low from) base index w
   in
   let xmm = function Xmm0 -> 0 | Xmm1 -> 1 | Xmm2 -> 2 | Xmm3 -> 3 | Xmm4 -> 4 | Xmm5 -> 5 | Xmm6 -> 6 | Xmm7 -> 7 in
   let sse_pair prefix op a c =
@@ -1462,15 +1462,7 @@ let rec instruction (i : machine) =
     narrow ~r:0 ~x:(index_high index) ~base:(high base);
     byte 0x0f;
     byte op;
-    match index with
-    | By_register index ->
-        byte (0x44 lor (xmm x lsl 3));
-        byte ((scale Eight lsl 6) lor (low index lsl 3) lor low base);
-        byte 0
-    | By_constant k ->
-        byte (0x80 lor (xmm x lsl 3) lor low base);
-        if low base = low Rsp then byte 0x24;
-        int32 (Element_constant.displacement k 8)
+    element_operand (xmm x) base index Eight
   in
   let short_code condition = match condition_code condition with Some code -> code - 0x10 | None -> 0xeb in
   let jump condition place =
@@ -1749,12 +1741,12 @@ let rec instruction (i : machine) =
         wide ~r:(high reg) ~x:0 ~base:(high base);
         byte 0x0f;
         byte 0xb6;
-        displaced reg base disp;
+        displaced (low reg) base disp;
         None
     | Store_byte (base, disp, reg) ->
         byte (rex ~w:0 ~r:(high reg) ~x:0 ~base:(high base));
         byte 0x88;
-        displaced reg base disp;
+        displaced (low reg) base disp;
         None
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->
