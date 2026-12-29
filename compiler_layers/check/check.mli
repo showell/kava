@@ -16,6 +16,12 @@ module Local : sig
   val binding : 'k t -> binding
 end
 
+module Let_local : sig
+  type 'k t
+
+  val local : 'k t -> 'k Local.t
+end
+
 module Global : sig
   type 'k t
 
@@ -98,7 +104,7 @@ type guard = Unguarded | Guarded_by of Guard.t
 type 'returns step =
   | Print : { ending : ending; value : 'k expr } -> 'returns step
   | Draw_line : { x1 : f64_valued expr; y1 : f64_valued expr; x2 : f64_valued expr; y2 : f64_valued expr } -> 'returns step
-  | Assign : { local : 'k Local.t; value : 'k expr } -> 'returns step
+  | Assign : { local : 'k Let_local.t; value : 'k expr } -> 'returns step
   | Assign_index : { held : 'k held; index : integer_valued arithmetic; value : 'k expr } -> 'returns step
   | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
   | Push : { held : 'k held; value : 'k expr } -> 'returns step
@@ -121,7 +127,8 @@ and 'returns loop =
     }
 and 'returns statement = Bind of store | Step of 'returns step
 
-type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list }
+type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step option }
 
 type 'k valued_body =
   | Valued_returns_anywhere of 'k expr statement list

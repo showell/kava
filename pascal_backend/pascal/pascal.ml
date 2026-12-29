@@ -173,7 +173,7 @@ let rec step counter returning = function
       let before_x2, x2 = expr counter x2 in
       let before_y2, y2 = expr counter y2 in
       before_x1 @ before_y1 @ before_x2 @ before_y2 @ [ Draw_line { x1; y1; x2; y2 } ]
-  | Check.Assign { local; value } -> assigned counter (local_slot local) value
+  | Check.Assign { local; value } -> assigned counter (local_slot (Check.Let_local.local local)) value
   | Check.Assign_index { held; index; value } ->
       let before_index, i = arithmetic counter index in
       let before_value, v = expr counter value in
@@ -219,10 +219,11 @@ and loop counter returning = function
       let test, condition = comparison counter condition in
       [ While { test; condition; body = List.concat_map (looped counter returning) body } ]
   | Check.Range { counter = c; limit; lo; hi; body; lengths = _; guard = _ } ->
-      let { Check.set_counter; set_limit; condition; body } = Check.range_loop ~counter:c ~limit ~lo ~hi body in
-      initialized counter set_counter
-      @ initialized counter set_limit
-      @ loop counter returning (Check.While { condition; body })
+      let { Check.set_counter; set_limit; condition; body; step } = Check.range_loop ~counter:c ~limit ~lo ~hi body in
+      let test, condition = comparison counter condition in
+      let looped_body = List.concat_map (looped counter returning) body in
+      let stepped = match step with Some { Check.counter = stepped_counter; next } -> assigned counter (local_slot stepped_counter) next | None -> [] in
+      initialized counter set_counter @ initialized counter set_limit @ [ While { test; condition; body = looped_body @ stepped } ]
 
 and statement counter returning = function
   | Check.Bind found -> initialized counter found

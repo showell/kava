@@ -30,6 +30,20 @@ end = struct
   let binding { frame_slot = _; scalar = _; binding } = binding
 end
 
+module Let_local : sig
+  type 'k t
+
+  val of_local : 'k Local.t -> 'k t option
+  val local : 'k t -> 'k Local.t
+  val renamed : (int -> int) -> 'k t -> 'k t
+end = struct
+  type 'k t = 'k Local.t
+
+  let of_local local = match Local.binding local with Let -> Some local | Const -> None
+  let local found = found
+  let renamed slot found = Local.make (slot (Frame_slot.index (Local.frame_slot found))) (Local.scalar found) Let
+end
+
 module Array_local : sig
   type 'k t
 
@@ -186,7 +200,7 @@ type guard = Unguarded | Guarded_by of Guard.t
 type 'returns step =
   | Print : { ending : ending; value : 'k expr } -> 'returns step
   | Draw_line : { x1 : f64_valued expr; y1 : f64_valued expr; x2 : f64_valued expr; y2 : f64_valued expr } -> 'returns step
-  | Assign : { local : 'k Local.t; value : 'k expr } -> 'returns step
+  | Assign : { local : 'k Let_local.t; value : 'k expr } -> 'returns step
   | Assign_index : { held : 'k held; index : integer_valued arithmetic; value : 'k expr } -> 'returns step
   | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
   | Push : { held : 'k held; value : 'k expr } -> 'returns step
@@ -209,7 +223,8 @@ and 'returns loop =
     }
 and 'returns statement = Bind of store | Step of 'returns step
 
-type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list }
+type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step option }
 
 type 'k valued_body =
   | Valued_returns_anywhere of 'k expr statement list
@@ -1049,7 +1064,7 @@ let statement_at = function
 
 module Walk_block_to_list_every_local_it_assigns = struct
   let rec step found = function
-    | Assign { local; value = _ } -> Some_local local :: found
+    | Assign { local; value = _ } -> Some_local (Let_local.local local) :: found
     | If { condition = _; chosen; otherwise } -> List.fold_left statement (List.fold_left statement found chosen) otherwise
     | Loop (While { condition = _; body }) -> List.fold_left looped found body
     | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> List.fold_left looped found body
@@ -1351,12 +1366,13 @@ let guarded_loop ~limit guard body =
 
 let range_loop ~counter ~limit ~lo ~hi body =
   let one = match Local.scalar counter with Integer_scalar integer -> value_of integer 1L in
-  let step = Each (Assign { local = counter; value = Arithmetic (Binary (Add, Operand (Read counter), Operand (Constant one))) }) in
+  let next = Arithmetic (Binary (Add, Operand (Read counter), Operand (Constant one))) in
   {
     set_counter = Store { local = counter; init = Arithmetic lo };
     set_limit = Store { local = limit; init = Arithmetic hi };
     condition = Compare (Less, Operand (Read counter), Operand (Read limit));
-    body = (if looped_returns body then body else body @ [ step ]);
+    body;
+    step = (if looped_returns body then None else Some { counter; next });
   }
 
 module Walk_fixed_loop_body_to_mark_each_range_loop_inside_as_fixed_outside = struct
@@ -1454,11 +1470,11 @@ let rec step scope returning local = function
       let* found =
         match lookup scope target with
         | Some (Bound_local local) -> (
-            match Local.binding local with
-            | Let ->
+            match Let_local.of_local local with
+            | Some assigned ->
                 let* value = declared scope (Local.scalar local) value in
-                Ok (Assign { local; value })
-            | Const -> Error (Not_assignable target))
+                Ok (Assign { local = assigned; value })
+            | None -> Error (Not_assignable target))
         | Some (Bound_array_global _ | Bound_array_parameter _) -> Error (Array_assigned target)
         | Some (Bound_counter _ | Bound_global _ | Bound_function _ | Bound_void _ | Bound_print _ | Bound_line | Bound_builtin _) ->
             Error (Not_assignable target)
@@ -2038,7 +2054,7 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
   let rec step renaming : nothing step -> nothing step = function
     | Print { ending; value } -> Print { ending; value = expr renaming value }
     | Draw_line { x1; y1; x2; y2 } -> Draw_line { x1 = expr renaming x1; y1 = expr renaming y1; x2 = expr renaming x2; y2 = expr renaming y2 }
-    | Assign { local; value } -> Assign { local = renamed_local renaming local; value = expr renaming value }
+    | Assign { local; value } -> Assign { local = Let_local.renamed renaming.slot local; value = expr renaming value }
     | Assign_index { held = found; index; value } ->
         Assign_index { held = held renaming found; index = arithmetic renaming index; value = expr renaming value }
     | Assign_proved { proof = found; value } -> Assign_proved { proof = proof renaming found; value = expr renaming value }

@@ -139,7 +139,7 @@ let rec step base enclosing returning = function
   | Check.Print { ending; value } -> (
       expr value @ [ Print { number = Vocabulary.Some_scalar (Check.expr_scalar value); ending } ])
   | Check.Draw_line { x1; y1; x2; y2 } -> expr x1 @ expr y1 @ expr x2 @ expr y2 @ [ Line ]
-  | Check.Assign { local; value } -> store local value
+  | Check.Assign { local; value } -> store (Check.Let_local.local local) value
   | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
   | Check.Assign_proved { proof; value } ->
       reference (Check.Proof.held proof) @ [ Load (slot (Check.Proof.counter proof)) ] @ expr value @ [ Store_index ]
@@ -155,12 +155,12 @@ and looped base enclosing returning = function
   | Check.Bind_each found -> initialized found
   | Check.Each s -> step base enclosing returning s
 
-and while_loop base enclosing returning lengths_checked condition body =
+and while_loop base enclosing returning lengths_checked condition body stepped =
   let number, relation, test = comparison condition in
-  [ While { number; relation; test = lengths_checked @ test; body = List.concat_map (looped base enclosing returning) body } ]
+  [ While { number; relation; test = lengths_checked @ test; body = List.concat_map (looped base enclosing returning) body @ stepped } ]
 
 and loop base enclosing returning = function
-  | Check.While { condition; body } -> while_loop base enclosing returning [] condition body
+  | Check.While { condition; body } -> while_loop base enclosing returning [] condition body []
   | Check.Range { counter; limit; lo; hi; body; lengths; guard } -> (
       let recording, fixed =
         match lengths with
@@ -174,7 +174,10 @@ and loop base enclosing returning = function
       let recorded = lengths_at recording (fun s -> [ Store s ]) in
       let lengths_checked = lengths_at fixed (fun s -> [ Load s; Fail_unless_same_length ]) in
       let range body = Check.range_loop ~counter ~limit ~lo ~hi body in
-      let lowered { Check.set_counter = _; set_limit = _; condition; body } = while_loop base fixed returning lengths_checked condition body in
+      let lowered { Check.set_counter = _; set_limit = _; condition; body; step } =
+        let stepped = match step with Some { Check.counter; next } -> store counter next | None -> [] in
+        while_loop base fixed returning lengths_checked condition body stepped
+      in
       let checked = range body in
       initialized checked.Check.set_counter
       @ initialized checked.Check.set_limit

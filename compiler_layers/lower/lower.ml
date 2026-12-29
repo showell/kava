@@ -482,7 +482,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           let x2 = expr env defs x2 in
           let y2 = expr env defs y2 in
           [ Draw_line { x1; y1; x2; y2 } ])
-  | Check.Assign { local; value } -> lowered (fun defs -> [ assignment env local (expr env defs value) ])
+  | Check.Assign { local; value } -> lowered (fun defs -> [ assignment env (Check.Let_local.local local) (expr env defs value) ])
   | Check.Assign_index { held; index; value } ->
       lowered (fun defs ->
           let index = arithmetic env defs index in
