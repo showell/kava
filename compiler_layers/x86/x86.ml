@@ -1361,7 +1361,9 @@ let condition_code = function
 
 type displacement = No_displacement | Byte_displacement of int | Four_byte_displacement of int
 
-let instruction (i : machine) =
+type reach = Near | Short
+
+let rec instruction reach (i : machine) =
   let b = Buffer.create 16 in
   let byte n = Buffer.add_char b (Char.chr n) in
   let int32 n = Buffer.add_int32_le b (Int32.of_int n) in
@@ -1542,6 +1544,15 @@ let instruction (i : machine) =
         byte code);
     relative place
   in
+  let inner_jump condition label =
+    match reach with
+    | Near -> jump condition (Inner label)
+    | Short ->
+        byte (short_code condition);
+        byte 0;
+        Some (Inner label)
+  in
+  let inner_jump_length condition label = String.length (fst (instruction reach (Jump (condition, label)))) in
   let target =
     match i with
     | Mov_imm (reg, n) ->
@@ -1686,17 +1697,17 @@ let instruction (i : machine) =
     | Store_element { address; from; width = w } -> store_element from address w
     | Load_f64_element { into; address } -> f64_element 0x10 into address
     | Store_f64_element { address; from } -> f64_element 0x11 from address
-    | Jump (condition, label) -> jump condition (Inner label)
+    | Jump (condition, label) -> inner_jump condition label
     | Jump_equality (Ordered_equal, label) ->
         byte (short_code Parity);
-        byte 0x06;
-        jump Equal (Inner label)
+        byte (inner_jump_length Equal label);
+        inner_jump Equal label
     | Jump_equality (Unordered_or_unequal, label) ->
         byte (short_code Parity);
         byte 0x02;
         byte (short_code Equal);
-        byte 0x05;
-        jump Always (Inner label)
+        byte (inner_jump_length Always label);
+        inner_jump Always label
     | Movq_to_xmm (x, reg) ->
         sse_with_register 0x66 0x6e ~field:(xmm x) ~rm:(low reg) ~r:0 ~rm_high:(high reg);
         None
@@ -1826,10 +1837,23 @@ let flow = function
   | Load_byte _ | Store_byte _ ->
       Falls_through
 
-type encoded = { label : label option; flow : flow; bytes : string; target : place option }
+type patch = No_patch | Rel32 of place | Rel8 of label
+type encoded = { label : label option; flow : flow; bytes : string; patch : patch }
+
+let encoded reach i =
+  let bytes, target = instruction reach i in
+  let patch =
+    match (reach, target) with
+    | Short, Some (Inner l) -> Rel8 l
+    | Near, Some place | Short, Some ((Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) as place) -> Rel32 place
+    | (Near | Short), None -> No_patch
+  in
+  { label = here i; flow = flow i; bytes; patch }
+
+let fits_rel8 d = Option.is_some (Imm32.signed_byte (imm d))
 type piece = Instruction of encoded | Padding of string
 
-let piece_bytes = function Instruction { bytes; label = _; flow = _; target = _ } | Padding bytes -> bytes
+let piece_bytes = function Instruction { bytes; label = _; flow = _; patch = _ } | Padding bytes -> bytes
 let transfers i = match i.flow with Transfers -> true | Sets_fusible_flags | Falls_through -> false
 let sets_fusible_flags i = match i.flow with Sets_fusible_flags -> true | Transfers | Falls_through -> false
 
@@ -1845,17 +1869,18 @@ let rec erratum_units = function
   | i :: rest -> Alone i :: erratum_units rest
 
 type loop = { top : int; last : int }
+type placed_block = { block_end : int; pieces : piece list; loop_spans : (int * int) list; ends : int array }
 
 let loops_of units =
   let labels = Hashtbl.create 16 and closed = Hashtbl.create 16 in
   Array.iteri
     (fun k u ->
       List.iter
-        (fun { label; target; flow = _; bytes = _ } ->
+        (fun { label; patch; flow = _; bytes = _ } ->
           Option.iter (fun l -> Hashtbl.replace labels l k) label;
-          match target with
-          | Some (Inner l) -> Option.iter (fun top -> Hashtbl.replace closed top k) (Hashtbl.find_opt labels l)
-          | Some (Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) | None -> ())
+          match patch with
+          | Rel32 (Inner l) | Rel8 l -> Option.iter (fun top -> Hashtbl.replace closed top k) (Hashtbl.find_opt labels l)
+          | Rel32 (Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) | No_patch -> ())
         (unit_instructions u))
     units;
   List.sort (fun a b -> compare a.last b.last) (Hashtbl.fold (fun top last loops -> { top; last } :: loops) closed [])
@@ -1878,21 +1903,59 @@ let jumps_off_lines code_at blocks =
       | Some _ | None -> if unit_transfers units.(k) && in_loop k then Erratum.padding ~at:(code_at + at) (unit_length units.(k)) else 0
     in
     let starts = Array.make (Array.length units) 0 in
+    let ends = ref [] in
     let rec placed at k pieces =
       if k >= Array.length units then (at, List.rev pieces)
       else
         let p = padding at k in
         starts.(k) <- at + p;
         let pieces = if p > 0 then Padding (nops p) :: pieces else pieces in
-        placed (at + p + unit_length units.(k)) (k + 1) (List.rev_append (List.map (fun i -> Instruction i) (unit_instructions units.(k))) pieces)
+        let after =
+          List.fold_left
+            (fun at i ->
+              ends := (at + String.length i.bytes) :: !ends;
+              at + String.length i.bytes)
+            (at + p) (unit_instructions units.(k))
+        in
+        placed after (k + 1) (List.rev_append (List.map (fun i -> Instruction i) (unit_instructions units.(k))) pieces)
     in
     let at, pieces = placed at 0 [] in
-    (at, pieces, List.map (fun { top; last } -> (starts.(top), starts.(last) + unit_length units.(last))) loops)
+    { block_end = at; pieces; loop_spans = List.map (fun { top; last } -> (starts.(top), starts.(last) + unit_length units.(last))) loops; ends = Array.of_list (List.rev !ends) }
+  in
+  let block_settled at machines =
+    let machines = Array.of_list machines in
+    let as_near = Array.map (encoded Near) machines in
+    let must_be_near = Array.make (Array.length machines) false in
+    let rec settled () =
+      let chosen =
+        Array.mapi
+          (fun k i ->
+            match as_near.(k).patch with
+            | Rel32 (Inner _) when not must_be_near.(k) -> encoded Short i
+            | Rel32 (Inner _ | Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) | Rel8 _ | No_patch -> as_near.(k))
+          machines
+      in
+      let placed = block_placed at (Array.to_list chosen) in
+      let label_at = Hashtbl.create 16 in
+      Array.iteri (fun k { label; flow = _; bytes = _; patch = _ } -> Option.iter (fun l -> Hashtbl.replace label_at l placed.ends.(k)) label) chosen;
+      let out_of_reach = ref false in
+      Array.iteri
+        (fun k { patch; label = _; flow = _; bytes = _ } ->
+          match patch with
+          | Rel8 l ->
+              if not (fits_rel8 (Hashtbl.find label_at l - placed.ends.(k))) then (
+                must_be_near.(k) <- true;
+                out_of_reach := true)
+          | Rel32 _ | No_patch -> ())
+        chosen;
+      if !out_of_reach then settled () else placed
+    in
+    settled ()
   in
   let _, placed, loops =
     List.fold_left
       (fun (at, placed, loops) (entry, instructions) ->
-        let at, pieces, block_loops = block_placed at instructions in
+        let { block_end = at; pieces; loop_spans = block_loops; ends = _ } = block_settled at instructions in
         (at, (entry, pieces) :: placed, List.rev_append block_loops loops))
       (0, [], []) blocks
   in
@@ -1909,12 +1972,8 @@ let encode { blocks; messages; globals; arrays } =
   let array_starts = List.rev array_starts in
   let segments = if memory = 0 then 1 else 2 in
   let headers = 64 + (56 * segments) in
-  let encoded i =
-    let bytes, target = instruction i in
-    { label = here i; flow = flow i; bytes; target }
-  in
   let code_at = base + headers in
-  let encoded, loops = jumps_off_lines code_at (List.map (fun (entry, instrs) -> (entry, List.map encoded instrs)) blocks) in
+  let encoded, loops = jumps_off_lines code_at blocks in
   let length pieces = List.fold_left (fun total piece -> total + String.length (piece_bytes piece)) 0 pieces in
   let starts = Hashtbl.create 64 in
   let code_end =
@@ -1940,7 +1999,7 @@ let encode { blocks; messages; globals; arrays } =
       ignore
         (List.fold_left
            (fun at piece ->
-             (match piece with Instruction { label; bytes = _; flow = _; target = _ } -> Option.iter (fun l -> Hashtbl.replace labels l at) label | Padding _ -> ());
+             (match piece with Instruction { label; bytes = _; flow = _; patch = _ } -> Option.iter (fun l -> Hashtbl.replace labels l at) label | Padding _ -> ());
              at + String.length (piece_bytes piece))
            (Buffer.length code) pieces);
       let rec locate = function
@@ -1953,11 +2012,15 @@ let encode { blocks; messages; globals; arrays } =
       in
       List.iter
         (function
-          | Padding bytes | Instruction { target = None; bytes; label = _; flow = _ } -> Buffer.add_string code bytes
-          | Instruction { target = Some place; bytes; label = _; flow = _ } ->
-              let after = Buffer.length code + String.length bytes in
+          | Padding bytes | Instruction { patch = No_patch; bytes; label = _; flow = _ } -> Buffer.add_string code bytes
+          | Instruction { patch = Rel32 place; bytes; label = _; flow = _ } ->
               Buffer.add_string code (String.sub bytes 0 (String.length bytes - 4));
-              Buffer.add_int32_le code (Int32.of_int (locate place - after)))
+              Buffer.add_int32_le code (Int32.of_int (locate place - (Buffer.length code + 4)))
+          | Instruction { patch = Rel8 label; bytes; label = _; flow = _ } ->
+              let d = locate (Inner label) - (Buffer.length code + String.length bytes) in
+              if not (fits_rel8 d) then invalid_arg "encode: a short jump out of reach";
+              Buffer.add_string code (String.sub bytes 0 (String.length bytes - 1));
+              Buffer.add_int8 code d)
         pieces)
     encoded;
   List.iter (fun text -> Buffer.add_string code text) messages;
