@@ -4,15 +4,19 @@ module Imm32 : sig
   val of_int : int -> t
   val of_bits : Int64.t -> t option
   val to_int32 : t -> Int32.t
+  val signed_byte : t -> int option
 end = struct
   type t = Int32.t
 
   let of_bits bits = if Int64.compare bits (-2147483648L) >= 0 && Int64.compare bits 2147483647L <= 0 then Some (Int64.to_int32 bits) else None
   let of_int n = match of_bits (Int64.of_int n) with Some n -> n | None -> invalid_arg "Imm32.of_int: not a 32-bit immediate"
   let to_int32 n = n
+  let signed_byte n = if Int32.compare n (-128l) >= 0 && Int32.compare n 127l <= 0 then Some (Int32.to_int n) else None
 end
 
 let imm = Imm32.of_int
+
+type displacement = No_displacement | Byte_displacement of int | Four_byte_displacement of int
 
 module Element_constant : sig
   type t
@@ -1376,15 +1380,45 @@ let rec instruction (i : machine) =
     byte op;
     byte (0xc0 lor (extension lsl 3) lor low reg)
   in
-  let immediate extension reg n =
-    extended 0x81 extension reg;
-    Buffer.add_int32_le b (Imm32.to_int32 n)
+  let sized_immediate ~short ~long n modrm =
+    match Imm32.signed_byte n with
+    | Some k ->
+        byte short;
+        modrm ();
+        byte (k land 0xff)
+    | None ->
+        byte long;
+        modrm ();
+        Buffer.add_int32_le b (Imm32.to_int32 n)
   in
-  let frame_operand op reg (Slot s) =
+  let immediate extension reg n =
+    wide ~r:0 ~x:0 ~base:(high reg);
+    sized_immediate ~short:0x83 ~long:0x81 n (fun () -> byte (0xc0 lor (extension lsl 3) lor low reg))
+  in
+  let displacement_of base disp =
+    if disp = 0 && low base <> low Rbp then No_displacement
+    else match Imm32.signed_byte (imm disp) with Some k -> Byte_displacement k | None -> Four_byte_displacement disp
+  in
+  let mod_bits = function No_displacement -> 0x00 | Byte_displacement _ -> 0x40 | Four_byte_displacement _ -> 0x80 in
+  let displaced = function No_displacement -> () | Byte_displacement k -> byte (k land 0xff) | Four_byte_displacement disp -> int32 disp in
+  let based field base disp =
+    let d = displacement_of base disp in
+    byte (mod_bits d lor (field lsl 3) lor low base);
+    if low base = low Rsp then byte 0x24;
+    displaced d
+  in
+  let based_indexed field base index scaled =
+    let d = displacement_of base 0 in
+    byte (mod_bits d lor (field lsl 3) lor low Rsp);
+    byte ((scaled lsl 6) lor (low index lsl 3) lor low base);
+    displaced d
+  in
+  let byte_register_prefix ~r ~x ~base reg = if r lor x lor base <> 0 || low reg >= low Rsp then byte (rex ~w:0 ~r ~x ~base) in
+  let slot_displacement (Slot s) = -8 * (s + 1) in
+  let frame_operand op reg s =
     wide ~r:(high reg) ~x:0 ~base:0;
     byte op;
-    byte (0x85 lor (low reg lsl 3));
-    int32 (-8 * (s + 1))
+    based (low reg) Rbp (slot_displacement s)
   in
   let rip_relative op reg place =
     wide ~r:(high reg) ~x:0 ~base:0;
@@ -1396,27 +1430,18 @@ let rec instruction (i : machine) =
   let stack_relative op reg disp =
     wide ~r:(high reg) ~x:0 ~base:0;
     byte op;
-    byte (0x84 lor (low reg lsl 3));
-    byte 0x24;
-    int32 disp
+    based (low reg) Rsp disp
   in
   let addressed op reg memory =
-    let header base displacement =
+    let header base field_at =
       wide ~r:(high reg) ~x:0 ~base:(high base);
       byte op;
-      byte (0x44 lor (low reg lsl 3));
-      byte (0x20 lor low base);
-      byte displacement
+      based (low reg) base field_at
     in
     match memory with
     | Length_at base -> header base length_at
     | Capacity_at base -> header base capacity_at
     | Elements_at base -> header base elements_at
-  in
-  let displaced field base disp =
-    byte (0x80 lor (field lsl 3) lor low base);
-    if low base = low Rsp then byte 0x24;
-    int32 disp
   in
   let address_highs = function
     | Indexed { elements; index = By_register index } -> (high index, high elements)
@@ -1426,12 +1451,10 @@ let rec instruction (i : machine) =
   let element_operand field address w =
     match address with
     | Indexed { elements = base; index = By_register index } ->
-        byte (0x44 lor (field lsl 3));
-        byte ((scale w lsl 6) lor (low index lsl 3) lor low base);
-        byte 0;
+        based_indexed field base index (scale w);
         None
     | Indexed { elements = base; index = By_constant k } ->
-        displaced field base (Element_constant.displacement k (width_bytes w));
+        based field base (Element_constant.displacement k (width_bytes w));
         None
     | Static { array; at } ->
         byte (0x05 lor (field lsl 3));
@@ -1443,7 +1466,7 @@ let rec instruction (i : machine) =
     let r = high into and x, bb = address_highs address in
     (match load with
     | Zero_extended_byte ->
-        wide ~r ~x ~base:bb;
+        narrow ~r ~x ~base:bb;
         byte 0x0f;
         byte 0xb6
     | Zero_extended_four ->
@@ -1461,7 +1484,7 @@ let rec instruction (i : machine) =
     let r = high from and x, bb = address_highs address in
     (match w with
     | One ->
-        byte (rex ~w:0 ~r ~x ~base:bb);
+        byte_register_prefix ~r ~x ~base:bb from;
         byte 0x88
     | Four ->
         narrow ~r ~x ~base:bb;
@@ -1509,9 +1532,21 @@ let rec instruction (i : machine) =
   let target =
     match i with
     | Mov_imm (reg, n) ->
-        wide ~r:0 ~x:0 ~base:(high reg);
-        byte (0xb8 lor low reg);
-        Buffer.add_int64_le b n;
+        (if Int64.compare n 0L >= 0 && Int64.compare n 0xFFFFFFFFL <= 0 then (
+           narrow ~r:0 ~x:0 ~base:(high reg);
+           byte (0xb8 lor low reg);
+           Buffer.add_int32_le b (Int64.to_int32 n))
+         else
+           match Imm32.of_bits n with
+           | Some k ->
+               wide ~r:0 ~x:0 ~base:(high reg);
+               byte 0xc7;
+               byte (0xc0 lor low reg);
+               Buffer.add_int32_le b (Imm32.to_int32 k)
+           | None ->
+               wide ~r:0 ~x:0 ~base:(high reg);
+               byte (0xb8 lor low reg);
+               Buffer.add_int64_le b n);
         None
     | Mov (dst, src) ->
         register_pair 0x89 dst src;
@@ -1522,19 +1557,17 @@ let rec instruction (i : machine) =
     | Store (s, reg) ->
         frame_operand 0x89 reg s;
         None
-    | Load_xmm (x, Slot s) ->
+    | Load_xmm (x, s) ->
         byte 0xf2;
         byte 0x0f;
         byte 0x10;
-        byte (0x85 lor (xmm x lsl 3));
-        int32 (-8 * (s + 1));
+        based (xmm x) Rbp (slot_displacement s);
         None
-    | Store_xmm (Slot s, x) ->
+    | Store_xmm (s, x) ->
         byte 0xf2;
         byte 0x0f;
         byte 0x11;
-        byte (0x85 lor (xmm x lsl 3));
-        int32 (-8 * (s + 1));
+        based (xmm x) Rbp (slot_displacement s);
         None
     | Movsd (a, c) ->
         sse_pair 0xf2 0x10 a c;
@@ -1542,8 +1575,7 @@ let rec instruction (i : machine) =
     | Load_argument (reg, k) ->
         wide ~r:(high reg) ~x:0 ~base:0;
         byte 0x8b;
-        byte (0x85 lor (low reg lsl 3));
-        int32 (16 + (8 * k));
+        based (low reg) Rbp (16 + (8 * k));
         None
     | Add (dst, src) ->
         register_pair 0x01 dst src;
@@ -1585,9 +1617,7 @@ let rec instruction (i : machine) =
             None)
     | Imul_imm (reg, n) ->
         wide ~r:(high reg) ~x:0 ~base:(high reg);
-        byte 0x69;
-        byte (0xc0 lor (low reg lsl 3) lor low reg);
-        Buffer.add_int32_le b (Imm32.to_int32 n);
+        sized_immediate ~short:0x6b ~long:0x69 n (fun () -> byte (0xc0 lor (low reg lsl 3) lor low reg));
         None
     | Add_imm (reg, n) ->
         immediate 0 reg n;
@@ -1760,15 +1790,15 @@ let rec instruction (i : machine) =
         byte (0xc0 lor (low index lsl 3) lor low Rsp);
         None
     | Load_byte (reg, base, disp) ->
-        wide ~r:(high reg) ~x:0 ~base:(high base);
+        narrow ~r:(high reg) ~x:0 ~base:(high base);
         byte 0x0f;
         byte 0xb6;
-        displaced (low reg) base disp;
+        based (low reg) base disp;
         None
     | Store_byte (base, disp, reg) ->
-        byte (rex ~w:0 ~r:(high reg) ~x:0 ~base:(high base));
+        byte_register_prefix ~r:(high reg) ~x:0 ~base:(high base) reg;
         byte 0x88;
-        displaced (low reg) base disp;
+        based (low reg) base disp;
         None
     | Trap_if (condition, trap) -> jump condition (Callee (Routine (Trap trap)))
     | Call callee ->

@@ -1,972 +1,972 @@
-sha256 5942611c5bfb4e2c6cb20b1f80d2b3570eeaea0a62c408c7462767b543ad32fc, every byte of the executable; objdump reads its messages as instructions too
+sha256 137bd11b14672a10b97016efbddce11fb25c6b9736829fb1c9934907f4a9bf80, every byte of the executable; objdump reads its messages as instructions too
   4000b0:	mov    rbp,rsp
   4000b3:	sub    rsp,0x8
-  4000ba:	xor    ebx,ebx
-  4000bc:	movabs r8,0x28
-  4000c6:	mov    QWORD PTR [rip+0x1f33],r8        # 0x402000
-  4000cd:	movabs r8,0x3e8
-  4000d7:	mov    QWORD PTR [rip+0x1f2a],r8        # 0x402008
-  4000de:	movabs r8,0x3
-  4000e8:	mov    QWORD PTR [rip+0x1f21],r8        # 0x402010
-  4000ef:	movabs rax,0x3eb0c6f7a0b5ed8d
-  4000f9:	movq   xmm2,rax
-  4000fe:	movq   rax,xmm2
-  400103:	mov    QWORD PTR [rip+0x1f0e],rax        # 0x402018
-  40010a:	movabs rax,0x412e848000000000
-  400114:	movq   xmm2,rax
-  400119:	movq   rax,xmm2
-  40011e:	mov    QWORD PTR [rip+0x1efb],rax        # 0x402020
-  400125:	movabs r8,0x11
-  40012f:	mov    QWORD PTR [rip+0x1ef2],r8        # 0x402028
-  400136:	movabs rax,0x4030000000000000
-  400140:	movq   xmm2,rax
-  400145:	movq   rax,xmm2
-  40014a:	mov    QWORD PTR [rip+0x1edf],rax        # 0x402030
-  400151:	movabs rax,0x3fe0000000000000
-  40015b:	movq   xmm2,rax
-  400160:	movq   rax,xmm2
-  400165:	mov    QWORD PTR [rip+0x1ecc],rax        # 0x402038
-  40016c:	lea    r8,[rip+0x1ecd]        # 0x402040
-  400173:	movabs rax,0x0
-  40017d:	mov    QWORD PTR [r8+riz*1+0x0],rax
-  400182:	movabs rax,0x1
-  40018c:	mov    QWORD PTR [r8+riz*1+0x8],rax
-  400191:	lea    r9,[rip+0x1ec0]        # 0x402058
-  400198:	mov    QWORD PTR [r8+riz*1+0x10],r9
-  40019d:	movabs rax,0x3fe3333333333333
-  4001a7:	movq   xmm2,rax
-  4001ac:	movabs rax,0x0
-  4001b6:	movq   xmm3,rax
-  4001bb:	movabs rax,0x3fe999999999999a
-  4001c5:	movq   xmm4,rax
-  4001ca:	lea    r8,[rip+0x1e8f]        # 0x402060
-  4001d1:	movabs rax,0x3
-  4001db:	mov    QWORD PTR [r8+riz*1+0x0],rax
-  4001e0:	movabs rax,0x3
-  4001ea:	mov    QWORD PTR [r8+riz*1+0x8],rax
-  4001ef:	lea    r9,[rip+0x1e82]        # 0x402078
-  4001f6:	mov    QWORD PTR [r8+riz*1+0x10],r9
-  4001fb:	movsd  QWORD PTR [rip+0x1e75],xmm2        # 0x402078
-  400203:	movsd  QWORD PTR [rip+0x1e75],xmm3        # 0x402080
-  40020b:	movsd  QWORD PTR [rip+0x1e75],xmm4        # 0x402088
-  400213:	movabs rax,0x0
-  40021d:	movq   xmm2,rax
-  400222:	movabs rax,0x0
-  40022c:	movq   xmm3,rax
-  400231:	movabs rax,0x0
-  40023b:	movq   xmm4,rax
-  400240:	lea    r8,[rip+0x1e49]        # 0x402090
-  400247:	movabs rax,0x3
-  400251:	mov    QWORD PTR [r8+riz*1+0x0],rax
-  400256:	movabs rax,0x3
-  400260:	mov    QWORD PTR [r8+riz*1+0x8],rax
-  400265:	lea    r9,[rip+0x1e3c]        # 0x4020a8
-  40026c:	mov    QWORD PTR [r8+riz*1+0x10],r9
-  400271:	movsd  QWORD PTR [rip+0x1e2f],xmm2        # 0x4020a8
-  400279:	movsd  QWORD PTR [rip+0x1e2f],xmm3        # 0x4020b0
-  400281:	movsd  QWORD PTR [rip+0x1e2f],xmm4        # 0x4020b8
-  400289:	movabs r8,0x0
-  400293:	cmp    r8,0xbb8
-  40029a:	jge    0x40031c
-  4002a0:	mov    rax,r8
-  4002a3:	movabs rcx,0x11
-  4002ad:	test   rcx,rcx
-  4002b0:	je     0x4007cc
-  4002b6:	cmp    rcx,0xffffffffffffffff
-  4002bd:	jne    0x4002ca
-  4002c3:	xor    eax,eax
-  4002c5:	jmp    0x4002d2
-  4002ca:	cqo
-  4002cc:	idiv   rcx
-  4002cf:	mov    rax,rdx
-  4002d2:	mov    r9,rax
-  4002d5:	cvtsi2sd xmm2,r9
-  4002da:	movabs rax,0x4030000000000000
-  4002e4:	movq   xmm3,rax
-  4002e9:	divsd  xmm2,xmm3
-  4002ed:	movabs rax,0x3fe0000000000000
-  4002f7:	movq   xmm3,rax
-  4002fc:	subsd  xmm2,xmm3
-  400300:	lea    r9,[rip+0x1d39]        # 0x402040
-  400307:	movq   rax,xmm2
-  40030c:	mov    rdx,r9
-  40030f:	call   0x400a45
-  400314:	inc    r8
-  400317:	jmp    0x400293
-  40031c:	movabs rax,0x0
-  400326:	movq   xmm2,rax
-  40032b:	movsd  QWORD PTR [rbp-0x8],xmm2
-  400333:	movabs r8,0x0
-  40033d:	cmp    r8,0x28
-  400344:	jge    0x400370
-  40034a:	call   0x400aea
-  40034f:	movq   xmm2,rax
-  400354:	movsd  xmm3,QWORD PTR [rbp-0x8]
-  40035c:	addsd  xmm3,xmm2
-  400360:	movsd  QWORD PTR [rbp-0x8],xmm3
-  400368:	inc    r8
-  40036b:	jmp    0x40033d
-  400370:	movabs rax,0x412e848000000000
-  40037a:	movq   xmm2,rax
-  40037f:	movsd  xmm3,QWORD PTR [rbp-0x8]
-  400387:	mulsd  xmm3,xmm2
-  40038b:	movabs rcx,0x43e0000000000000
-  400395:	movq   xmm2,rcx
-  40039a:	ucomisd xmm2,xmm3
-  40039e:	jbe    0x4008c0
-  4003a4:	movabs rcx,0xc3e0000000000000
-  4003ae:	movq   xmm2,rcx
-  4003b3:	ucomisd xmm3,xmm2
-  4003b7:	jb     0x4008c0
-  4003bd:	cvttsd2si r8,xmm3
-  4003c2:	mov    rax,r8
-  4003c5:	call   0x4003e0
-  4003ca:	movabs rax,0x3c
-  4003d4:	movabs rdi,0x0
-  4003de:	syscall
-  4003e0:	sub    rsp,0x20
-  4003e7:	lea    rsi,[rsp+0x20]
-  4003ef:	dec    rsi
-  4003f2:	movabs rdx,0xa
-  4003fc:	mov    BYTE PTR [rsi],dl
-  4003fe:	mov    rdi,rax
-  400401:	movabs rcx,0xa
-  40040b:	cqo
-  40040d:	idiv   rcx
-  400410:	test   rdx,rdx
-  400413:	jns    0x40041c
-  400419:	neg    rdx
-  40041c:	add    rdx,0x30
-  400423:	dec    rsi
-  400426:	mov    BYTE PTR [rsi],dl
-  400428:	test   rax,rax
-  40042b:	jne    0x40040b
-  400431:	test   rdi,rdi
-  400434:	jns    0x400449
-  40043a:	dec    rsi
-  40043d:	movabs rdx,0x2d
-  400447:	mov    BYTE PTR [rsi],dl
-  400449:	lea    rdx,[rsp+0x20]
-  400451:	sub    rdx,rsi
-  400454:	movabs rax,0x1
-  40045e:	movabs rdi,0x1
-  400468:	syscall
-  40046a:	add    rsp,0x20
-  400471:	ret
-  400472:	sub    rsp,0x20
-  400479:	lea    rsi,[rsp+0x20]
-  400481:	dec    rsi
-  400484:	movabs rdx,0xa
-  40048e:	mov    BYTE PTR [rsi],dl
-  400490:	movabs rcx,0xa
-  40049a:	xor    edx,edx
-  40049c:	div    rcx
-  40049f:	add    rdx,0x30
-  4004a6:	dec    rsi
-  4004a9:	mov    BYTE PTR [rsi],dl
-  4004ab:	test   rax,rax
-  4004ae:	jne    0x40049a
-  4004b4:	lea    rdx,[rsp+0x20]
-  4004bc:	sub    rdx,rsi
-  4004bf:	movabs rax,0x1
-  4004c9:	movabs rdi,0x1
-  4004d3:	syscall
-  4004d5:	add    rsp,0x20
-  4004dc:	ret
-  4004dd:	sub    rsp,0x20
-  4004e4:	lea    rsi,[rsp+0x20]
-  4004ec:	mov    rdi,rax
-  4004ef:	movabs rcx,0xa
-  4004f9:	cqo
-  4004fb:	idiv   rcx
-  4004fe:	test   rdx,rdx
-  400501:	jns    0x40050a
-  400507:	neg    rdx
-  40050a:	add    rdx,0x30
-  400511:	dec    rsi
-  400514:	mov    BYTE PTR [rsi],dl
-  400516:	test   rax,rax
-  400519:	jne    0x4004f9
-  40051f:	test   rdi,rdi
-  400522:	jns    0x400537
+  4000b7:	xor    ebx,ebx
+  4000b9:	mov    r8d,0x28
+  4000bf:	mov    QWORD PTR [rip+0x1f3a],r8        # 0x402000
+  4000c6:	mov    r8d,0x3e8
+  4000cc:	mov    QWORD PTR [rip+0x1f35],r8        # 0x402008
+  4000d3:	mov    r8d,0x3
+  4000d9:	mov    QWORD PTR [rip+0x1f30],r8        # 0x402010
+  4000e0:	movabs rax,0x3eb0c6f7a0b5ed8d
+  4000ea:	movq   xmm2,rax
+  4000ef:	movq   rax,xmm2
+  4000f4:	mov    QWORD PTR [rip+0x1f1d],rax        # 0x402018
+  4000fb:	movabs rax,0x412e848000000000
+  400105:	movq   xmm2,rax
+  40010a:	movq   rax,xmm2
+  40010f:	mov    QWORD PTR [rip+0x1f0a],rax        # 0x402020
+  400116:	mov    r8d,0x11
+  40011c:	mov    QWORD PTR [rip+0x1f05],r8        # 0x402028
+  400123:	movabs rax,0x4030000000000000
+  40012d:	movq   xmm2,rax
+  400132:	movq   rax,xmm2
+  400137:	mov    QWORD PTR [rip+0x1ef2],rax        # 0x402030
+  40013e:	movabs rax,0x3fe0000000000000
+  400148:	movq   xmm2,rax
+  40014d:	movq   rax,xmm2
+  400152:	mov    QWORD PTR [rip+0x1edf],rax        # 0x402038
+  400159:	lea    r8,[rip+0x1ee0]        # 0x402040
+  400160:	mov    eax,0x0
+  400165:	mov    QWORD PTR [r8],rax
+  400168:	mov    eax,0x1
+  40016d:	mov    QWORD PTR [r8+0x8],rax
+  400171:	lea    r9,[rip+0x1ee0]        # 0x402058
+  400178:	mov    QWORD PTR [r8+0x10],r9
+  40017c:	movabs rax,0x3fe3333333333333
+  400186:	movq   xmm2,rax
+  40018b:	mov    eax,0x0
+  400190:	movq   xmm3,rax
+  400195:	movabs rax,0x3fe999999999999a
+  40019f:	movq   xmm4,rax
+  4001a4:	lea    r8,[rip+0x1eb5]        # 0x402060
+  4001ab:	mov    eax,0x3
+  4001b0:	mov    QWORD PTR [r8],rax
+  4001b3:	mov    eax,0x3
+  4001b8:	mov    QWORD PTR [r8+0x8],rax
+  4001bc:	lea    r9,[rip+0x1eb5]        # 0x402078
+  4001c3:	mov    QWORD PTR [r8+0x10],r9
+  4001c7:	movsd  QWORD PTR [rip+0x1ea9],xmm2        # 0x402078
+  4001cf:	movsd  QWORD PTR [rip+0x1ea9],xmm3        # 0x402080
+  4001d7:	movsd  QWORD PTR [rip+0x1ea9],xmm4        # 0x402088
+  4001df:	mov    eax,0x0
+  4001e4:	movq   xmm2,rax
+  4001e9:	mov    eax,0x0
+  4001ee:	movq   xmm3,rax
+  4001f3:	mov    eax,0x0
+  4001f8:	movq   xmm4,rax
+  4001fd:	lea    r8,[rip+0x1e8c]        # 0x402090
+  400204:	mov    eax,0x3
+  400209:	mov    QWORD PTR [r8],rax
+  40020c:	mov    eax,0x3
+  400211:	mov    QWORD PTR [r8+0x8],rax
+  400215:	lea    r9,[rip+0x1e8c]        # 0x4020a8
+  40021c:	mov    QWORD PTR [r8+0x10],r9
+  400220:	movsd  QWORD PTR [rip+0x1e80],xmm2        # 0x4020a8
+  400228:	movsd  QWORD PTR [rip+0x1e80],xmm3        # 0x4020b0
+  400230:	movsd  QWORD PTR [rip+0x1e80],xmm4        # 0x4020b8
+  400238:	mov    r8d,0x0
+  40023e:	cmp    r8,0xbb8
+  400245:	jge    0x4002bf
+  40024b:	mov    rax,r8
+  40024e:	mov    ecx,0x11
+  400253:	test   rcx,rcx
+  400256:	je     0x400603
+  40025c:	cmp    rcx,0xffffffffffffffff
+  400260:	jne    0x40026d
+  400266:	xor    eax,eax
+  400268:	jmp    0x400275
+  40026d:	cqo
+  40026f:	idiv   rcx
+  400272:	mov    rax,rdx
+  400275:	mov    r9,rax
+  400278:	cvtsi2sd xmm2,r9
+  40027d:	movabs rax,0x4030000000000000
+  400287:	movq   xmm3,rax
+  40028c:	divsd  xmm2,xmm3
+  400290:	movabs rax,0x3fe0000000000000
+  40029a:	movq   xmm3,rax
+  40029f:	subsd  xmm2,xmm3
+  4002a3:	lea    r9,[rip+0x1d96]        # 0x402040
+  4002aa:	movq   rax,xmm2
+  4002af:	mov    rdx,r9
+  4002b2:	call   0x4007ae
+  4002b7:	inc    r8
+  4002ba:	jmp    0x40023e
+  4002bf:	mov    eax,0x0
+  4002c4:	movq   xmm2,rax
+  4002c9:	movsd  QWORD PTR [rbp-0x8],xmm2
+  4002ce:	mov    r8d,0x0
+  4002d4:	cmp    r8,0x28
+  4002d8:	jge    0x4002fe
+  4002de:	call   0x40082c
+  4002e3:	movq   xmm2,rax
+  4002e8:	movsd  xmm3,QWORD PTR [rbp-0x8]
+  4002ed:	addsd  xmm3,xmm2
+  4002f1:	movsd  QWORD PTR [rbp-0x8],xmm3
+  4002f6:	inc    r8
+  4002f9:	jmp    0x4002d4
+  4002fe:	movabs rax,0x412e848000000000
+  400308:	movq   xmm2,rax
+  40030d:	movsd  xmm3,QWORD PTR [rbp-0x8]
+  400312:	mulsd  xmm3,xmm2
+  400316:	movabs rcx,0x43e0000000000000
+  400320:	movq   xmm2,rcx
+  400325:	ucomisd xmm2,xmm3
+  400329:	jbe    0x400693
+  40032f:	movabs rcx,0xc3e0000000000000
+  400339:	movq   xmm2,rcx
+  40033e:	ucomisd xmm3,xmm2
+  400342:	jb     0x400693
+  400348:	cvttsd2si r8,xmm3
+  40034d:	mov    rax,r8
+  400350:	call   0x400361
+  400355:	mov    eax,0x3c
+  40035a:	mov    edi,0x0
+  40035f:	syscall
+  400361:	sub    rsp,0x20
+  400365:	lea    rsi,[rsp+0x20]
+  40036a:	dec    rsi
+  40036d:	mov    edx,0xa
+  400372:	mov    BYTE PTR [rsi],dl
+  400374:	mov    rdi,rax
+  400377:	mov    ecx,0xa
+  40037c:	cqo
+  40037e:	idiv   rcx
+  400381:	test   rdx,rdx
+  400384:	jns    0x40038d
+  40038a:	neg    rdx
+  40038d:	add    rdx,0x30
+  400391:	dec    rsi
+  400394:	mov    BYTE PTR [rsi],dl
+  400396:	test   rax,rax
+  400399:	jne    0x40037c
+  40039f:	test   rdi,rdi
+  4003a2:	jns    0x4003b2
+  4003a8:	dec    rsi
+  4003ab:	mov    edx,0x2d
+  4003b0:	mov    BYTE PTR [rsi],dl
+  4003b2:	lea    rdx,[rsp+0x20]
+  4003b7:	sub    rdx,rsi
+  4003ba:	mov    eax,0x1
+  4003bf:	mov    edi,0x1
+  4003c4:	syscall
+  4003c6:	add    rsp,0x20
+  4003ca:	ret
+  4003cb:	sub    rsp,0x20
+  4003cf:	lea    rsi,[rsp+0x20]
+  4003d4:	dec    rsi
+  4003d7:	mov    edx,0xa
+  4003dc:	mov    BYTE PTR [rsi],dl
+  4003de:	mov    ecx,0xa
+  4003e3:	xor    edx,edx
+  4003e5:	div    rcx
+  4003e8:	add    rdx,0x30
+  4003ec:	dec    rsi
+  4003ef:	mov    BYTE PTR [rsi],dl
+  4003f1:	test   rax,rax
+  4003f4:	jne    0x4003e3
+  4003fa:	lea    rdx,[rsp+0x20]
+  4003ff:	sub    rdx,rsi
+  400402:	mov    eax,0x1
+  400407:	mov    edi,0x1
+  40040c:	syscall
+  40040e:	add    rsp,0x20
+  400412:	ret
+  400413:	sub    rsp,0x20
+  400417:	lea    rsi,[rsp+0x20]
+  40041c:	mov    rdi,rax
+  40041f:	mov    ecx,0xa
+  400424:	cqo
+  400426:	idiv   rcx
+  400429:	test   rdx,rdx
+  40042c:	jns    0x400435
+  400432:	neg    rdx
+  400435:	add    rdx,0x30
+  400439:	dec    rsi
+  40043c:	mov    BYTE PTR [rsi],dl
+  40043e:	test   rax,rax
+  400441:	jne    0x400424
+  400447:	test   rdi,rdi
+  40044a:	jns    0x40045a
+  400450:	dec    rsi
+  400453:	mov    edx,0x2d
+  400458:	mov    BYTE PTR [rsi],dl
+  40045a:	lea    rdx,[rsp+0x20]
+  40045f:	sub    rdx,rsi
+  400462:	mov    eax,0x1
+  400467:	mov    edi,0x1
+  40046c:	syscall
+  40046e:	add    rsp,0x20
+  400472:	ret
+  400473:	sub    rsp,0x20
+  400477:	lea    rsi,[rsp+0x20]
+  40047c:	mov    ecx,0xa
+  400481:	xor    edx,edx
+  400483:	div    rcx
+  400486:	add    rdx,0x30
+  40048a:	dec    rsi
+  40048d:	mov    BYTE PTR [rsi],dl
+  40048f:	test   rax,rax
+  400492:	jne    0x400481
+  400498:	lea    rdx,[rsp+0x20]
+  40049d:	sub    rdx,rsi
+  4004a0:	mov    eax,0x1
+  4004a5:	mov    edi,0x1
+  4004aa:	syscall
+  4004ac:	add    rsp,0x20
+  4004b0:	ret
+  4004b1:	sub    rsp,0x20
+  4004b5:	lea    rsi,[rsp+0x20]
+  4004ba:	mov    rdi,rax
+  4004bd:	mov    ecx,0xa
+  4004c2:	cqo
+  4004c4:	idiv   rcx
+  4004c7:	test   rdx,rdx
+  4004ca:	jns    0x4004d3
+  4004d0:	neg    rdx
+  4004d3:	add    rdx,0x30
+  4004d7:	dec    rsi
+  4004da:	mov    BYTE PTR [rsi],dl
+  4004dc:	test   rax,rax
+  4004df:	jne    0x4004c2
+  4004e5:	test   rdi,rdi
+  4004e8:	jns    0x4004f8
+  4004ee:	dec    rsi
+  4004f1:	mov    edx,0x2d
+  4004f6:	mov    BYTE PTR [rsi],dl
+  4004f8:	lea    rdx,[rsp+0x20]
+  4004fd:	sub    rdx,rsi
+  400500:	mov    eax,0x1
+  400505:	mov    edi,0x2
+  40050a:	syscall
+  40050c:	add    rsp,0x20
+  400510:	ret
+  400511:	sub    rsp,0x20
+  400515:	lea    rsi,[rsp+0x20]
+  40051a:	mov    ecx,0xa
+  40051f:	xor    edx,edx
+  400521:	div    rcx
+  400524:	add    rdx,0x30
   400528:	dec    rsi
-  40052b:	movabs rdx,0x2d
-  400535:	mov    BYTE PTR [rsi],dl
-  400537:	lea    rdx,[rsp+0x20]
-  40053f:	sub    rdx,rsi
-  400542:	movabs rax,0x1
-  40054c:	movabs rdi,0x1
-  400556:	syscall
-  400558:	add    rsp,0x20
-  40055f:	ret
-  400560:	sub    rsp,0x20
-  400567:	lea    rsi,[rsp+0x20]
-  40056f:	movabs rcx,0xa
-  400579:	xor    edx,edx
-  40057b:	div    rcx
-  40057e:	add    rdx,0x30
-  400585:	dec    rsi
-  400588:	mov    BYTE PTR [rsi],dl
-  40058a:	test   rax,rax
-  40058d:	jne    0x400579
-  400593:	lea    rdx,[rsp+0x20]
-  40059b:	sub    rdx,rsi
-  40059e:	movabs rax,0x1
-  4005a8:	movabs rdi,0x1
-  4005b2:	syscall
-  4005b4:	add    rsp,0x20
-  4005bb:	ret
-  4005bc:	sub    rsp,0x20
-  4005c3:	lea    rsi,[rsp+0x20]
-  4005cb:	mov    rdi,rax
-  4005ce:	movabs rcx,0xa
-  4005d8:	cqo
-  4005da:	idiv   rcx
-  4005dd:	test   rdx,rdx
-  4005e0:	jns    0x4005e9
-  4005e6:	neg    rdx
-  4005e9:	add    rdx,0x30
-  4005f0:	dec    rsi
-  4005f3:	mov    BYTE PTR [rsi],dl
-  4005f5:	test   rax,rax
-  4005f8:	jne    0x4005d8
-  4005fe:	test   rdi,rdi
-  400601:	jns    0x400616
-  400607:	dec    rsi
-  40060a:	movabs rdx,0x2d
-  400614:	mov    BYTE PTR [rsi],dl
-  400616:	lea    rdx,[rsp+0x20]
-  40061e:	sub    rdx,rsi
-  400621:	movabs rax,0x1
-  40062b:	movabs rdi,0x2
-  400635:	syscall
-  400637:	add    rsp,0x20
-  40063e:	ret
-  40063f:	sub    rsp,0x20
-  400646:	lea    rsi,[rsp+0x20]
-  40064e:	movabs rcx,0xa
-  400658:	xor    edx,edx
-  40065a:	div    rcx
-  40065d:	add    rdx,0x30
-  400664:	dec    rsi
-  400667:	mov    BYTE PTR [rsi],dl
-  400669:	test   rax,rax
-  40066c:	jne    0x400658
-  400672:	lea    rdx,[rsp+0x20]
-  40067a:	sub    rdx,rsi
-  40067d:	movabs rax,0x1
-  400687:	movabs rdi,0x2
+  40052b:	mov    BYTE PTR [rsi],dl
+  40052d:	test   rax,rax
+  400530:	jne    0x40051f
+  400536:	lea    rdx,[rsp+0x20]
+  40053b:	sub    rdx,rsi
+  40053e:	mov    eax,0x1
+  400543:	mov    edi,0x2
+  400548:	syscall
+  40054a:	add    rsp,0x20
+  40054e:	ret
+  40054f:	mov    eax,0x1
+  400554:	mov    edi,0x2
+  400559:	lea    rsi,[rip+0x9d6]        # 0x400f36
+  400560:	mov    edx,0x12
+  400565:	syscall
+  400567:	mov    eax,0x3c
+  40056c:	mov    edi,0x1
+  400571:	syscall
+  400573:	mov    eax,0x1
+  400578:	mov    edi,0x2
+  40057d:	lea    rsi,[rip+0x9c4]        # 0x400f48
+  400584:	mov    edx,0x13
+  400589:	syscall
+  40058b:	mov    eax,0x3c
+  400590:	mov    edi,0x1
+  400595:	syscall
+  400597:	mov    eax,0x1
+  40059c:	mov    edi,0x2
+  4005a1:	lea    rsi,[rip+0x9b3]        # 0x400f5b
+  4005a8:	mov    edx,0x13
+  4005ad:	syscall
+  4005af:	mov    eax,0x3c
+  4005b4:	mov    edi,0x1
+  4005b9:	syscall
+  4005bb:	mov    eax,0x1
+  4005c0:	mov    edi,0x2
+  4005c5:	lea    rsi,[rip+0x9a2]        # 0x400f6e
+  4005cc:	mov    edx,0x13
+  4005d1:	syscall
+  4005d3:	mov    eax,0x3c
+  4005d8:	mov    edi,0x1
+  4005dd:	syscall
+  4005df:	mov    eax,0x1
+  4005e4:	mov    edi,0x2
+  4005e9:	lea    rsi,[rip+0x991]        # 0x400f81
+  4005f0:	mov    edx,0x13
+  4005f5:	syscall
+  4005f7:	mov    eax,0x3c
+  4005fc:	mov    edi,0x1
+  400601:	syscall
+  400603:	mov    eax,0x1
+  400608:	mov    edi,0x2
+  40060d:	lea    rsi,[rip+0x980]        # 0x400f94
+  400614:	mov    edx,0x17
+  400619:	syscall
+  40061b:	mov    eax,0x3c
+  400620:	mov    edi,0x1
+  400625:	syscall
+  400627:	mov    eax,0x1
+  40062c:	mov    edi,0x2
+  400631:	lea    rsi,[rip+0x973]        # 0x400fab
+  400638:	mov    edx,0x1a
+  40063d:	syscall
+  40063f:	mov    eax,0x3c
+  400644:	mov    edi,0x1
+  400649:	syscall
+  40064b:	mov    eax,0x1
+  400650:	mov    edi,0x2
+  400655:	lea    rsi,[rip+0x969]        # 0x400fc5
+  40065c:	mov    edx,0x1a
+  400661:	syscall
+  400663:	mov    eax,0x3c
+  400668:	mov    edi,0x1
+  40066d:	syscall
+  40066f:	mov    eax,0x1
+  400674:	mov    edi,0x2
+  400679:	lea    rsi,[rip+0x95f]        # 0x400fdf
+  400680:	mov    edx,0x14
+  400685:	syscall
+  400687:	mov    eax,0x3c
+  40068c:	mov    edi,0x1
   400691:	syscall
-  400693:	add    rsp,0x20
-  40069a:	ret
-  40069b:	movabs rax,0x1
-  4006a5:	movabs rdi,0x2
-  4006af:	lea    rsi,[rip+0xde9]        # 0x40149f
-  4006b6:	movabs rdx,0x12
-  4006c0:	syscall
-  4006c2:	movabs rax,0x3c
-  4006cc:	movabs rdi,0x1
-  4006d6:	syscall
-  4006d8:	movabs rax,0x1
-  4006e2:	movabs rdi,0x2
-  4006ec:	lea    rsi,[rip+0xdbe]        # 0x4014b1
-  4006f3:	movabs rdx,0x13
-  4006fd:	syscall
-  4006ff:	movabs rax,0x3c
-  400709:	movabs rdi,0x1
-  400713:	syscall
-  400715:	movabs rax,0x1
-  40071f:	movabs rdi,0x2
-  400729:	lea    rsi,[rip+0xd94]        # 0x4014c4
-  400730:	movabs rdx,0x13
-  40073a:	syscall
-  40073c:	movabs rax,0x3c
-  400746:	movabs rdi,0x1
-  400750:	syscall
-  400752:	movabs rax,0x1
-  40075c:	movabs rdi,0x2
-  400766:	lea    rsi,[rip+0xd6a]        # 0x4014d7
-  40076d:	movabs rdx,0x13
-  400777:	syscall
-  400779:	movabs rax,0x3c
-  400783:	movabs rdi,0x1
-  40078d:	syscall
-  40078f:	movabs rax,0x1
-  400799:	movabs rdi,0x2
-  4007a3:	lea    rsi,[rip+0xd40]        # 0x4014ea
-  4007aa:	movabs rdx,0x13
-  4007b4:	syscall
-  4007b6:	movabs rax,0x3c
-  4007c0:	movabs rdi,0x1
-  4007ca:	syscall
-  4007cc:	movabs rax,0x1
-  4007d6:	movabs rdi,0x2
-  4007e0:	lea    rsi,[rip+0xd16]        # 0x4014fd
-  4007e7:	movabs rdx,0x17
-  4007f1:	syscall
-  4007f3:	movabs rax,0x3c
-  4007fd:	movabs rdi,0x1
-  400807:	syscall
-  400809:	movabs rax,0x1
-  400813:	movabs rdi,0x2
-  40081d:	lea    rsi,[rip+0xcf0]        # 0x401514
-  400824:	movabs rdx,0x1a
-  40082e:	syscall
-  400830:	movabs rax,0x3c
-  40083a:	movabs rdi,0x1
-  400844:	syscall
-  400846:	movabs rax,0x1
-  400850:	movabs rdi,0x2
-  40085a:	lea    rsi,[rip+0xccd]        # 0x40152e
-  400861:	movabs rdx,0x1a
-  40086b:	syscall
-  40086d:	movabs rax,0x3c
-  400877:	movabs rdi,0x1
-  400881:	syscall
-  400883:	movabs rax,0x1
-  40088d:	movabs rdi,0x2
-  400897:	lea    rsi,[rip+0xcaa]        # 0x401548
-  40089e:	movabs rdx,0x14
-  4008a8:	syscall
-  4008aa:	movabs rax,0x3c
-  4008b4:	movabs rdi,0x1
-  4008be:	syscall
-  4008c0:	movabs rax,0x1
-  4008ca:	movabs rdi,0x2
-  4008d4:	lea    rsi,[rip+0xc81]        # 0x40155c
-  4008db:	movabs rdx,0x36
-  4008e5:	syscall
-  4008e7:	movabs rax,0x3c
-  4008f1:	movabs rdi,0x1
-  4008fb:	syscall
-  4008fd:	push   rax
-  4008fe:	mov    rax,QWORD PTR [rdx+riz*1+0x0]
-  400903:	cmp    rax,QWORD PTR [rdx+riz*1+0x8]
-  400908:	jb     0x40098a
-  40090e:	movabs rax,0xc
-  400918:	xor    edi,edi
-  40091a:	syscall
-  40091c:	mov    rsi,rax
-  40091f:	mov    rdi,QWORD PTR [rdx+riz*1+0x8]
-  400924:	movabs rcx,0x2
-  40092e:	imul   rdi,rcx
-  400932:	add    rdi,0x7
-  400939:	and    rdi,0xfffffffffffffff8
-  400940:	add    rdi,rsi
-  400943:	movabs rax,0xc
-  40094d:	syscall
-  40094f:	cmp    rax,rdi
-  400952:	jb     0x400883
-  400958:	mov    rdi,QWORD PTR [rdx+riz*1+0x10]
-  40095d:	xor    ecx,ecx
-  40095f:	movzx  rax,BYTE PTR [rdi+rcx*1+0x0]
-  400965:	rex mov BYTE PTR [rsi+rcx*1+0x0],al
-  40096a:	inc    rcx
-  40096d:	cmp    rcx,QWORD PTR [rdx+riz*1+0x0]
-  400972:	jb     0x40095f
-  400978:	mov    QWORD PTR [rdx+riz*1+0x10],rsi
-  40097d:	mov    rax,QWORD PTR [rdx+riz*1+0x8]
-  400982:	add    rax,rax
-  400985:	mov    QWORD PTR [rdx+riz*1+0x8],rax
-  40098a:	mov    rcx,QWORD PTR [rdx+riz*1+0x0]
-  40098f:	pop    rax
-  400990:	mov    rdi,QWORD PTR [rdx+riz*1+0x10]
-  400995:	rex mov BYTE PTR [rdi+rcx*1+0x0],al
-  40099a:	inc    rcx
-  40099d:	mov    QWORD PTR [rdx+riz*1+0x0],rcx
-  4009a2:	ret
-  4009a3:	push   rax
-  4009a4:	mov    rax,QWORD PTR [rdx+riz*1+0x0]
-  4009a9:	cmp    rax,QWORD PTR [rdx+riz*1+0x8]
-  4009ae:	jb     0x400a2d
-  4009b4:	movabs rax,0xc
-  4009be:	xor    edi,edi
-  4009c0:	syscall
-  4009c2:	mov    rsi,rax
-  4009c5:	mov    rdi,QWORD PTR [rdx+riz*1+0x8]
-  4009ca:	movabs rcx,0x8
-  4009d4:	imul   rdi,rcx
-  4009d8:	add    rdi,0x7
-  4009df:	and    rdi,0xfffffffffffffff8
-  4009e6:	add    rdi,rsi
-  4009e9:	movabs rax,0xc
-  4009f3:	syscall
-  4009f5:	cmp    rax,rdi
-  4009f8:	jb     0x400883
-  4009fe:	mov    rdi,QWORD PTR [rdx+riz*1+0x10]
-  400a03:	xor    ecx,ecx
-  400a05:	mov    eax,DWORD PTR [rdi+rcx*4+0x0]
-  400a09:	mov    DWORD PTR [rsi+rcx*4+0x0],eax
-  400a0d:	inc    rcx
-  400a10:	cmp    rcx,QWORD PTR [rdx+riz*1+0x0]
-  400a15:	jb     0x400a05
-  400a1b:	mov    QWORD PTR [rdx+riz*1+0x10],rsi
-  400a20:	mov    rax,QWORD PTR [rdx+riz*1+0x8]
-  400a25:	add    rax,rax
-  400a28:	mov    QWORD PTR [rdx+riz*1+0x8],rax
-  400a2d:	mov    rcx,QWORD PTR [rdx+riz*1+0x0]
-  400a32:	pop    rax
-  400a33:	mov    rdi,QWORD PTR [rdx+riz*1+0x10]
-  400a38:	mov    DWORD PTR [rdi+rcx*4+0x0],eax
-  400a3c:	inc    rcx
-  400a3f:	mov    QWORD PTR [rdx+riz*1+0x0],rcx
-  400a44:	ret
-  400a45:	push   rax
-  400a46:	mov    rax,QWORD PTR [rdx+riz*1+0x0]
-  400a4b:	cmp    rax,QWORD PTR [rdx+riz*1+0x8]
-  400a50:	jb     0x400ad1
-  400a56:	movabs rax,0xc
-  400a60:	xor    edi,edi
-  400a62:	syscall
-  400a64:	mov    rsi,rax
-  400a67:	mov    rdi,QWORD PTR [rdx+riz*1+0x8]
-  400a6c:	movabs rcx,0x10
-  400a76:	imul   rdi,rcx
-  400a7a:	add    rdi,0x7
-  400a81:	and    rdi,0xfffffffffffffff8
-  400a88:	add    rdi,rsi
-  400a8b:	movabs rax,0xc
-  400a95:	syscall
-  400a97:	cmp    rax,rdi
-  400a9a:	jb     0x400883
-  400aa0:	mov    rdi,QWORD PTR [rdx+riz*1+0x10]
-  400aa5:	xor    ecx,ecx
-  400aa7:	mov    rax,QWORD PTR [rdi+rcx*8+0x0]
-  400aac:	mov    QWORD PTR [rsi+rcx*8+0x0],rax
-  400ab1:	inc    rcx
-  400ab4:	cmp    rcx,QWORD PTR [rdx+riz*1+0x0]
-  400ab9:	jb     0x400aa7
-  400abf:	mov    QWORD PTR [rdx+riz*1+0x10],rsi
-  400ac4:	mov    rax,QWORD PTR [rdx+riz*1+0x8]
-  400ac9:	add    rax,rax
-  400acc:	mov    QWORD PTR [rdx+riz*1+0x8],rax
-  400ad1:	mov    rcx,QWORD PTR [rdx+riz*1+0x0]
-  400ad6:	pop    rax
-  400ad7:	mov    rdi,QWORD PTR [rdx+riz*1+0x10]
-  400adc:	mov    QWORD PTR [rdi+rcx*8+0x0],rax
-  400ae1:	inc    rcx
-  400ae4:	mov    QWORD PTR [rdx+riz*1+0x0],rcx
-  400ae9:	ret
-  400aea:	push   rbp
-  400aeb:	mov    rbp,rsp
-  400aee:	sub    rsp,0x30
-  400af5:	mov    QWORD PTR [rbp-0x8],r8
-  400afc:	mov    QWORD PTR [rbp-0x10],r9
-  400b03:	mov    QWORD PTR [rbp-0x18],r10
-  400b0a:	mov    QWORD PTR [rbp-0x20],r12
-  400b11:	mov    QWORD PTR [rbp-0x28],r13
-  400b18:	mov    QWORD PTR [rbp-0x30],r14
-  400b1f:	inc    rbx
-  400b22:	cmp    rbx,0x3e8
-  400b29:	jg     0x400809
-  400b2f:	movabs rax,0x0
-  400b39:	movq   xmm2,rax
-  400b3e:	movabs r8,0x0
-  400b48:	lea    r9,[rip+0x14f1]        # 0x402040
-  400b4f:	mov    r10,QWORD PTR [r9+riz*1+0x10]
-  400b54:	cmp    r8,0x3e8
-  400b5b:	jge    0x400c91
-  400b61:	mov    r9,r8
-  400b64:	imul   r9,r9,0x3
-  400b6b:	jo     0x40078f
-  400b71:	mov    r12,r9
-  400b74:	add    r12,0x1
-  400b7b:	jo     0x40078f
-  400b81:	lea    r13,[rip+0x14b8]        # 0x402040
-  400b88:	cmp    r12,QWORD PTR [r13+riz*1+0x0]
-  400b8d:	jae    0x400846
-  400b93:	movsd  xmm3,QWORD PTR [r10+r12*8+0x0]
-  400b9a:	movsd  xmm4,QWORD PTR [rip+0x14e6]        # 0x402088
-  400ba2:	mulsd  xmm3,xmm4
-  400ba6:	mov    r13,r9
-  400ba9:	add    r13,0x2
-  400bb0:	jo     0x40078f
-  400bb6:	lea    r14,[rip+0x1483]        # 0x402040
-  400bbd:	cmp    r13,QWORD PTR [r14+riz*1+0x0]
-  400bc2:	jae    0x400846
-  400bc8:	movsd  xmm4,QWORD PTR [r10+r13*8+0x0]
-  400bcf:	movsd  xmm5,QWORD PTR [rip+0x14a9]        # 0x402080
-  400bd7:	mulsd  xmm4,xmm5
-  400bdb:	subsd  xmm3,xmm4
-  400bdf:	movsd  QWORD PTR [rip+0x14c1],xmm3        # 0x4020a8
-  400be7:	movsd  xmm3,QWORD PTR [r10+r13*8+0x0]
-  400bee:	movsd  xmm4,QWORD PTR [rip+0x1482]        # 0x402078
-  400bf6:	mulsd  xmm3,xmm4
-  400bfa:	lea    r13,[rip+0x143f]        # 0x402040
-  400c01:	cmp    r9,QWORD PTR [r13+riz*1+0x0]
-  400c06:	jae    0x400846
-  400c0c:	movsd  xmm4,QWORD PTR [r10+r9*8+0x0]
-  400c13:	movsd  xmm5,QWORD PTR [rip+0x146d]        # 0x402088
-  400c1b:	mulsd  xmm4,xmm5
-  400c1f:	subsd  xmm3,xmm4
-  400c23:	movsd  QWORD PTR [rip+0x1485],xmm3        # 0x4020b0
-  400c2b:	movsd  xmm3,QWORD PTR [r10+r9*8+0x0]
-  400c32:	movsd  xmm4,QWORD PTR [rip+0x1446]        # 0x402080
-  400c3a:	mulsd  xmm3,xmm4
-  400c3e:	movsd  xmm4,QWORD PTR [r10+r12*8+0x0]
-  400c45:	movsd  xmm5,QWORD PTR [rip+0x142b]        # 0x402078
-  400c4d:	mulsd  xmm4,xmm5
-  400c51:	subsd  xmm3,xmm4
-  400c55:	movsd  QWORD PTR [rip+0x145b],xmm3        # 0x4020b8
-  400c5d:	movsd  xmm3,QWORD PTR [rip+0x1443]        # 0x4020a8
-  400c65:	movsd  xmm4,xmm2
-  400c69:	addsd  xmm4,xmm3
-  400c6d:	movsd  xmm3,QWORD PTR [rip+0x143b]        # 0x4020b0
-  400c75:	addsd  xmm4,xmm3
-  400c79:	movsd  xmm3,QWORD PTR [rip+0x1437]        # 0x4020b8
-  400c81:	addsd  xmm4,xmm3
-  400c85:	movsd  xmm2,xmm4
-  400c89:	inc    r8
-  400c8c:	jmp    0x400b54
-  400c91:	movsd  xmm3,QWORD PTR [rip+0x13ef]        # 0x402088
-  400c99:	movabs rax,0x3eb0c6f7a0b5ed8d
-  400ca3:	movq   xmm4,rax
-  400ca8:	addsd  xmm3,xmm4
-  400cac:	movsd  QWORD PTR [rip+0x13d4],xmm3        # 0x402088
-  400cb4:	movq   rax,xmm2
-  400cb9:	jmp    0x400cbe
-  400cbe:	dec    rbx
-  400cc1:	mov    r8,QWORD PTR [rbp-0x8]
-  400cc8:	mov    r9,QWORD PTR [rbp-0x10]
-  400ccf:	mov    r10,QWORD PTR [rbp-0x18]
-  400cd6:	mov    r12,QWORD PTR [rbp-0x20]
-  400cdd:	mov    r13,QWORD PTR [rbp-0x28]
-  400ce4:	mov    r14,QWORD PTR [rbp-0x30]
-  400ceb:	mov    rsp,rbp
-  400cee:	pop    rbp
-  400cef:	ret
-  400cf0:	sub    rsp,0x650
-  400cf7:	mov    rdi,rax
-  400cfa:	movabs rcx,0x7ff0000000000000
-  400d04:	mov    rdx,rdi
-  400d07:	and    rdx,rcx
-  400d0a:	cmp    rdx,rcx
-  400d0d:	jne    0x400dc5
-  400d13:	movabs rcx,0xfffffffffffff
-  400d1d:	test   rdi,rcx
-  400d20:	jne    0x400d84
-  400d26:	test   rdi,rdi
-  400d29:	jns    0x400d43
-  400d2f:	movabs rdx,0x2d
-  400d39:	rex mov BYTE PTR [rsi+0x0],dl
-  400d40:	inc    rsi
-  400d43:	movabs rdx,0x69
-  400d4d:	rex mov BYTE PTR [rsi+0x0],dl
-  400d54:	inc    rsi
-  400d57:	movabs rdx,0x6e
-  400d61:	rex mov BYTE PTR [rsi+0x0],dl
-  400d68:	inc    rsi
-  400d6b:	movabs rdx,0x66
-  400d75:	rex mov BYTE PTR [rsi+0x0],dl
-  400d7c:	inc    rsi
-  400d7f:	jmp    0x4013c3
-  400d84:	movabs rdx,0x6e
-  400d8e:	rex mov BYTE PTR [rsi+0x0],dl
-  400d95:	inc    rsi
-  400d98:	movabs rdx,0x61
-  400da2:	rex mov BYTE PTR [rsi+0x0],dl
-  400da9:	inc    rsi
-  400dac:	movabs rdx,0x6e
-  400db6:	rex mov BYTE PTR [rsi+0x0],dl
-  400dbd:	inc    rsi
-  400dc0:	jmp    0x4013c3
-  400dc5:	test   rdi,rdi
-  400dc8:	jns    0x400de2
-  400dce:	movabs rdx,0x2d
-  400dd8:	rex mov BYTE PTR [rsi+0x0],dl
-  400ddf:	inc    rsi
-  400de2:	movabs rcx,0x7fffffffffffffff
-  400dec:	and    rdi,rcx
-  400def:	test   rdi,rdi
-  400df2:	jne    0x400fb5
-  400df8:	movabs rdx,0x30
-  400e02:	rex mov BYTE PTR [rsi+0x0],dl
-  400e09:	inc    rsi
-  400e0c:	movabs rdx,0x2e
-  400e16:	rex mov BYTE PTR [rsi+0x0],dl
-  400e1d:	inc    rsi
-  400e20:	movabs rdx,0x30
-  400e2a:	rex mov BYTE PTR [rsi+0x0],dl
-  400e31:	inc    rsi
-  400e34:	movabs rdx,0x30
-  400e3e:	rex mov BYTE PTR [rsi+0x0],dl
-  400e45:	inc    rsi
-  400e48:	movabs rdx,0x30
-  400e52:	rex mov BYTE PTR [rsi+0x0],dl
-  400e59:	inc    rsi
-  400e5c:	movabs rdx,0x30
-  400e66:	rex mov BYTE PTR [rsi+0x0],dl
+  400693:	mov    eax,0x1
+  400698:	mov    edi,0x2
+  40069d:	lea    rsi,[rip+0x94f]        # 0x400ff3
+  4006a4:	mov    edx,0x36
+  4006a9:	syscall
+  4006ab:	mov    eax,0x3c
+  4006b0:	mov    edi,0x1
+  4006b5:	syscall
+  4006b7:	push   rax
+  4006b8:	mov    rax,QWORD PTR [rdx]
+  4006bb:	cmp    rax,QWORD PTR [rdx+0x8]
+  4006bf:	jb     0x400721
+  4006c5:	mov    eax,0xc
+  4006ca:	xor    edi,edi
+  4006cc:	syscall
+  4006ce:	mov    rsi,rax
+  4006d1:	mov    rdi,QWORD PTR [rdx+0x8]
+  4006d5:	mov    ecx,0x2
+  4006da:	imul   rdi,rcx
+  4006de:	add    rdi,0x7
+  4006e2:	and    rdi,0xfffffffffffffff8
+  4006e6:	add    rdi,rsi
+  4006e9:	mov    eax,0xc
+  4006ee:	syscall
+  4006f0:	cmp    rax,rdi
+  4006f3:	jb     0x40066f
+  4006f9:	mov    rdi,QWORD PTR [rdx+0x10]
+  4006fd:	xor    ecx,ecx
+  4006ff:	movzx  eax,BYTE PTR [rdi+rcx*1]
+  400703:	mov    BYTE PTR [rsi+rcx*1],al
+  400706:	inc    rcx
+  400709:	cmp    rcx,QWORD PTR [rdx]
+  40070c:	jb     0x4006ff
+  400712:	mov    QWORD PTR [rdx+0x10],rsi
+  400716:	mov    rax,QWORD PTR [rdx+0x8]
+  40071a:	add    rax,rax
+  40071d:	mov    QWORD PTR [rdx+0x8],rax
+  400721:	mov    rcx,QWORD PTR [rdx]
+  400724:	pop    rax
+  400725:	mov    rdi,QWORD PTR [rdx+0x10]
+  400729:	mov    BYTE PTR [rdi+rcx*1],al
+  40072c:	inc    rcx
+  40072f:	mov    QWORD PTR [rdx],rcx
+  400732:	ret
+  400733:	push   rax
+  400734:	mov    rax,QWORD PTR [rdx]
+  400737:	cmp    rax,QWORD PTR [rdx+0x8]
+  40073b:	jb     0x40079c
+  400741:	mov    eax,0xc
+  400746:	xor    edi,edi
+  400748:	syscall
+  40074a:	mov    rsi,rax
+  40074d:	mov    rdi,QWORD PTR [rdx+0x8]
+  400751:	mov    ecx,0x8
+  400756:	imul   rdi,rcx
+  40075a:	add    rdi,0x7
+  40075e:	and    rdi,0xfffffffffffffff8
+  400762:	add    rdi,rsi
+  400765:	mov    eax,0xc
+  40076a:	syscall
+  40076c:	cmp    rax,rdi
+  40076f:	jb     0x40066f
+  400775:	mov    rdi,QWORD PTR [rdx+0x10]
+  400779:	xor    ecx,ecx
+  40077b:	mov    eax,DWORD PTR [rdi+rcx*4]
+  40077e:	mov    DWORD PTR [rsi+rcx*4],eax
+  400781:	inc    rcx
+  400784:	cmp    rcx,QWORD PTR [rdx]
+  400787:	jb     0x40077b
+  40078d:	mov    QWORD PTR [rdx+0x10],rsi
+  400791:	mov    rax,QWORD PTR [rdx+0x8]
+  400795:	add    rax,rax
+  400798:	mov    QWORD PTR [rdx+0x8],rax
+  40079c:	mov    rcx,QWORD PTR [rdx]
+  40079f:	pop    rax
+  4007a0:	mov    rdi,QWORD PTR [rdx+0x10]
+  4007a4:	mov    DWORD PTR [rdi+rcx*4],eax
+  4007a7:	inc    rcx
+  4007aa:	mov    QWORD PTR [rdx],rcx
+  4007ad:	ret
+  4007ae:	push   rax
+  4007af:	mov    rax,QWORD PTR [rdx]
+  4007b2:	cmp    rax,QWORD PTR [rdx+0x8]
+  4007b6:	jb     0x400819
+  4007bc:	mov    eax,0xc
+  4007c1:	xor    edi,edi
+  4007c3:	syscall
+  4007c5:	mov    rsi,rax
+  4007c8:	mov    rdi,QWORD PTR [rdx+0x8]
+  4007cc:	mov    ecx,0x10
+  4007d1:	imul   rdi,rcx
+  4007d5:	add    rdi,0x7
+  4007d9:	and    rdi,0xfffffffffffffff8
+  4007dd:	add    rdi,rsi
+  4007e0:	mov    eax,0xc
+  4007e5:	syscall
+  4007e7:	cmp    rax,rdi
+  4007ea:	jb     0x40066f
+  4007f0:	mov    rdi,QWORD PTR [rdx+0x10]
+  4007f4:	xor    ecx,ecx
+  4007f6:	mov    rax,QWORD PTR [rdi+rcx*8]
+  4007fa:	mov    QWORD PTR [rsi+rcx*8],rax
+  4007fe:	inc    rcx
+  400801:	cmp    rcx,QWORD PTR [rdx]
+  400804:	jb     0x4007f6
+  40080a:	mov    QWORD PTR [rdx+0x10],rsi
+  40080e:	mov    rax,QWORD PTR [rdx+0x8]
+  400812:	add    rax,rax
+  400815:	mov    QWORD PTR [rdx+0x8],rax
+  400819:	mov    rcx,QWORD PTR [rdx]
+  40081c:	pop    rax
+  40081d:	mov    rdi,QWORD PTR [rdx+0x10]
+  400821:	mov    QWORD PTR [rdi+rcx*8],rax
+  400825:	inc    rcx
+  400828:	mov    QWORD PTR [rdx],rcx
+  40082b:	ret
+  40082c:	push   rbp
+  40082d:	mov    rbp,rsp
+  400830:	sub    rsp,0x30
+  400834:	mov    QWORD PTR [rbp-0x8],r8
+  400838:	mov    QWORD PTR [rbp-0x10],r9
+  40083c:	mov    QWORD PTR [rbp-0x18],r10
+  400840:	mov    QWORD PTR [rbp-0x20],r12
+  400844:	mov    QWORD PTR [rbp-0x28],r13
+  400848:	mov    QWORD PTR [rbp-0x30],r14
+  40084c:	inc    rbx
+  40084f:	cmp    rbx,0x3e8
+  400856:	jg     0x400627
+  40085c:	mov    eax,0x0
+  400861:	movq   xmm2,rax
+  400866:	mov    r8d,0x0
+  40086c:	lea    r9,[rip+0x17cd]        # 0x402040
+  400873:	mov    r10,QWORD PTR [r9+0x10]
+  400877:	cmp    r8,0x3e8
+  40087e:	jge    0x4009a1
+  400884:	mov    r9,r8
+  400887:	imul   r9,r9,0x3
+  40088b:	jo     0x4005df
+  400891:	mov    r12,r9
+  400894:	add    r12,0x1
+  400898:	jo     0x4005df
+  40089e:	lea    r13,[rip+0x179b]        # 0x402040
+  4008a5:	cmp    r12,QWORD PTR [r13+0x0]
+  4008a9:	jae    0x40064b
+  4008af:	movsd  xmm3,QWORD PTR [r10+r12*8]
+  4008b5:	movsd  xmm4,QWORD PTR [rip+0x17cb]        # 0x402088
+  4008bd:	mulsd  xmm3,xmm4
+  4008c1:	mov    r13,r9
+  4008c4:	add    r13,0x2
+  4008c8:	jo     0x4005df
+  4008ce:	lea    r14,[rip+0x176b]        # 0x402040
+  4008d5:	cmp    r13,QWORD PTR [r14]
+  4008d8:	jae    0x40064b
+  4008de:	movsd  xmm4,QWORD PTR [r10+r13*8]
+  4008e4:	movsd  xmm5,QWORD PTR [rip+0x1794]        # 0x402080
+  4008ec:	mulsd  xmm4,xmm5
+  4008f0:	subsd  xmm3,xmm4
+  4008f4:	movsd  QWORD PTR [rip+0x17ac],xmm3        # 0x4020a8
+  4008fc:	movsd  xmm3,QWORD PTR [r10+r13*8]
+  400902:	movsd  xmm4,QWORD PTR [rip+0x176e]        # 0x402078
+  40090a:	mulsd  xmm3,xmm4
+  40090e:	lea    r13,[rip+0x172b]        # 0x402040
+  400915:	cmp    r9,QWORD PTR [r13+0x0]
+  400919:	jae    0x40064b
+  40091f:	movsd  xmm4,QWORD PTR [r10+r9*8]
+  400925:	movsd  xmm5,QWORD PTR [rip+0x175b]        # 0x402088
+  40092d:	mulsd  xmm4,xmm5
+  400931:	subsd  xmm3,xmm4
+  400935:	movsd  QWORD PTR [rip+0x1773],xmm3        # 0x4020b0
+  40093d:	movsd  xmm3,QWORD PTR [r10+r9*8]
+  400943:	movsd  xmm4,QWORD PTR [rip+0x1735]        # 0x402080
+  40094b:	mulsd  xmm3,xmm4
+  40094f:	movsd  xmm4,QWORD PTR [r10+r12*8]
+  400955:	movsd  xmm5,QWORD PTR [rip+0x171b]        # 0x402078
+  40095d:	mulsd  xmm4,xmm5
+  400961:	subsd  xmm3,xmm4
+  400965:	movsd  QWORD PTR [rip+0x174b],xmm3        # 0x4020b8
+  40096d:	movsd  xmm3,QWORD PTR [rip+0x1733]        # 0x4020a8
+  400975:	movsd  xmm4,xmm2
+  400979:	addsd  xmm4,xmm3
+  40097d:	movsd  xmm3,QWORD PTR [rip+0x172b]        # 0x4020b0
+  400985:	addsd  xmm4,xmm3
+  400989:	movsd  xmm3,QWORD PTR [rip+0x1727]        # 0x4020b8
+  400991:	addsd  xmm4,xmm3
+  400995:	movsd  xmm2,xmm4
+  400999:	inc    r8
+  40099c:	jmp    0x400877
+  4009a1:	movsd  xmm3,QWORD PTR [rip+0x16df]        # 0x402088
+  4009a9:	movabs rax,0x3eb0c6f7a0b5ed8d
+  4009b3:	movq   xmm4,rax
+  4009b8:	addsd  xmm3,xmm4
+  4009bc:	movsd  QWORD PTR [rip+0x16c4],xmm3        # 0x402088
+  4009c4:	movq   rax,xmm2
+  4009c9:	jmp    0x4009ce
+  4009ce:	dec    rbx
+  4009d1:	mov    r8,QWORD PTR [rbp-0x8]
+  4009d5:	mov    r9,QWORD PTR [rbp-0x10]
+  4009d9:	mov    r10,QWORD PTR [rbp-0x18]
+  4009dd:	mov    r12,QWORD PTR [rbp-0x20]
+  4009e1:	mov    r13,QWORD PTR [rbp-0x28]
+  4009e5:	mov    r14,QWORD PTR [rbp-0x30]
+  4009e9:	mov    rsp,rbp
+  4009ec:	pop    rbp
+  4009ed:	ret
+  4009ee:	sub    rsp,0x650
+  4009f5:	mov    rdi,rax
+  4009f8:	movabs rcx,0x7ff0000000000000
+  400a02:	mov    rdx,rdi
+  400a05:	and    rdx,rcx
+  400a08:	cmp    rdx,rcx
+  400a0b:	jne    0x400a7d
+  400a11:	movabs rcx,0xfffffffffffff
+  400a1b:	test   rdi,rcx
+  400a1e:	jne    0x400a5a
+  400a24:	test   rdi,rdi
+  400a27:	jns    0x400a37
+  400a2d:	mov    edx,0x2d
+  400a32:	mov    BYTE PTR [rsi],dl
+  400a34:	inc    rsi
+  400a37:	mov    edx,0x69
+  400a3c:	mov    BYTE PTR [rsi],dl
+  400a3e:	inc    rsi
+  400a41:	mov    edx,0x6e
+  400a46:	mov    BYTE PTR [rsi],dl
+  400a48:	inc    rsi
+  400a4b:	mov    edx,0x66
+  400a50:	mov    BYTE PTR [rsi],dl
+  400a52:	inc    rsi
+  400a55:	jmp    0x400eac
+  400a5a:	mov    edx,0x6e
+  400a5f:	mov    BYTE PTR [rsi],dl
+  400a61:	inc    rsi
+  400a64:	mov    edx,0x61
+  400a69:	mov    BYTE PTR [rsi],dl
+  400a6b:	inc    rsi
+  400a6e:	mov    edx,0x6e
+  400a73:	mov    BYTE PTR [rsi],dl
+  400a75:	inc    rsi
+  400a78:	jmp    0x400eac
+  400a7d:	test   rdi,rdi
+  400a80:	jns    0x400a90
+  400a86:	mov    edx,0x2d
+  400a8b:	mov    BYTE PTR [rsi],dl
+  400a8d:	inc    rsi
+  400a90:	movabs rcx,0x7fffffffffffffff
+  400a9a:	and    rdi,rcx
+  400a9d:	test   rdi,rdi
+  400aa0:	jne    0x400b87
+  400aa6:	mov    edx,0x30
+  400aab:	mov    BYTE PTR [rsi],dl
+  400aad:	inc    rsi
+  400ab0:	mov    edx,0x2e
+  400ab5:	mov    BYTE PTR [rsi],dl
+  400ab7:	inc    rsi
+  400aba:	mov    edx,0x30
+  400abf:	mov    BYTE PTR [rsi],dl
+  400ac1:	inc    rsi
+  400ac4:	mov    edx,0x30
+  400ac9:	mov    BYTE PTR [rsi],dl
+  400acb:	inc    rsi
+  400ace:	mov    edx,0x30
+  400ad3:	mov    BYTE PTR [rsi],dl
+  400ad5:	inc    rsi
+  400ad8:	mov    edx,0x30
+  400add:	mov    BYTE PTR [rsi],dl
+  400adf:	inc    rsi
+  400ae2:	mov    edx,0x30
+  400ae7:	mov    BYTE PTR [rsi],dl
+  400ae9:	inc    rsi
+  400aec:	mov    edx,0x30
+  400af1:	mov    BYTE PTR [rsi],dl
+  400af3:	inc    rsi
+  400af6:	mov    edx,0x30
+  400afb:	mov    BYTE PTR [rsi],dl
+  400afd:	inc    rsi
+  400b00:	mov    edx,0x30
+  400b05:	mov    BYTE PTR [rsi],dl
+  400b07:	inc    rsi
+  400b0a:	mov    edx,0x30
+  400b0f:	mov    BYTE PTR [rsi],dl
+  400b11:	inc    rsi
+  400b14:	mov    edx,0x30
+  400b19:	mov    BYTE PTR [rsi],dl
+  400b1b:	inc    rsi
+  400b1e:	mov    edx,0x30
+  400b23:	mov    BYTE PTR [rsi],dl
+  400b25:	inc    rsi
+  400b28:	mov    edx,0x30
+  400b2d:	mov    BYTE PTR [rsi],dl
+  400b2f:	inc    rsi
+  400b32:	mov    edx,0x30
+  400b37:	mov    BYTE PTR [rsi],dl
+  400b39:	inc    rsi
+  400b3c:	mov    edx,0x30
+  400b41:	mov    BYTE PTR [rsi],dl
+  400b43:	inc    rsi
+  400b46:	mov    edx,0x30
+  400b4b:	mov    BYTE PTR [rsi],dl
+  400b4d:	inc    rsi
+  400b50:	mov    edx,0x30
+  400b55:	mov    BYTE PTR [rsi],dl
+  400b57:	inc    rsi
+  400b5a:	mov    edx,0x65
+  400b5f:	mov    BYTE PTR [rsi],dl
+  400b61:	inc    rsi
+  400b64:	mov    edx,0x2b
+  400b69:	mov    BYTE PTR [rsi],dl
+  400b6b:	inc    rsi
+  400b6e:	mov    edx,0x30
+  400b73:	mov    BYTE PTR [rsi],dl
+  400b75:	inc    rsi
+  400b78:	mov    edx,0x30
+  400b7d:	mov    BYTE PTR [rsi],dl
+  400b7f:	inc    rsi
+  400b82:	jmp    0x400eac
+  400b87:	mov    rax,rdi
+  400b8a:	shr    rax,0x34
+  400b8e:	movabs rcx,0xfffffffffffff
+  400b98:	and    rdi,rcx
+  400b9b:	test   rax,rax
+  400b9e:	jne    0x400bb0
+  400ba4:	mov    rax,0xfffffffffffffbce
+  400bab:	jmp    0x400bc4
+  400bb0:	movabs rcx,0x10000000000000
+  400bba:	or     rdi,rcx
+  400bbd:	sub    rax,0x433
+  400bc4:	test   rax,rax
+  400bc7:	jns    0x400bf2
+  400bcd:	neg    rax
+  400bd0:	mov    QWORD PTR [rsp+0x610],rax
+  400bd8:	mov    QWORD PTR [rsp+0x618],rax
+  400be0:	mov    ecx,0x5
+  400be5:	mov    QWORD PTR [rsp+0x628],rcx
+  400bed:	jmp    0x400c11
+  400bf2:	mov    QWORD PTR [rsp+0x610],rax
+  400bfa:	xor    ecx,ecx
+  400bfc:	mov    QWORD PTR [rsp+0x618],rcx
+  400c04:	mov    ecx,0x2
+  400c09:	mov    QWORD PTR [rsp+0x628],rcx
+  400c11:	mov    QWORD PTR [rsp+0x640],rsi
+  400c19:	mov    rax,rdi
+  400c1c:	xor    edx,edx
+  400c1e:	mov    ecx,0x3b9aca00
+  400c23:	div    rcx
+  400c26:	xor    edi,edi
+  400c28:	mov    QWORD PTR [rsp+rdi*8],rdx
+  400c2c:	inc    rdi
+  400c2f:	mov    QWORD PTR [rsp+rdi*8],rax
+  400c33:	mov    eax,0x2
+  400c38:	mov    QWORD PTR [rsp+0x620],rax
+  400c40:	mov    rax,QWORD PTR [rsp+0x610]
+  400c48:	test   rax,rax
+  400c4b:	je     0x400cb9
+  400c51:	dec    rax
+  400c54:	mov    QWORD PTR [rsp+0x610],rax
+  400c5c:	xor    edi,edi
+  400c5e:	xor    esi,esi
+  400c60:	mov    rax,QWORD PTR [rsp+0x620]
+  400c68:	cmp    rdi,rax
+  400c6b:	jae    0x400c9c
+  400c71:	mov    rax,QWORD PTR [rsp+rdi*8]
+  400c75:	mov    rcx,QWORD PTR [rsp+0x628]
+  400c7d:	mul    rcx
+  400c80:	add    rax,rsi
+  400c83:	xor    edx,edx
+  400c85:	mov    ecx,0x3b9aca00
+  400c8a:	div    rcx
+  400c8d:	mov    QWORD PTR [rsp+rdi*8],rdx
+  400c91:	mov    rsi,rax
+  400c94:	inc    rdi
+  400c97:	jmp    0x400c60
+  400c9c:	test   rsi,rsi
+  400c9f:	je     0x400c40
+  400ca5:	mov    QWORD PTR [rsp+rdi*8],rsi
+  400ca9:	inc    rdi
+  400cac:	mov    QWORD PTR [rsp+0x620],rdi
+  400cb4:	jmp    0x400c40
+  400cb9:	lea    rsi,[rsp+0x2d0]
+  400cc1:	mov    eax,0x30
+  400cc6:	mov    BYTE PTR [rsi],al
+  400cc8:	inc    rsi
+  400ccb:	mov    rdi,QWORD PTR [rsp+0x620]
+  400cd3:	test   rdi,rdi
+  400cd6:	je     0x400d1c
+  400cdc:	dec    rdi
+  400cdf:	mov    rax,QWORD PTR [rsp+rdi*8]
+  400ce3:	mov    QWORD PTR [rsp+0x648],rsi
+  400ceb:	add    rsi,0x9
+  400cef:	dec    rsi
+  400cf2:	xor    edx,edx
+  400cf4:	mov    ecx,0xa
+  400cf9:	div    rcx
+  400cfc:	add    rdx,0x30
+  400d00:	mov    BYTE PTR [rsi],dl
+  400d02:	mov    rcx,QWORD PTR [rsp+0x648]
+  400d0a:	cmp    rsi,rcx
+  400d0d:	jne    0x400cef
+  400d13:	add    rsi,0x9
+  400d17:	jmp    0x400cd3
+  400d1c:	mov    QWORD PTR [rsp+0x630],rsi
+  400d24:	mov    ecx,0x14
+  400d29:	mov    eax,0x30
+  400d2e:	mov    BYTE PTR [rsi],al
+  400d30:	inc    rsi
+  400d33:	dec    rcx
+  400d36:	jne    0x400d2e
+  400d3c:	lea    rsi,[rsp+0x2d1]
+  400d44:	movzx  eax,BYTE PTR [rsi]
+  400d47:	cmp    rax,0x30
+  400d4b:	jne    0x400d59
+  400d51:	inc    rsi
+  400d54:	jmp    0x400d44
+  400d59:	movzx  eax,BYTE PTR [rsi+0x11]
+  400d5d:	cmp    rax,0x35
+  400d61:	jb     0x400ddf
+  400d67:	ja     0x400dab
+  400d6d:	movzx  edi,BYTE PTR [rsi+0x10]
+  400d71:	and    rdi,0x1
+  400d75:	mov    rcx,rsi
+  400d78:	add    rcx,0x12
+  400d7c:	mov    rdx,QWORD PTR [rsp+0x630]
+  400d84:	cmp    rcx,rdx
+  400d87:	jae    0x400da2
+  400d8d:	movzx  eax,BYTE PTR [rcx]
+  400d90:	cmp    rax,0x30
+  400d94:	jne    0x400dab
+  400d9a:	inc    rcx
+  400d9d:	jmp    0x400d84
+  400da2:	test   rdi,rdi
+  400da5:	je     0x400ddf
+  400dab:	mov    rcx,rsi
+  400dae:	add    rcx,0x10
+  400db2:	movzx  eax,BYTE PTR [rcx]
+  400db5:	cmp    rax,0x39
+  400db9:	jne    0x400dce
+  400dbf:	mov    eax,0x30
+  400dc4:	mov    BYTE PTR [rcx],al
+  400dc6:	dec    rcx
+  400dc9:	jmp    0x400db2
+  400dce:	inc    rax
+  400dd1:	mov    BYTE PTR [rcx],al
+  400dd3:	cmp    rcx,rsi
+  400dd6:	jae    0x400ddf
+  400ddc:	mov    rsi,rcx
+  400ddf:	mov    rax,QWORD PTR [rsp+0x630]
+  400de7:	sub    rax,rsi
+  400dea:	dec    rax
+  400ded:	mov    rcx,QWORD PTR [rsp+0x618]
+  400df5:	sub    rax,rcx
+  400df8:	mov    QWORD PTR [rsp+0x638],rax
+  400e00:	mov    rdi,rsi
+  400e03:	mov    rsi,QWORD PTR [rsp+0x640]
+  400e0b:	movzx  eax,BYTE PTR [rdi]
+  400e0e:	mov    BYTE PTR [rsi],al
+  400e10:	inc    rsi
+  400e13:	mov    edx,0x2e
+  400e18:	mov    BYTE PTR [rsi],dl
+  400e1a:	inc    rsi
+  400e1d:	inc    rdi
+  400e20:	mov    ecx,0x10
+  400e25:	movzx  eax,BYTE PTR [rdi]
+  400e28:	mov    BYTE PTR [rsi],al
+  400e2a:	inc    rsi
+  400e2d:	inc    rdi
+  400e30:	dec    rcx
+  400e33:	jne    0x400e25
+  400e39:	mov    edx,0x65
+  400e3e:	mov    BYTE PTR [rsi],dl
+  400e40:	inc    rsi
+  400e43:	mov    rax,QWORD PTR [rsp+0x638]
+  400e4b:	test   rax,rax
+  400e4e:	jns    0x400e66
+  400e54:	neg    rax
+  400e57:	mov    edx,0x2d
+  400e5c:	mov    BYTE PTR [rsi],dl
+  400e5e:	inc    rsi
+  400e61:	jmp    0x400e70
+  400e66:	mov    edx,0x2b
+  400e6b:	mov    BYTE PTR [rsi],dl
   400e6d:	inc    rsi
-  400e70:	movabs rdx,0x30
-  400e7a:	rex mov BYTE PTR [rsi+0x0],dl
-  400e81:	inc    rsi
-  400e84:	movabs rdx,0x30
-  400e8e:	rex mov BYTE PTR [rsi+0x0],dl
-  400e95:	inc    rsi
-  400e98:	movabs rdx,0x30
-  400ea2:	rex mov BYTE PTR [rsi+0x0],dl
+  400e70:	cmp    rax,0x64
+  400e74:	jb     0x400e90
+  400e7a:	xor    edx,edx
+  400e7c:	mov    ecx,0x64
+  400e81:	div    rcx
+  400e84:	add    rax,0x30
+  400e88:	mov    BYTE PTR [rsi],al
+  400e8a:	inc    rsi
+  400e8d:	mov    rax,rdx
+  400e90:	xor    edx,edx
+  400e92:	mov    ecx,0xa
+  400e97:	div    rcx
+  400e9a:	add    rax,0x30
+  400e9e:	mov    BYTE PTR [rsi],al
+  400ea0:	inc    rsi
+  400ea3:	add    rdx,0x30
+  400ea7:	mov    BYTE PTR [rsi],dl
   400ea9:	inc    rsi
-  400eac:	movabs rdx,0x30
-  400eb6:	rex mov BYTE PTR [rsi+0x0],dl
-  400ebd:	inc    rsi
-  400ec0:	movabs rdx,0x30
-  400eca:	rex mov BYTE PTR [rsi+0x0],dl
-  400ed1:	inc    rsi
-  400ed4:	movabs rdx,0x30
-  400ede:	rex mov BYTE PTR [rsi+0x0],dl
-  400ee5:	inc    rsi
-  400ee8:	movabs rdx,0x30
-  400ef2:	rex mov BYTE PTR [rsi+0x0],dl
-  400ef9:	inc    rsi
-  400efc:	movabs rdx,0x30
-  400f06:	rex mov BYTE PTR [rsi+0x0],dl
-  400f0d:	inc    rsi
-  400f10:	movabs rdx,0x30
-  400f1a:	rex mov BYTE PTR [rsi+0x0],dl
-  400f21:	inc    rsi
-  400f24:	movabs rdx,0x30
-  400f2e:	rex mov BYTE PTR [rsi+0x0],dl
-  400f35:	inc    rsi
-  400f38:	movabs rdx,0x30
-  400f42:	rex mov BYTE PTR [rsi+0x0],dl
-  400f49:	inc    rsi
-  400f4c:	movabs rdx,0x30
-  400f56:	rex mov BYTE PTR [rsi+0x0],dl
-  400f5d:	inc    rsi
-  400f60:	movabs rdx,0x65
-  400f6a:	rex mov BYTE PTR [rsi+0x0],dl
-  400f71:	inc    rsi
-  400f74:	movabs rdx,0x2b
-  400f7e:	rex mov BYTE PTR [rsi+0x0],dl
-  400f85:	inc    rsi
-  400f88:	movabs rdx,0x30
-  400f92:	rex mov BYTE PTR [rsi+0x0],dl
-  400f99:	inc    rsi
-  400f9c:	movabs rdx,0x30
-  400fa6:	rex mov BYTE PTR [rsi+0x0],dl
-  400fad:	inc    rsi
-  400fb0:	jmp    0x4013c3
-  400fb5:	mov    rax,rdi
-  400fb8:	shr    rax,0x34
-  400fbc:	movabs rcx,0xfffffffffffff
-  400fc6:	and    rdi,rcx
-  400fc9:	test   rax,rax
-  400fcc:	jne    0x400fe1
-  400fd2:	movabs rax,0xfffffffffffffbce
-  400fdc:	jmp    0x400ff5
-  400fe1:	movabs rcx,0x10000000000000
-  400feb:	or     rdi,rcx
-  400fee:	sub    rax,0x433
-  400ff5:	test   rax,rax
-  400ff8:	jns    0x401028
-  400ffe:	neg    rax
-  401001:	mov    QWORD PTR [rsp+0x610],rax
-  401009:	mov    QWORD PTR [rsp+0x618],rax
-  401011:	movabs rcx,0x5
-  40101b:	mov    QWORD PTR [rsp+0x628],rcx
-  401023:	jmp    0x40104c
-  401028:	mov    QWORD PTR [rsp+0x610],rax
-  401030:	xor    ecx,ecx
-  401032:	mov    QWORD PTR [rsp+0x618],rcx
-  40103a:	movabs rcx,0x2
-  401044:	mov    QWORD PTR [rsp+0x628],rcx
-  40104c:	mov    QWORD PTR [rsp+0x640],rsi
-  401054:	mov    rax,rdi
-  401057:	xor    edx,edx
-  401059:	movabs rcx,0x3b9aca00
-  401063:	div    rcx
-  401066:	xor    edi,edi
-  401068:	mov    QWORD PTR [rsp+rdi*8],rdx
-  40106c:	inc    rdi
-  40106f:	mov    QWORD PTR [rsp+rdi*8],rax
-  401073:	movabs rax,0x2
-  40107d:	mov    QWORD PTR [rsp+0x620],rax
-  401085:	mov    rax,QWORD PTR [rsp+0x610]
-  40108d:	test   rax,rax
-  401090:	je     0x401103
-  401096:	dec    rax
-  401099:	mov    QWORD PTR [rsp+0x610],rax
-  4010a1:	xor    edi,edi
-  4010a3:	xor    esi,esi
-  4010a5:	mov    rax,QWORD PTR [rsp+0x620]
-  4010ad:	cmp    rdi,rax
-  4010b0:	jae    0x4010e6
-  4010b6:	mov    rax,QWORD PTR [rsp+rdi*8]
-  4010ba:	mov    rcx,QWORD PTR [rsp+0x628]
-  4010c2:	mul    rcx
-  4010c5:	add    rax,rsi
-  4010c8:	xor    edx,edx
-  4010ca:	movabs rcx,0x3b9aca00
-  4010d4:	div    rcx
-  4010d7:	mov    QWORD PTR [rsp+rdi*8],rdx
-  4010db:	mov    rsi,rax
-  4010de:	inc    rdi
-  4010e1:	jmp    0x4010a5
-  4010e6:	test   rsi,rsi
-  4010e9:	je     0x401085
-  4010ef:	mov    QWORD PTR [rsp+rdi*8],rsi
-  4010f3:	inc    rdi
-  4010f6:	mov    QWORD PTR [rsp+0x620],rdi
-  4010fe:	jmp    0x401085
-  401103:	lea    rsi,[rsp+0x2d0]
-  40110b:	movabs rax,0x30
-  401115:	rex mov BYTE PTR [rsi+0x0],al
-  40111c:	inc    rsi
-  40111f:	mov    rdi,QWORD PTR [rsp+0x620]
-  401127:	test   rdi,rdi
-  40112a:	je     0x401183
-  401130:	dec    rdi
-  401133:	mov    rax,QWORD PTR [rsp+rdi*8]
-  401137:	mov    QWORD PTR [rsp+0x648],rsi
-  40113f:	add    rsi,0x9
-  401146:	dec    rsi
-  401149:	xor    edx,edx
-  40114b:	movabs rcx,0xa
-  401155:	div    rcx
-  401158:	add    rdx,0x30
-  40115f:	rex mov BYTE PTR [rsi+0x0],dl
-  401166:	mov    rcx,QWORD PTR [rsp+0x648]
-  40116e:	cmp    rsi,rcx
-  401171:	jne    0x401146
-  401177:	add    rsi,0x9
-  40117e:	jmp    0x401127
-  401183:	mov    QWORD PTR [rsp+0x630],rsi
-  40118b:	movabs rcx,0x14
-  401195:	movabs rax,0x30
-  40119f:	rex mov BYTE PTR [rsi+0x0],al
-  4011a6:	inc    rsi
-  4011a9:	dec    rcx
-  4011ac:	jne    0x40119f
-  4011b2:	lea    rsi,[rsp+0x2d1]
-  4011ba:	movzx  rax,BYTE PTR [rsi+0x0]
-  4011c2:	cmp    rax,0x30
-  4011c9:	jne    0x4011d7
-  4011cf:	inc    rsi
-  4011d2:	jmp    0x4011ba
-  4011d7:	movzx  rax,BYTE PTR [rsi+0x11]
-  4011df:	cmp    rax,0x35
-  4011e6:	jb     0x401290
-  4011ec:	ja     0x401242
-  4011f2:	movzx  rdi,BYTE PTR [rsi+0x10]
-  4011fa:	and    rdi,0x1
-  401201:	mov    rcx,rsi
-  401204:	add    rcx,0x12
-  40120b:	mov    rdx,QWORD PTR [rsp+0x630]
-  401213:	cmp    rcx,rdx
-  401216:	jae    0x401239
-  40121c:	movzx  rax,BYTE PTR [rcx+0x0]
-  401224:	cmp    rax,0x30
-  40122b:	jne    0x401242
-  401231:	inc    rcx
-  401234:	jmp    0x401213
-  401239:	test   rdi,rdi
-  40123c:	je     0x401290
-  401242:	mov    rcx,rsi
-  401245:	add    rcx,0x10
-  40124c:	movzx  rax,BYTE PTR [rcx+0x0]
-  401254:	cmp    rax,0x39
-  40125b:	jne    0x40127a
-  401261:	movabs rax,0x30
-  40126b:	rex mov BYTE PTR [rcx+0x0],al
-  401272:	dec    rcx
-  401275:	jmp    0x40124c
-  40127a:	inc    rax
-  40127d:	rex mov BYTE PTR [rcx+0x0],al
-  401284:	cmp    rcx,rsi
-  401287:	jae    0x401290
-  40128d:	mov    rsi,rcx
-  401290:	mov    rax,QWORD PTR [rsp+0x630]
-  401298:	sub    rax,rsi
-  40129b:	dec    rax
-  40129e:	mov    rcx,QWORD PTR [rsp+0x618]
-  4012a6:	sub    rax,rcx
-  4012a9:	mov    QWORD PTR [rsp+0x638],rax
-  4012b1:	mov    rdi,rsi
-  4012b4:	mov    rsi,QWORD PTR [rsp+0x640]
-  4012bc:	movzx  rax,BYTE PTR [rdi+0x0]
-  4012c4:	rex mov BYTE PTR [rsi+0x0],al
-  4012cb:	inc    rsi
-  4012ce:	movabs rdx,0x2e
-  4012d8:	rex mov BYTE PTR [rsi+0x0],dl
-  4012df:	inc    rsi
-  4012e2:	inc    rdi
-  4012e5:	movabs rcx,0x10
-  4012ef:	movzx  rax,BYTE PTR [rdi+0x0]
-  4012f7:	rex mov BYTE PTR [rsi+0x0],al
-  4012fe:	inc    rsi
-  401301:	inc    rdi
-  401304:	dec    rcx
-  401307:	jne    0x4012ef
-  40130d:	movabs rdx,0x65
-  401317:	rex mov BYTE PTR [rsi+0x0],dl
-  40131e:	inc    rsi
-  401321:	mov    rax,QWORD PTR [rsp+0x638]
-  401329:	test   rax,rax
-  40132c:	jns    0x40134e
-  401332:	neg    rax
-  401335:	movabs rdx,0x2d
-  40133f:	rex mov BYTE PTR [rsi+0x0],dl
-  401346:	inc    rsi
-  401349:	jmp    0x401362
-  40134e:	movabs rdx,0x2b
-  401358:	rex mov BYTE PTR [rsi+0x0],dl
-  40135f:	inc    rsi
-  401362:	cmp    rax,0x64
-  401369:	jb     0x401392
-  40136f:	xor    edx,edx
-  401371:	movabs rcx,0x64
-  40137b:	div    rcx
-  40137e:	add    rax,0x30
-  401385:	rex mov BYTE PTR [rsi+0x0],al
-  40138c:	inc    rsi
-  40138f:	mov    rax,rdx
-  401392:	xor    edx,edx
-  401394:	movabs rcx,0xa
-  40139e:	div    rcx
-  4013a1:	add    rax,0x30
-  4013a8:	rex mov BYTE PTR [rsi+0x0],al
-  4013af:	inc    rsi
-  4013b2:	add    rdx,0x30
-  4013b9:	rex mov BYTE PTR [rsi+0x0],dl
-  4013c0:	inc    rsi
-  4013c3:	add    rsp,0x650
-  4013ca:	ret
-  4013cb:	sub    rsp,0x30
-  4013d2:	lea    rsi,[rsp+0x0]
-  4013da:	call   0x400cf0
-  4013df:	movabs rdx,0xa
-  4013e9:	rex mov BYTE PTR [rsi+0x0],dl
-  4013f0:	inc    rsi
-  4013f3:	mov    rdx,rsi
-  4013f6:	lea    rsi,[rsp+0x0]
-  4013fe:	sub    rdx,rsi
-  401401:	movabs rax,0x1
-  40140b:	movabs rdi,0x1
-  401415:	syscall
-  401417:	add    rsp,0x30
-  40141e:	ret
-  40141f:	sub    rsp,0x30
-  401426:	lea    rsi,[rsp+0x0]
-  40142e:	call   0x400cf0
-  401433:	mov    rdx,rsi
-  401436:	lea    rsi,[rsp+0x0]
-  40143e:	sub    rdx,rsi
-  401441:	movabs rax,0x1
-  40144b:	movabs rdi,0x1
-  401455:	syscall
-  401457:	add    rsp,0x30
-  40145e:	ret
-  40145f:	sub    rsp,0x30
-  401466:	lea    rsi,[rsp+0x0]
-  40146e:	call   0x400cf0
-  401473:	mov    rdx,rsi
-  401476:	lea    rsi,[rsp+0x0]
-  40147e:	sub    rdx,rsi
-  401481:	movabs rax,0x1
-  40148b:	movabs rdi,0x2
-  401495:	syscall
-  401497:	add    rsp,0x30
-  40149e:	ret
-  40149f:	imul   esp,DWORD PTR [rcx+0x76],0x61
-  4014a3:	cmp    ah,BYTE PTR [rax]
-  4014a5:	jne    0x4014df
-  4014a7:	and    BYTE PTR [rdi+0x76],ch
-  4014aa:	gs jb  0x401513
-  4014ad:	ins    BYTE PTR es:[rdi],dx
-  4014ae:	outs   dx,DWORD PTR ds:[rsi]
-  4014af:	ja     0x4014bb
-  4014b1:	imul   esp,DWORD PTR [rcx+0x76],0x61
-  4014b5:	cmp    ah,BYTE PTR [rax]
-  4014b7:	jne    0x4014ec
-  4014b9:	xor    ah,BYTE PTR [rax]
-  4014bb:	outs   dx,DWORD PTR ds:[rsi]
-  4014bc:	jbe    0x401523
-  4014be:	jb     0x401526
-  4014c0:	ins    BYTE PTR es:[rdi],dx
-  4014c1:	outs   dx,DWORD PTR ds:[rsi]
-  4014c2:	ja     0x4014ce
-  4014c4:	imul   esp,DWORD PTR [rcx+0x76],0x61
-  4014c8:	cmp    ah,BYTE PTR [rax]
-  4014ca:	imul   esi,DWORD PTR [rbx],0x766f2032
-  4014d0:	gs jb  0x401539
-  4014d3:	ins    BYTE PTR es:[rdi],dx
-  4014d4:	outs   dx,DWORD PTR ds:[rsi]
-  4014d5:	ja     0x4014e1
-  4014d7:	imul   esp,DWORD PTR [rcx+0x76],0x61
-  4014db:	cmp    ah,BYTE PTR [rax]
-  4014dd:	jne    0x401515
-  4014df:	xor    al,0x20
-  4014e1:	outs   dx,DWORD PTR ds:[rsi]
-  4014e2:	jbe    0x401549
-  4014e4:	jb     0x40154c
-  4014e6:	ins    BYTE PTR es:[rdi],dx
-  4014e7:	outs   dx,DWORD PTR ds:[rsi]
-  4014e8:	ja     0x4014f4
-  4014ea:	imul   esp,DWORD PTR [rcx+0x76],0x61
-  4014ee:	cmp    ah,BYTE PTR [rax]
-  4014f0:	imul   esi,DWORD PTR [rsi],0x766f2034
-  4014f6:	gs jb  0x40155f
-  4014f9:	ins    BYTE PTR es:[rdi],dx
-  4014fa:	outs   dx,DWORD PTR ds:[rsi]
-  4014fb:	ja     0x401507
-  4014fd:	imul   esp,DWORD PTR [rcx+0x76],0x61
-  401501:	cmp    ah,BYTE PTR [rax]
-  401503:	imul   esi,DWORD PTR fs:[rsi+0x69],0x6e6f6973
-  40150b:	and    BYTE PTR [rdx+0x79],ah
-  40150e:	and    BYTE PTR [rdx+0x65],bh
-  401511:	jb     0x401582
-  401513:	or     ch,BYTE PTR [rbx+0x61]
-  401516:	jbe    0x401579
-  401518:	cmp    ah,BYTE PTR [rax]
-  40151a:	movsxd esp,DWORD PTR [rcx+0x6c]
-  40151d:	ins    BYTE PTR es:[rdi],dx
-  40151e:	and    BYTE PTR [rbx+0x74],dh
-  401521:	(bad)
-  401522:	movsxd ebp,DWORD PTR [rbx+0x20]
-  401525:	je     0x401596
-  401527:	outs   dx,DWORD PTR ds:[rsi]
-  401528:	and    BYTE PTR [rbp+riz*2+0x65],ah
-  40152c:	jo     0x401538
-  40152e:	imul   esp,DWORD PTR [rcx+0x76],0x61
-  401532:	cmp    ah,BYTE PTR [rax]
-  401534:	imul   ebp,DWORD PTR [rsi+0x64],0x6f207865
-  40153b:	jne    0x4015b1
-  40153d:	and    BYTE PTR [rdi+0x66],ch
-  401540:	and    BYTE PTR [rdx+0x6f],ah
-  401543:	jne    0x4015b3
-  401545:	fs jae 0x401552
-  401548:	imul   esp,DWORD PTR [rcx+0x76],0x61
-  40154c:	cmp    ah,BYTE PTR [rax]
-  40154e:	outs   dx,DWORD PTR ds:[rsi]
-  40154f:	jne    0x4015c5
-  401551:	and    BYTE PTR [rdi+0x66],ch
-  401554:	and    BYTE PTR [rbp+0x65],ch
-  401557:	ins    DWORD PTR es:[rdi],dx
-  401558:	outs   dx,DWORD PTR ds:[rsi]
-  401559:	jb     0x4015d4
-  40155b:	or     ch,BYTE PTR [rbx+0x61]
-  40155e:	jbe    0x4015c1
-  401560:	cmp    ah,BYTE PTR [rax]
-  401562:	outs   dx,BYTE PTR ds:[rsi]
-  401563:	outs   dx,DWORD PTR ds:[rsi]
-  401564:	and    BYTE PTR [rcx+0x36],ch
-  401567:	xor    al,0x20
-  401569:	outs   dx,WORD PTR ds:[rsi]
-  40156b:	jb     0x40158d
-  40156d:	outs   dx,BYTE PTR ds:[rsi]
-  40156e:	(bad)
-  40156f:	outs   dx,BYTE PTR ds:[rsi]
-  401570:	sub    al,0x20
-  401572:	(bad)
-  401573:	outs   dx,BYTE PTR ds:[rsi]
-  401574:	and    BYTE PTR [rcx+0x6e],ch
-  401577:	imul   bp,WORD PTR [rsi+0x69],0x7974
-  40157d:	and    BYTE PTR [rdi+0x72],ch
-  401580:	and    BYTE PTR [rcx+0x20],ah
-  401583:	jbe    0x4015e6
-  401585:	ins    BYTE PTR es:[rdi],dx
-  401586:	jne    0x4015ed
-  401588:	and    BYTE PTR [rax+0x61],dh
-  40158b:	jae    0x401601
-  40158d:	and    BYTE PTR [rcx+0x36],ch
-  401590:	xor    al,0xa
+  400eac:	add    rsp,0x650
+  400eb3:	ret
+  400eb4:	sub    rsp,0x30
+  400eb8:	lea    rsi,[rsp]
+  400ebc:	call   0x4009ee
+  400ec1:	mov    edx,0xa
+  400ec6:	mov    BYTE PTR [rsi],dl
+  400ec8:	inc    rsi
+  400ecb:	mov    rdx,rsi
+  400ece:	lea    rsi,[rsp]
+  400ed2:	sub    rdx,rsi
+  400ed5:	mov    eax,0x1
+  400eda:	mov    edi,0x1
+  400edf:	syscall
+  400ee1:	add    rsp,0x30
+  400ee5:	ret
+  400ee6:	sub    rsp,0x30
+  400eea:	lea    rsi,[rsp]
+  400eee:	call   0x4009ee
+  400ef3:	mov    rdx,rsi
+  400ef6:	lea    rsi,[rsp]
+  400efa:	sub    rdx,rsi
+  400efd:	mov    eax,0x1
+  400f02:	mov    edi,0x1
+  400f07:	syscall
+  400f09:	add    rsp,0x30
+  400f0d:	ret
+  400f0e:	sub    rsp,0x30
+  400f12:	lea    rsi,[rsp]
+  400f16:	call   0x4009ee
+  400f1b:	mov    rdx,rsi
+  400f1e:	lea    rsi,[rsp]
+  400f22:	sub    rdx,rsi
+  400f25:	mov    eax,0x1
+  400f2a:	mov    edi,0x2
+  400f2f:	syscall
+  400f31:	add    rsp,0x30
+  400f35:	ret
+  400f36:	imul   esp,DWORD PTR [rcx+0x76],0x61
+  400f3a:	cmp    ah,BYTE PTR [rax]
+  400f3c:	jne    0x400f76
+  400f3e:	and    BYTE PTR [rdi+0x76],ch
+  400f41:	gs jb  0x400faa
+  400f44:	ins    BYTE PTR es:[rdi],dx
+  400f45:	outs   dx,DWORD PTR ds:[rsi]
+  400f46:	ja     0x400f52
+  400f48:	imul   esp,DWORD PTR [rcx+0x76],0x61
+  400f4c:	cmp    ah,BYTE PTR [rax]
+  400f4e:	jne    0x400f83
+  400f50:	xor    ah,BYTE PTR [rax]
+  400f52:	outs   dx,DWORD PTR ds:[rsi]
+  400f53:	jbe    0x400fba
+  400f55:	jb     0x400fbd
+  400f57:	ins    BYTE PTR es:[rdi],dx
+  400f58:	outs   dx,DWORD PTR ds:[rsi]
+  400f59:	ja     0x400f65
+  400f5b:	imul   esp,DWORD PTR [rcx+0x76],0x61
+  400f5f:	cmp    ah,BYTE PTR [rax]
+  400f61:	imul   esi,DWORD PTR [rbx],0x766f2032
+  400f67:	gs jb  0x400fd0
+  400f6a:	ins    BYTE PTR es:[rdi],dx
+  400f6b:	outs   dx,DWORD PTR ds:[rsi]
+  400f6c:	ja     0x400f78
+  400f6e:	imul   esp,DWORD PTR [rcx+0x76],0x61
+  400f72:	cmp    ah,BYTE PTR [rax]
+  400f74:	jne    0x400fac
+  400f76:	xor    al,0x20
+  400f78:	outs   dx,DWORD PTR ds:[rsi]
+  400f79:	jbe    0x400fe0
+  400f7b:	jb     0x400fe3
+  400f7d:	ins    BYTE PTR es:[rdi],dx
+  400f7e:	outs   dx,DWORD PTR ds:[rsi]
+  400f7f:	ja     0x400f8b
+  400f81:	imul   esp,DWORD PTR [rcx+0x76],0x61
+  400f85:	cmp    ah,BYTE PTR [rax]
+  400f87:	imul   esi,DWORD PTR [rsi],0x766f2034
+  400f8d:	gs jb  0x400ff6
+  400f90:	ins    BYTE PTR es:[rdi],dx
+  400f91:	outs   dx,DWORD PTR ds:[rsi]
+  400f92:	ja     0x400f9e
+  400f94:	imul   esp,DWORD PTR [rcx+0x76],0x61
+  400f98:	cmp    ah,BYTE PTR [rax]
+  400f9a:	imul   esi,DWORD PTR fs:[rsi+0x69],0x6e6f6973
+  400fa2:	and    BYTE PTR [rdx+0x79],ah
+  400fa5:	and    BYTE PTR [rdx+0x65],bh
+  400fa8:	jb     0x401019
+  400faa:	or     ch,BYTE PTR [rbx+0x61]
+  400fad:	jbe    0x401010
+  400faf:	cmp    ah,BYTE PTR [rax]
+  400fb1:	movsxd esp,DWORD PTR [rcx+0x6c]
+  400fb4:	ins    BYTE PTR es:[rdi],dx
+  400fb5:	and    BYTE PTR [rbx+0x74],dh
+  400fb8:	(bad)
+  400fb9:	movsxd ebp,DWORD PTR [rbx+0x20]
+  400fbc:	je     0x40102d
+  400fbe:	outs   dx,DWORD PTR ds:[rsi]
+  400fbf:	and    BYTE PTR [rbp+riz*2+0x65],ah
+  400fc3:	jo     0x400fcf
+  400fc5:	imul   esp,DWORD PTR [rcx+0x76],0x61
+  400fc9:	cmp    ah,BYTE PTR [rax]
+  400fcb:	imul   ebp,DWORD PTR [rsi+0x64],0x6f207865
+  400fd2:	jne    0x401048
+  400fd4:	and    BYTE PTR [rdi+0x66],ch
+  400fd7:	and    BYTE PTR [rdx+0x6f],ah
+  400fda:	jne    0x40104a
+  400fdc:	fs jae 0x400fe9
+  400fdf:	imul   esp,DWORD PTR [rcx+0x76],0x61
+  400fe3:	cmp    ah,BYTE PTR [rax]
+  400fe5:	outs   dx,DWORD PTR ds:[rsi]
+  400fe6:	jne    0x40105c
+  400fe8:	and    BYTE PTR [rdi+0x66],ch
+  400feb:	and    BYTE PTR [rbp+0x65],ch
+  400fee:	ins    DWORD PTR es:[rdi],dx
+  400fef:	outs   dx,DWORD PTR ds:[rsi]
+  400ff0:	jb     0x40106b
+  400ff2:	or     ch,BYTE PTR [rbx+0x61]
+  400ff5:	jbe    0x401058
+  400ff7:	cmp    ah,BYTE PTR [rax]
+  400ff9:	outs   dx,BYTE PTR ds:[rsi]
+  400ffa:	outs   dx,DWORD PTR ds:[rsi]
+  400ffb:	and    BYTE PTR [rcx+0x36],ch
+  400ffe:	xor    al,0x20
+  401000:	outs   dx,WORD PTR ds:[rsi]
+  401002:	jb     0x401024
+  401004:	outs   dx,BYTE PTR ds:[rsi]
+  401005:	(bad)
+  401006:	outs   dx,BYTE PTR ds:[rsi]
+  401007:	sub    al,0x20
+  401009:	(bad)
+  40100a:	outs   dx,BYTE PTR ds:[rsi]
+  40100b:	and    BYTE PTR [rcx+0x6e],ch
+  40100e:	imul   bp,WORD PTR [rsi+0x69],0x7974
+  401014:	and    BYTE PTR [rdi+0x72],ch
+  401017:	and    BYTE PTR [rcx+0x20],ah
+  40101a:	jbe    0x40107d
+  40101c:	ins    BYTE PTR es:[rdi],dx
+  40101d:	jne    0x401084
+  40101f:	and    BYTE PTR [rax+0x61],dh
+  401022:	jae    0x401098
+  401024:	and    BYTE PTR [rcx+0x36],ch
+  401027:	xor    al,0xa
