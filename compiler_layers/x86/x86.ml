@@ -43,6 +43,7 @@ type label =
   | Digit_positive
   | Positive
   | Push_room
+  | Copying_elements
   | Otherwise of int
   | Joined of int
   | Loop_top of int
@@ -131,7 +132,6 @@ type ('r, 'x) instr =
   | Store_element of { address : 'r element_address; from : 'r; width : width }
   | Load_f64_element of { into : 'x; address : 'r element_address }
   | Store_f64_element of { address : 'r element_address; from : 'x }
-  | Copy_elements of { header : 'r; block : 'r; pointer : 'r; counter : 'r; value : 'r; width : width }
   | Add of 'r * 'r
   | Sub of 'r * 'r
   | Imul of 'r * 'r
@@ -261,8 +261,6 @@ let mapped f g = function
   | Store_element { address; from; width } -> Store_element { address = address_mapped f address; from = f from; width }
   | Load_f64_element { into; address } -> Load_f64_element { into = g into; address = address_mapped f address }
   | Store_f64_element { address; from } -> Store_f64_element { address = address_mapped f address; from = g from }
-  | Copy_elements { header; block; pointer; counter; value; width } ->
-      Copy_elements { header = f header; block = f block; pointer = f pointer; counter = f counter; value = f value; width }
   | Add (d, s) -> Add (f d, f s)
   | Sub (d, s) -> Sub (f d, f s)
   | Imul (d, s) -> Imul (f d, f s)
@@ -341,7 +339,6 @@ let uses = function
   | Store_element { address; from; width = _ } -> reading (address_reads address @ [ from ])
   | Load_f64_element { into; address } -> { (reading (address_reads address)) with float_writes = [ into ] }
   | Store_f64_element { address; from } -> { (reading (address_reads address)) with float_reads = [ from ] }
-  | Copy_elements { header; block; pointer; counter; value; width = _ } -> { (reading [ header; block ]) with writes = [ pointer; counter; value ] }
   | Add (d, s) | Sub (d, s) | Imul (d, s) | Or (d, s) | Xor (d, s) | And (d, s) | Add32 (d, s) | Sub32 (d, s) | Cmov (_, d, s) ->
       { (reading [ d; s ]) with writes = [ d ] }
   | Imul_imm (r, _) | Add_imm (r, _) | Sub_imm (r, _) | And_imm (r, _) | Inc r | Dec r | Neg r | Shr_imm (r, _) -> updating r
@@ -841,11 +838,11 @@ let shape = function
   | Here (Loop_exit k) -> Marks_exit k
   | Call (Defined _) -> Calls_defined
   | Here
-      ( Digit_loop | Digit_positive | Positive | Push_room | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _ | Unhalved _ | Converted _
+      ( Digit_loop | Digit_positive | Positive | Push_room | Copying_elements | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _ | Unhalved _ | Converted _
       | Printed _ | Epilogue )
   | Call (Routine _)
   | Load _ | Store _ | Load_xmm _ | Store_xmm _ | Store_global _ | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _
-  | Store_f64_element _ | Copy_elements _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
+  | Store_f64_element _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _
   | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _
   | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall ->
@@ -1285,7 +1282,9 @@ let push_routine w =
     Mov_imm (Rax, brk); Zero Rdi; Syscall; Mov (Rsi, Rax);
     Load_memory (Rdi, Capacity_at Rdx); Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx); Add_imm (Rdi, imm 7); And_imm (Rdi, imm (-8)); Add (Rdi, Rsi);
     Mov_imm (Rax, brk); Syscall; Cmp (Rax, Rdi); Trap_if (Below, Vocabulary.Out_of_memory);
-    Copy_elements { header = Rdx; block = Rsi; pointer = Rdi; counter = Rcx; value = Rax; width = w };
+    Load_memory (Rdi, Elements_at Rdx); Zero Rcx;
+    Here Copying_elements; Load_element { into = Rax; address = Indexed { elements = Rdi; index = By_register Rcx }; load = width_load w };
+    Store_element { address = Indexed { elements = Rsi; index = By_register Rcx }; from = Rax; width = w }; Inc Rcx; Cmp_memory (Rcx, Length_at Rdx); Jump (Below, Copying_elements);
     Store_memory (Elements_at Rdx, Rsi); Load_memory (Rax, Capacity_at Rdx); Add (Rax, Rax); Store_memory (Capacity_at Rdx, Rax);
     Here Push_room; Load_memory (Rcx, Length_at Rdx); Pop Rax;
     Load_memory (Rdi, Elements_at Rdx); Store_element { address = Indexed { elements = Rdi; index = By_register Rcx }; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
@@ -1340,7 +1339,7 @@ let here = function
   | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
   | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _
   | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _ | Load_memory _
-  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Copy_elements _ | Jump _ | Trap_if _ | Call _ | Ret
+  | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Jump _ | Trap_if _ | Call _ | Ret
   | Syscall | Jump_equality _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _
   | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ ->
       None
@@ -1363,7 +1362,7 @@ let condition_code = function
   | Parity -> Some 0x8a
 
 
-let rec instruction (i : machine) =
+let instruction (i : machine) =
   let b = Buffer.create 16 in
   let byte n = Buffer.add_char b (Char.chr n) in
   let int32 n = Buffer.add_int32_le b (Int32.of_int n) in
@@ -1461,7 +1460,6 @@ let rec instruction (i : machine) =
         int32 0;
         Some (Element_place { array; displacement = Element_constant.displacement at (width_bytes w) })
   in
-  let encoded i = Buffer.add_string b (fst (instruction i)) in
   let load_element into address load =
     let r = high into and x, bb = address_highs address in
     (match load with
@@ -1700,18 +1698,6 @@ let rec instruction (i : machine) =
     | Store_element { address; from; width = w } -> store_element from address w
     | Load_f64_element { into; address } -> f64_element 0x10 into address
     | Store_f64_element { address; from } -> f64_element 0x11 from address
-    | Copy_elements { header; block; pointer; counter; value; width = w } ->
-        encoded (Load_memory (pointer, Elements_at header));
-        encoded (Zero counter);
-        let top = Buffer.length b in
-        ignore (load_element value (Indexed { elements = pointer; index = By_register counter }) (width_load w));
-        ignore (store_element value (Indexed { elements = block; index = By_register counter }) w);
-        encoded (Inc counter);
-        encoded (Cmp_memory (counter, Length_at header));
-        byte 0x0f;
-        byte 0x82;
-        int32 (top - (Buffer.length b + 4));
-        None
     | Jump (condition, label) -> jump condition (Inner label)
     | Jump_equality (Ordered_equal, label) ->
         byte (short_code Parity);
@@ -1818,6 +1804,72 @@ let rec instruction (i : machine) =
 
 let base = 0x400000
 let page = 0x1000
+let erratum_line = 32
+
+let nop_table =
+  [| "\x90"; "\x66\x90"; "\x0f\x1f\x00"; "\x0f\x1f\x40\x00"; "\x0f\x1f\x44\x00\x00"; "\x66\x0f\x1f\x44\x00\x00"; "\x0f\x1f\x80\x00\x00\x00\x00";
+     "\x0f\x1f\x84\x00\x00\x00\x00\x00"; "\x66\x0f\x1f\x84\x00\x00\x00\x00\x00" |]
+
+let rec nops n =
+  if n <= 0 then ""
+  else
+    let k = min n (Array.length nop_table) in
+    nop_table.(k - 1) ^ nops (n - k)
+
+type flow = Sets_fusible_flags | Transfers | Falls_through
+
+let flow = function
+  | Cmp _ | Cmp_imm _ | Cmp_memory _ | Test _ | Add _ | Sub _ | And _ | Add_imm _ | Sub_imm _ | And_imm _ | Add32 _ | Sub32 _ | Inc _ | Dec _ -> Sets_fusible_flags
+  | Jump _ | Jump_equality _ | Trap_if _ | Call _ | Ret -> Transfers
+  | Here _ | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Imul _ | Imul_imm _ | Cmov _ | Mul32 _ | Zero _ | Neg _ | Cqo
+  | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _
+  | Load_memory _ | Store_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Syscall | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _
+  | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | Store_stack _ | Load_limb _ | Store_limb _
+  | Load_byte _ | Store_byte _ ->
+      Falls_through
+
+type encoded = { label : label option; flow : flow; bytes : string; target : place option }
+type piece = Instruction of encoded | Padding of string
+
+let piece_bytes = function Instruction { bytes; label = _; flow = _; target = _ } | Padding bytes -> bytes
+let transfers i = match i.flow with Transfers -> true | Sets_fusible_flags | Falls_through -> false
+let touches_line at length = at / erratum_line <> (at + length - 1) / erratum_line || (at + length) mod erratum_line = 0
+
+let looped instructions =
+  let found = Array.make (Array.length instructions) false in
+  let labels = Hashtbl.create 16 in
+  Array.iteri
+    (fun k { label; target; flow = _; bytes = _ } ->
+      Option.iter (fun l -> Hashtbl.replace labels l k) label;
+      match target with
+      | Some (Inner l) -> Option.iter (fun top -> for i = top to k do found.(i) <- true done) (Hashtbl.find_opt labels l)
+      | Some (Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _) | None -> ())
+    instructions;
+  found
+
+let jumps_off_lines code_at blocks =
+  let rec placed in_loop at k pieces = function
+    | [] -> (at, List.rev pieces)
+    | first :: rest ->
+        let unit, rest =
+          match (first.flow, rest) with
+          | Sets_fusible_flags, second :: after when transfers second -> ([ first; second ], after)
+          | (Sets_fusible_flags | Transfers | Falls_through), _ -> ([ first ], rest)
+        in
+        let length = List.fold_left (fun total i -> total + String.length i.bytes) 0 unit in
+        let padding = if in_loop.(k) && List.exists transfers unit && touches_line (code_at + at) length then erratum_line - ((code_at + at) mod erratum_line) else 0 in
+        let pieces = if padding > 0 then Padding (nops padding) :: pieces else pieces in
+        placed in_loop (at + padding + length) (k + List.length unit) (List.rev_append (List.map (fun i -> Instruction i) unit) pieces) rest
+  in
+  List.rev
+    (snd
+       (List.fold_left
+          (fun (at, placed_blocks) (entry, instructions) ->
+            let at, pieces = placed (looped (Array.of_list instructions)) at 0 [] instructions in
+            (at, (entry, pieces) :: placed_blocks))
+          (0, []) blocks))
+
+type image = { image : string; loops : (int * int) list }
 
 let encode { blocks; messages; globals; arrays } =
   let array_starts, memory =
@@ -1828,8 +1880,13 @@ let encode { blocks; messages; globals; arrays } =
   let array_starts = List.rev array_starts in
   let segments = if memory = 0 then 1 else 2 in
   let headers = 64 + (56 * segments) in
-  let encoded = List.map (fun (entry, instrs) -> (entry, List.map (fun i -> (here i, instruction i)) instrs)) blocks in
-  let length pieces = List.fold_left (fun total (_, (bytes, _)) -> total + String.length bytes) 0 pieces in
+  let encoded i =
+    let bytes, target = instruction i in
+    { label = here i; flow = flow i; bytes; target }
+  in
+  let code_at = base + headers in
+  let encoded = jumps_off_lines code_at (List.map (fun (entry, instrs) -> (entry, List.map encoded instrs)) blocks) in
+  let length pieces = List.fold_left (fun total piece -> total + String.length (piece_bytes piece)) 0 pieces in
   let starts = Hashtbl.create 64 in
   let code_end =
     List.fold_left
@@ -1848,14 +1905,15 @@ let encode { blocks; messages; globals; arrays } =
   let total = headers + code_end + String.length (String.concat "" messages) in
   let globals_at = (total + page - 1) / page * page in
   let code = Buffer.create 4096 in
+  let loops = ref [] in
   List.iter
     (fun (_, pieces) ->
       let labels = Hashtbl.create 16 in
       ignore
         (List.fold_left
-           (fun at (label, (bytes, _)) ->
-             Option.iter (fun l -> Hashtbl.replace labels l at) label;
-             at + String.length bytes)
+           (fun at piece ->
+             (match piece with Instruction { label; bytes = _; flow = _; target = _ } -> Option.iter (fun l -> Hashtbl.replace labels l at) label | Padding _ -> ());
+             at + String.length (piece_bytes piece))
            (Buffer.length code) pieces);
       let rec locate = function
         | Callee callee -> Hashtbl.find starts (Entry callee)
@@ -1866,13 +1924,16 @@ let encode { blocks; messages; globals; arrays } =
         | Element_place { array; displacement } -> locate (Array_place array) + header_bytes + displacement
       in
       List.iter
-        (fun (_, (bytes, target)) ->
-          match target with
-          | None -> Buffer.add_string code bytes
-          | Some place ->
+        (function
+          | Padding bytes | Instruction { target = None; bytes; label = _; flow = _ } -> Buffer.add_string code bytes
+          | Instruction { target = Some place; bytes; label = _; flow = _ } ->
               let after = Buffer.length code + String.length bytes in
+              let goes_to = locate place in
+              (match place with
+              | Inner _ when goes_to < after -> loops := (code_at + goes_to, code_at + after) :: !loops
+              | Inner _ | Callee _ | Message _ | Global_slot _ | Array_place _ | Element_place _ -> ());
               Buffer.add_string code (String.sub bytes 0 (String.length bytes - 4));
-              Buffer.add_int32_le code (Int32.of_int (locate place - after)))
+              Buffer.add_int32_le code (Int32.of_int (goes_to - after)))
         pieces)
     encoded;
   List.iter (fun text -> Buffer.add_string code text) messages;
@@ -1912,8 +1973,9 @@ let encode { blocks; messages; globals; arrays } =
     u64 memory;
     u64 page);
   Buffer.add_buffer elf code;
-  Buffer.contents elf
+  { image = Buffer.contents elf; loops = List.rev !loops }
 
 let hoisting = Lower.Per_range
-let run program = encode (assembled program)
+let run program = (encode (assembled program)).image
+let loops program = (encode (assembled program)).loops
 

@@ -1,4 +1,4 @@
--- budget: arena_bytes=268435456 programs=2000 steps=10000000
+-- budget: arena_bytes=268435456 programs=2000 steps=20000000
 -- quality_assurance/gate.shale: kava's one gate (WORKING.md, "One fast gate, no
 -- ceremony"), run from the repository's root before every commit and push:
 --
@@ -11,7 +11,8 @@
 -- code is meant, and its commit says what it measured.
 --
 -- The steps budget grows with the benchmarks' code: each one's x86 listing is
--- read line by line and its frozen text compared.
+-- read line by line, its frozen text compared, and read again for its loops'
+-- jumps (jumps_on_32_byte_lines), which takes about half the steps.
 --
 -- A kava program writes its output to stdout and its diagnostics to stderr,
 -- and Shale's run combines the two into one stream in the order they were
@@ -250,6 +251,89 @@ function x86_text(x86)
   return join(kept, "\n") .. "\n"
 end
 
+-- A hex number as objdump writes it, without its 0x.
+function hex_number(s)
+  local n = 0
+  for k = 1, #s do n = n * 16 + find("0123456789abcdef", sub(s, k, k)) - 1 end
+  return n
+end
+
+-- Whether a conditional jump fuses with the instruction before it, by
+-- Intel's table for Skylake-derived cores.
+function fuses(before, jump)
+  if jump == "jmp" or not starts_with(jump, "j") then return false end
+  if before == "test" or before == "and" then return true end
+  if before == "cmp" or before == "add" or before == "sub" then
+    return not (jump == "jo" or jump == "jno" or jump == "js" or jump == "jns" or jump == "jp" or jump == "jnp")
+  end
+  if before == "inc" or before == "dec" then
+    return jump == "je" or jump == "jne" or jump == "jl" or jump == "jge" or jump == "jle" or jump == "jg"
+  end
+  return false
+end
+
+-- A benchmark's x86 jumps kept off 32-byte lines (the JCC erratum). On this
+-- box's Cascade Lake, as on every Skylake-derived core, the microcode keeps
+-- out of the uop cache any jump that crosses or ends on a 32-byte boundary:
+-- a conditional or unconditional jump, a call or a return, and a
+-- conditional jump with the instruction fused into it (fuses, above). A loop
+-- holding one runs from the legacy decoders: fib's hot loop, its
+-- instructions unchanged, ran 49% slower once a commit elsewhere moved it
+-- across a line (Steve 12-29: "we absolutely should keep hot jumps off
+-- 32-byte boundaries"). The loops are the compiler's, from `kava loops`
+-- (each one's top and the address after its backward jump), so what a loop
+-- is has one home; the bytes are objdump's, read here, and each listed loop
+-- must start on an instruction and end on a jump back to its top. The answer
+-- names each offending jump by its address and its loop's top.
+function jumps_on_32_byte_lines(stem, text, loops_listing)
+  local at = {}
+  local written = {}
+  local texts = {}
+  local index = {}
+  for line in lines(text) do
+    local m = re_find(line, "^\\s*([0-9a-f]+):\\t(.*)$")
+    if m ~= nil then
+      push(at, hex_number(m.groups[1]))
+      push(written, m.groups[1])
+      push(texts, m.groups[2])
+      index[m.groups[1]] = #at
+    end
+  end
+  local loops = {}
+  local bad = {}
+  for line in lines(loops_listing) do
+    local m = re_find(line, "^([0-9a-f]+) ([0-9a-f]+)$")
+    if m == nil then gate_fail("kava loops " .. stem .. ": " .. line) end
+    local top = m.groups[1]
+    local closing = nil
+    if has_key(index, top) and has_key(index, m.groups[2]) then closing = re_find(texts[index[m.groups[2]] - 1], "^j[a-z]+\\s+0x([0-9a-f]+)") end
+    if closing == nil or closing.groups[1] ~= top then
+      push(bad, stem .. ".x86.code: kava loops lists " .. line .. ", which is no loop in the bytes")
+    else
+      push(loops, {top = hex_number(top), after = hex_number(m.groups[2]), written = top})
+    end
+  end
+  for k = 2, #at - 1 do
+    local op = re_find(texts[k], "^[a-z]+")
+    if op ~= nil and (starts_with(op.text, "j") or op.text == "call" or op.text == "ret") then
+      local loop = nil
+      for l in loops do
+        if loop == nil and l.top <= at[k] and at[k] < l.after then loop = l end
+      end
+      if loop ~= nil then
+        local first = at[k]
+        local before = re_find(texts[k - 1], "^[a-z]+")
+        if at[k - 1] >= loop.top and before ~= nil and fuses(before.text, op.text) then first = at[k - 1] end
+        local last = at[k + 1] - 1
+        if first // 32 ~= last // 32 or (last + 1) % 32 == 0 then
+          push(bad, stem .. ".x86.code: " .. trim(texts[k]) .. " at " .. written[k] .. ", in the loop at " .. loop.written)
+        end
+      end
+    end
+  end
+  return bad
+end
+
 -- A benchmark's code held to its frozen text, or written when refreeze= names it.
 function frozen_held(stem, name, target, text)
   local frozen = stem .. "." .. target .. ".code"
@@ -279,6 +363,7 @@ end
 
 local vm_codes = {}
 local tests = {}
+local jumps_on_lines = {}
 for stem in programs do
   local source = stem .. ".kava"
   if has_key(have, stem .. ".tokens") then
@@ -313,12 +398,19 @@ for stem in programs do
     held(source .. " on x86", run({"./" .. x86}, {timeout_ms = 60000, whole = 1000000, want = "gate: the x86 executable kava just wrote"}), code, wanted)
     if starts_with(stem, BENCHMARKS .. "/") then
       frozen_held(stem, name, "wasm", wasm_text(wasm))
-      frozen_held(stem, name, "x86", x86_text(x86))
+      local x86_listing = x86_text(x86)
+      frozen_held(stem, name, "x86", x86_listing)
+      for b in jumps_on_32_byte_lines(stem, x86_listing, kava({"loops", source}).out) do push(jumps_on_lines, b) end
     end
   end
 end
 ok("every program held to its oracles on vm, wasm, x86 and the playground page, its Pascal button held to kava_pascal")
 if #keys(REFREEZE) == 0 then ok("each benchmark's wasm and x86 held to its frozen code") end
+if #jumps_on_lines > 0 then
+  for b in jumps_on_lines do print("on a 32-byte line: " .. b) end
+  gate_fail("jumps in benchmark loops cross or end on a 32-byte line (the JCC erratum; named above)")
+end
+ok("each benchmark's x86 loops keep their jumps off 32-byte lines (the JCC erratum)")
 
 local exercised_argv = {"shale", "quality_assurance/cases_exercised.shale", "kvm=" .. join(vm_codes, ","), "tests=" .. join(tests, ",")}
 local exercised = run(exercised_argv, {timeout_ms = 60000, tail = 40, want = "gate: every refusal, trap, builtin, VM opcode and Lower constructor exercised, in a run with its own arena for OCaml's trees"})
