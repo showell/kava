@@ -1000,7 +1000,7 @@ went in.
   imm's invalid_arg (1480); Shr_imm of int (191) goes through Char.chr
   (1816). The same gap 0a12d70 closed for displacements' encoded forms,
   left open at the instruction.
-- **Done 12-30, byte-identical:** Draw_line and Expect read their pushes
+- **The stack offsets, done 12-30, byte-identical:** Draw_line and Expect read their pushes
   back through stack_offset (where the k-th of n pushed values sits), and
   Draw_line shrinks the stack by its own list's length; Jump_equality's
   0x02 is short_jump_length beside short_code. f64_text's slot k stays: it
@@ -1012,6 +1012,12 @@ went in.
 - **Bytes:** none.
 
 ### 30. A jump, a call and a return are one kind of transfer
+
+- **Done 12-30 (seed 1246):** flow names Branches_on_flags, a conditional
+  Jump or Trap_if, apart from the other transfers (an unconditional jump or
+  trap, Jump_equality's pair, Call and Ret), and erratum_units fuses a
+  flags-setter only with a Branches_on_flags. Padding still treats every
+  transfer as a jump. Bytes change in 95 programs, padding choices only.
 
 - **Where:** flow (1909-1921): Transfers holds Jump, Jump_equality, Trap_if,
   Call and Ret alike. erratum_units (1950-1953) fuses a flags-setting

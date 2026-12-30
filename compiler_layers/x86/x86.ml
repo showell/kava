@@ -2121,13 +2121,14 @@ let rec nops n =
     let k = min n (Array.length nop_table) in
     nop_table.(k - 1) ^ nops (n - k)
 
-type flow = Sets_fusible_flags | Transfers | Falls_through
+type flow = Sets_fusible_flags | Branches_on_flags | Transfers | Falls_through
 
 let flow = function
   | Cmp _ | Cmp_imm _ | Cmp_memory _ | Test _ | Add _ | Sub _ | And _ | Add_imm _ | Sub_imm _ | And_imm _ | Add32 _ | Sub32 _ | Inc _ | Dec _ | Grow_stack _ | Shrink_stack _ | Enter_frame _
   | Enter_main_frame _ ->
       Sets_fusible_flags
-  | Jump _ | Jump_equality _ | Trap_if _ | Call _ | Ret -> Transfers
+  | Jump ((Overflow | Equal | Not_zero | Not_negative | Greater_or_equal | Greater | Less | Below | Above_or_equal | Less_or_equal | Above | Below_or_equal | Parity), _) | Trap_if ((Overflow | Equal | Not_zero | Not_negative | Greater_or_equal | Greater | Less | Below | Above_or_equal | Less_or_equal | Above | Below_or_equal | Parity), _) -> Branches_on_flags
+  | Jump (Always, _) | Trap_if (Always, _) | Jump_equality _ | Call _ | Ret -> Transfers
   | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Imul _ | Imul_imm _ | Cmov _ | Mul32 _ | Zero _ | Neg _ | Cqo
   | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _
   | Load_memory _ | Store_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Syscall | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _
@@ -2178,8 +2179,9 @@ let encoded reach (labels, i) =
 
 type piece = Instruction of encoded | Padding of string
 
-let transfers i = match i.flow with Transfers -> true | Sets_fusible_flags | Falls_through -> false
-let sets_fusible_flags i = match i.flow with Sets_fusible_flags -> true | Transfers | Falls_through -> false
+let transfers i = match i.flow with Branches_on_flags | Transfers -> true | Sets_fusible_flags | Falls_through -> false
+let sets_fusible_flags i = match i.flow with Sets_fusible_flags -> true | Branches_on_flags | Transfers | Falls_through -> false
+let branches_on_flags i = match i.flow with Branches_on_flags -> true | Sets_fusible_flags | Transfers | Falls_through -> false
 
 type erratum_unit = Alone of encoded | Fused of encoded * encoded
 
@@ -2189,7 +2191,7 @@ let unit_transfers = function Alone i -> transfers i | Fused (_, _) -> true
 
 let rec erratum_units = function
   | [] -> []
-  | flags :: jump :: rest when sets_fusible_flags flags && transfers jump -> Fused (flags, jump) :: erratum_units rest
+  | flags :: jump :: rest when sets_fusible_flags flags && branches_on_flags jump -> Fused (flags, jump) :: erratum_units rest
   | i :: rest -> Alone i :: erratum_units rest
 
 type loop = { top : int; last : int }
