@@ -79,6 +79,14 @@ const FULL_RACES = {
   cross_scratch_arrays = {n = 600000, runs = 3, script = "benchmark_tools/run_cross_scratch_race.shale"},
 }
 
+-- The contestant whose code a benchmark freezes as its .x86.code.
+const KAVA_X86 = "kava-x86"
+
+-- The bar's `figure` for a race's median over this many rounds.
+function race_figure(runs)
+  return "median_wall_ms_" .. runs .. "_rounds"
+end
+
 -- The tool a benchmark's full race records its figures as, the bar's `tool`
 -- column: its race script's name (FULL_RACES).
 function race_tool(name)
@@ -145,7 +153,7 @@ end
 -- code; "jit" for kava's wasm under V8, whose code exists only while it runs.
 function kava_contestants(x86, wasm)
   return {
-    {name = "kava-x86", argv = {"./" .. x86}, want = "benchmark: kava's x86 contestant", image = x86, listing = "raw"},
+    {name = KAVA_X86, argv = {"./" .. x86}, want = "benchmark: kava's x86 contestant", image = x86, listing = "raw"},
     {name = "kava-wasm", argv = wasm_argv("wasmtime", wasm), want = "benchmark: kava's wasm contestant under wasmtime", image = wasm, listing = "cwasm"},
     {name = "kava-wasm-v8", argv = wasm_argv("v8", wasm), want = "benchmark: kava's wasm contestant under V8, TurboFan first", image = wasm, listing = "jit"},
     {name = "kava-wasm-v8-defaults", argv = wasm_argv("v8-defaults", wasm), want = "benchmark: kava's wasm contestant under V8's defaults", image = wasm, listing = "jit"},
@@ -511,7 +519,7 @@ end
 -- doing a critical pass on them.").
 function race_recorded(who, tool, name, contestants, n, runs, what, wanted, walls, since)
   local full = FULL_RACES[name]
-  local figure = "median_wall_ms_" .. runs .. "_rounds"
+  local figure = race_figure(runs)
   local accepted = arg("slower", "") == "accepted"
   local settled = {}
   local stops = {}
@@ -544,7 +552,7 @@ function race_recorded(who, tool, name, contestants, n, runs, what, wanted, wall
     return nil
   end
   for c in contestants do
-    if c.name == "kava-x86" then replace("kava_programs/benchmarks/" .. name .. ".x86.code", x86_text(c.image)) end
+    if c.name == KAVA_X86 then replace("kava_programs/benchmarks/" .. name .. ".x86.code", x86_text(c.image)) end
     if c.name == "kava-wasm" then replace("kava_programs/benchmarks/" .. name .. ".wasm.code", wasm_text(c.image)) end
   end
   print("froze kava_programs/benchmarks/" .. name .. ".x86.code and .wasm.code, the code this race timed")

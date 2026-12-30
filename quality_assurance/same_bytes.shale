@@ -117,9 +117,9 @@ function outputs()
   return each
 end
 
-local resolved = run({"git", "rev-parse", "--verify", BASE .. "^{commit}"}, {timeout_ms = 10000, whole = 1000})
+local resolved = run({"git", "rev-parse", "--short=12", "--verify", BASE .. "^{commit}"}, {timeout_ms = 10000, whole = 1000})
 if resolved.ended ~= "exit" or resolved.code ~= 0 then same_fail("base=" .. BASE .. " names no commit: " .. trim(resolved.out)) end
-local commit = sub(trim(resolved.out), 1, 12)
+local commit = trim(resolved.out)
 local status = run({"git", "status", "--porcelain", "--untracked-files=all"}, {timeout_ms = 10000, whole = 1000000})
 local changed = 0
 local untracked = 0

@@ -83,8 +83,8 @@ function same_bytes_record(who)
     if not has_key(got, field) then stamp_fail(who, SAME_BYTES_STAMP .. " has no " .. field .. " line: run same_bytes.shale again") end
   end
   local head = head_commit(who)
-  if got.base ~= head then stamp_fail(who, SAME_BYTES_STAMP .. " held the change to " .. got.base .. ", not to HEAD " .. head .. ", the commit it goes on: run same_bytes.shale again with no base=") end
   if got.head ~= head then stamp_fail(who, SAME_BYTES_STAMP .. " is of HEAD " .. got.head .. ", and HEAD is " .. head .. ": run same_bytes.shale again") end
+  if got.base ~= got.head then stamp_fail(who, SAME_BYTES_STAMP .. " held the change to " .. got.base .. ", not to HEAD " .. got.head .. ", the commit it goes on: run same_bytes.shale again with no base=") end
   if got.tree ~= working_tree_hash(who) then stamp_fail(who, SAME_BYTES_STAMP .. " is of another working tree than this one (an edit since it ran): run same_bytes.shale again") end
   return lines(trim(read(SAME_BYTES_STAMP)))
 end

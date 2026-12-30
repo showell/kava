@@ -511,7 +511,6 @@ test broken_claim_test runs code that prints and then breaks the claim
 through read's verifier. stuck and entry still call failwith; they are
 dead after read, and root 17 deletes them. The entry as found:
 
-
 - **Where:** vm.ml:955-958. execute's handler turns Trap into Trapped and
   Expect_failure into Failed, and nothing else. `stuck` (820), entry
   (826) and Fail_unless_same_length (880) each call failwith, so their

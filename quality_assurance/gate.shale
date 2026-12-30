@@ -361,10 +361,10 @@ function frozen_held(stem, name, target, text)
   if FROZEN == "unheld" then return nil end
   if target == "x86" then
     local full = FULL_RACES[name]
-    local figure = "median_wall_ms_" .. full.runs .. "_rounds"
+    local figure = race_figure(full.runs)
     local sha = re_find(first_line(read(frozen)), "^sha256 ([0-9a-f]+),")
-    local was = perf_was(race_tool(name), "kava-x86", full.n, figure)
-    if sha == nil or not was.found or was.code ~= sha.groups[1] then gate_fail(frozen .. "'s sha256 is not the code the bar's " .. race_tool(name) .. " kava-x86 " .. full.n .. " " .. figure .. " row holds: only its race writes it, shale " .. full.script .. ", once it has timed that code") end
+    local was = perf_was(race_tool(name), KAVA_X86, full.n, figure)
+    if sha == nil or not was.found or was.code ~= sha.groups[1] then gate_fail(frozen .. "'s sha256 is not the code the bar's " .. race_tool(name) .. " " .. KAVA_X86 .. " " .. full.n .. " " .. figure .. " row holds: only its race writes it, shale " .. full.script .. ", once it has timed that code") end
   end
   if read(frozen) ~= text then
     local now = OUT .. "/" .. name .. "." .. target .. ".code"

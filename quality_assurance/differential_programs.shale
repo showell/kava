@@ -716,9 +716,9 @@ function case_run(dir)
     outcomes[pair[1]] = "exit " .. code .. " (" .. r.ended .. ")\n" .. r.out
     if outcomes[pair[1]] ~= outcomes.vm then outcomes.agree = false end
     if r.ended == "exit" or r.ended ~= vm.ended then outcomes.all_stopped = false end
-    local ran_out = r.ended ~= "exit" or ends_with(r.out, OUT_OF_MEMORY) or find(r.out, " lines left out ") ~= nil or ends_with(r.out, CUT_LINE_END)
+    local ran_out = r.ended ~= "exit" or ends_with(r.out, OUT_OF_MEMORY) or find(r.out, " lines left out ") ~= nil or (r.code ~= 0 and ends_with(r.out, CUT_LINE_END))
     if not ran_out then outcomes.ran_out = false end
-    if r.ended ~= "exit" then outcomes.past_the_clock = true end
+    if r.ended == "timeout" then outcomes.past_the_clock = true end
   end
   outcomes.ended = vm.ended
   if has_key(vm, "code") then outcomes.code = vm.code end
