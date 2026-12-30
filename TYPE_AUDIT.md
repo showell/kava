@@ -706,6 +706,13 @@ code before it went in.
 
 ### 21. The module's function space is lists searched by equality
 
+- **Closed 12-30, not asked for (Steve: "Yes, close root 21").** Root 1b had
+  already taken the six List.assoc below; left were position's failwith
+  and `List.nth places k`, neither able to fail. Computing each index from
+  its type needs a rank function per routine family restating its
+  enumeration's order, a second copy only a test would hold, and `Kava i`
+  rests on Lower's numbering (root 1b's ground). No consumer asks for it.
+
 - **Where:** wasm.ml:113-124 and 1065-1098. wasm_module keeps each routine
   family as an assoc list keyed by a finite type: digit_routines by
   signedness and channel, trap_routines by trap, push_routines by width,
@@ -1284,8 +1291,8 @@ Across the spine, by what each root removes:
 Inside a backend, by size: the VM's decoder (root 17, done 12-30: .kvm
 is a serialized typed tree, read by recursive descent; the VM's census
 26 signs to 2, the reference proof with it); x86's placement and
-encoding (roots 27, 25 and 26, about 30 signs; 33 done 12-30); wasm's module space
-(root 21, 5). Asked for by nobody: root 2's integer witness.
+encoding (roots 33, 27, 32, 25 and 26, done 12-30 as x86's CFG); wasm's
+module space (root 21, closed 12-30, not asked for). Asked for by nobody: root 2's integer witness.
 
 ### Steve's answers (12-30)
 
