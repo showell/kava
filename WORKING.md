@@ -348,7 +348,8 @@ change, from same_bytes. The frozen code and benchmark_tools/perf_bar.tsv
 describe commit eee3f10, the last measured, not today's code. Correctness is
 held as ever: every program's oracles on every backend, the differential
 seeds and the mutations (a mutant only frozen code killed now needs an
-oracle). Ending the suspension is q497: race, re-baseline, set the switch
+oracle; x86_erratum_padding and x86_loops_unlisted survive by design, the
+JCC rule being suspended). Ending the suspension is q497: race, re-baseline, set the switch
 back, delete this paragraph.
 
 **Performance is tuned from first principles, one layer at a time.** Look at
