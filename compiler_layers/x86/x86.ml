@@ -2118,17 +2118,22 @@ let lines blocks =
     | Branches (On_equality e, l) -> [ Jump_equality (e, l) ]
     | Falls_into _ | Falls_off -> []
   in
-  let pending = ref [] and found = ref [] in
+  let pending = ref [] and found = ref [] and count = ref 0 in
+  let spans = Array.make (Array.length blocks) (0, 0) in
   Array.iteri
     (fun k { name; body; ends } ->
+      let first = !count in
       pending := name :: !pending;
       List.iter
         (fun i ->
           found := (List.rev !pending, i) :: !found;
-          pending := [])
-        (body @ leaving k ends))
+          pending := [];
+          incr count)
+        (body @ leaving k ends);
+      spans.(k) <- (first, !count))
     blocks;
-  (List.rev !found, List.rev !pending)
+  let line_loops = List.map (fun (top, latch) -> (fst spans.(top), snd spans.(latch) - 1)) (back_edges blocks) in
+  (List.rev !found, List.rev !pending, line_loops)
 
 let encoded reach (labels, i) =
   let before, patch, after = instruction reach i in
@@ -2153,18 +2158,18 @@ let rec erratum_units = function
 type loop = { top : int; last : int }
 type placed_block = { block_end : int; pieces : piece list; loop_spans : (int * int) list; ends : int array }
 
-let loops_of units =
-  let label_units = Hashtbl.create 16 and closed = Hashtbl.create 16 in
-  Array.iteri
-    (fun k u ->
-      List.iter
-        (fun { labels; patch; flow = _; before = _; after = _ } ->
-          List.iter (fun l -> Hashtbl.replace label_units l k) labels;
-          match patch with
-          | Rel32 (Inner l) | Rel8 l -> Option.iter (fun top -> Hashtbl.replace closed top k) (Hashtbl.find_opt label_units l)
-          | Rel32 (Outside _) | No_patch -> ())
-        (unit_instructions u))
-    units;
+let unit_owners units =
+  let owners = ref [] in
+  Array.iteri (fun k u -> List.iter (fun _ -> owners := k :: !owners) (unit_instructions u)) units;
+  Array.of_list (List.rev !owners)
+
+let unit_loops owners line_loops =
+  let closed = Hashtbl.create 16 in
+  List.iter
+    (fun (top, last) ->
+      let top = owners.(top) and last = owners.(last) in
+      match Hashtbl.find_opt closed top with Some later when later >= last -> () | Some _ | None -> Hashtbl.replace closed top last)
+    line_loops;
   List.sort (fun a b -> compare a.last b.last) (Hashtbl.fold (fun top last loops -> { top; last } :: loops) closed [])
 
 type hole = Plain | Displaced_8 of Imm32.signed_byte | Displaced_32 of int | Outside_32 of outside
@@ -2182,9 +2187,9 @@ let rec every_resolved = function
   | Too_far :: _ -> None
 
 let jumps_off_lines code_at blocks =
-  let block_placed at instructions =
+  let block_placed at instructions line_loops =
     let units = Array.of_list (erratum_units instructions) in
-    let loops = loops_of units in
+    let loops = unit_loops (unit_owners units) line_loops in
     let in_loop k = List.exists (fun { top; last } -> top <= k && k <= last) loops in
     let innermost { top; last } = not (List.exists (fun inner -> top < inner.top && inner.top <= last) loops) in
     let rec jump_units last offset k =
@@ -2221,12 +2226,12 @@ let jumps_off_lines code_at blocks =
     { block_end = at; pieces; loop_spans = List.map (fun { top; last } -> (starts.(top), starts.(last) + unit_length units.(last))) loops; ends = Array.of_list (List.rev !ends) }
   in
   let block_settled at blocks =
-    let found, trailing = lines blocks in
+    let found, trailing, line_loops = lines blocks in
     let machines = Array.of_list found in
     let as_short = Array.map (encoded Short) machines and as_near = Array.map (encoded Near) machines in
     let rec settled reaches =
       let chosen = Array.mapi (fun k reach -> match reach with Short -> as_short.(k) | Near -> as_near.(k)) reaches in
-      let placed = block_placed at (Array.to_list chosen) in
+      let placed = block_placed at (Array.to_list chosen) line_loops in
       let label_at = Hashtbl.create 16 in
       Array.iteri (fun k i -> List.iter (fun l -> Hashtbl.replace label_at l (placed.ends.(k) - length i)) i.labels) chosen;
       List.iter (fun l -> Hashtbl.replace label_at l placed.block_end) trailing;

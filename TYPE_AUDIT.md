@@ -865,7 +865,9 @@ went in.
   the graph's back edges, and forwarding's "a loop's bound" is a back edge's
   block too: loop_bound, stretched and the tops table (its partial) are
   gone. labelled's guard went with step 5: a label is its block's place.
-  Left for step 6: the encoder's own loops_of. New: successors' arm for a jump to a label no block has.
+  The encoder's loops_of went with step 6: its loops are the blocks' back
+  edges too, mapped to its units, so "loop" has one meaning (byte-identical,
+  kava loops' listing included). New: successors' arm for a jump to a label no block has.
 
 - **Where:** x86.ml:215, `('r, 'x) step = Op of instr | Mark of label`, the
   form of every block from selection to encoding (selected_step and
