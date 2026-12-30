@@ -1103,6 +1103,19 @@ Behaviour changes, each its own commit: root 17's reference proof (.kvm
 bytes), root 30 (possibly x86 bytes, where a cmp sits before a call), and
 q513 (no `sub rsp,0`).
 
+### Steve's answers (12-30)
+
+- **Layout (fact C, roots 20, 21 and 24):** "if you mean Layout specifically
+  in the sense of laying out bytes, you really do want each layer to do its
+  own calculations here. It's not terrible if Lower does this, to be clear,
+  but there is a judgment call here." And on step 8: "Let's talk before you
+  get here."
+- **Root 7, the words per layer:** "Are the converters actually harming
+  anything? We decided to split those for decoupling purposes." (No harm
+  found: no bug and no guard traces to them; the cost is the converters
+  themselves and parse's lists of keywords.)
+- **Root 18, the VM's guard copy:** "drop".
+
 ### Questions for Steve
 
 1. Root 7: may vocabulary move below lex, so each word of the language
