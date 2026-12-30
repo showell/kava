@@ -42,4 +42,4 @@ print("race: rocco, " .. rounds .. " rounds, checksum " .. wanted .. " (" .. ora
 print("race: Roc reads ROUNDS, NODES and POINTS at run time; kava's are constants, since kava has no arguments")
 local since = cpu1_jiffies()
 local walls = timed_walls(WHO, contestants, runs, "checksum", wanted)
-race_recorded(WHO, "run_rocco_race", "rocco", contestants, rounds, runs, "checksum", wanted, walls, since)
+race_recorded(WHO, race_tool("rocco"), "rocco", contestants, rounds, runs, "checksum", wanted, walls, since)

@@ -6,15 +6,16 @@
 -- kava_contestants are one kava program's builds on each engine;
 -- fib_contestants adds Roc's to fib's for an N, which run_fib_race.shale
 -- races; rocco_contestants adds Roc's to rocco's for a number of rounds,
--- which run_rocco_race.shale races; race_contestant picks one contestant of
--- either race, which hot_loop.shale, loop_cycles.shale and
--- routine_costs.shale measure; timed_walls times contestants and gives each
+-- which run_rocco_race.shale races, and cross_scratch_contestants Roc's to
+-- cross_scratch_arrays', which run_cross_scratch_race.shale races;
+-- race_contestant picks one contestant of fib's or rocco's race, which
+-- hot_loop.shale, loop_cycles.shale and routine_costs.shale measure; timed_walls times contestants and gives each
 -- one's wall times; and perf_median is the median of a list of
 -- times. It is also the bar's one writer, perf_record, and race_recorded,
 -- which settles a race's figures and records them with the benchmark's
 -- frozen code, the only writer of that code (both below, by their own
--- comments); FULL_RACES names each benchmark's full race and race_text sizes
--- its program for one.
+-- comments); FULL_RACES names each benchmark's full race, race_tool the
+-- tool its figures are recorded as, and race_text sizes its program for one.
 --
 -- kava's is kava_programs/benchmarks/fibonacci_bignum.kava, its one copy, with
 -- its steps(lo, hi, 999) given N - 1 steps (Steve 12-27), compiled
@@ -48,7 +49,7 @@ function contestants_fail(what)
 end
 
 -- The gate, before anything is built: it builds this checkout's compiler and
--- holds every benchmark at its gate size, all but its frozen code
+-- holds everything it holds but each benchmark's frozen code
 -- (frozen=unheld), which a race at its full size writes (race_recorded).
 function gate_first()
   local gate = run({"shale", "quality_assurance/gate.shale", "frozen=unheld"}, {timeout_ms = 300000, tail = 20, want = "benchmark: the gate builds kava and holds every benchmark first"})
@@ -77,6 +78,13 @@ const FULL_RACES = {
   range_loop_two_arrays = {n = 1000, runs = 3, script = "benchmark_tools/run_range_loop_race.shale"},
   cross_scratch_arrays = {n = 600000, runs = 3, script = "benchmark_tools/run_cross_scratch_race.shale"},
 }
+
+-- The tool a benchmark's full race records its figures as, the bar's `tool`
+-- column: its race script's name (FULL_RACES).
+function race_tool(name)
+  local script = basename(FULL_RACES[name].script)
+  return sub(script, 1, #script - #".shale")
+end
 
 -- A benchmark's const of this name, the one line that holds it.
 function program_const(source, text, name)
@@ -442,16 +450,17 @@ function settled_median(who, tool, c, n, figure, runs, what, wanted, walls, sinc
   return {settled = false, unchanged = false, median = 0}
 end
 
--- The bar's figure for this tool, contestant, n and figure: {found, value}.
+-- The bar's figure for this tool, contestant, n and figure: {found, value,
+-- code (the sha256 of the code it timed, "" for none)}.
 function perf_was(tool, who, n, figure)
   if exists(PERF_BAR) then
     local key = perf_key(tool, who, n, figure)
     for l in lines(read(PERF_BAR)) do
       local p = split(l, "\t")
-      if #p >= 7 and perf_row_key(p) == key then return {found = true, value = tonumber(p[7])} end
+      if #p >= 7 and perf_row_key(p) == key then return {found = true, value = tonumber(p[7]), code = get(p, 8, "")} end
     end
   end
-  return {found = false, value = 0}
+  return {found = false, value = 0, code = ""}
 end
 
 -- A slowdown past the box's noise stops a race: an A/A run of ab_time.shale,

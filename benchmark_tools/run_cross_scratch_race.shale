@@ -33,4 +33,4 @@ print("race: " .. NAME .. ", " .. rounds .. " rounds, sum " .. wanted .. " (Roc'
 print("race: Roc reads ROUNDS and POINTS at run time; kava's are constants, since kava has no arguments")
 local since = cpu1_jiffies()
 local walls = timed_walls(WHO, contestants, runs, "sum", wanted)
-race_recorded(WHO, "run_cross_scratch_race", NAME, contestants, rounds, runs, "sum", wanted, walls, since)
+race_recorded(WHO, race_tool(NAME), NAME, contestants, rounds, runs, "sum", wanted, walls, since)

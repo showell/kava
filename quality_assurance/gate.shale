@@ -11,7 +11,10 @@
 -- (Steve 12-29: "We can't just refreeze the bytes generated for benchmark
 -- programs without doing a critical pass on them."). So a change in a
 -- benchmark's code fails the gate until its race has run, and the commit
--- says what it measured. A race runs the gate first with frozen=unheld,
+-- says what it measured; and the frozen x86's sha256 must be the code the
+-- bar's row for that race holds (race_tool's, kava-x86, at FULL_RACES' n
+-- and rounds), so frozen code no race timed fails too. The wasm text holds
+-- no sha, so its tie to the bar is the race's alone. A race runs the gate first with frozen=unheld,
 -- which holds everything but the frozen code, the code the race is about to
 -- time and freeze.
 --
@@ -287,11 +290,13 @@ end
 -- (each one's top and the address after its backward jump), so what a loop
 -- is has one home; the bytes are objdump's, read here, and each listed loop
 -- must start on an instruction and end on a jump back to its top. The list
--- must be whole too: every backward jmp, the jump each kava loop closes with,
--- goes to a listed loop's top, so a loop the compiler misses fails here
--- rather than going unpadded and unchecked alike (a trap's backward jcc is no
--- loop; the messages after the code decode as junk, but ASCII holds no jmp
--- opcode). The answer names each offending jump by its address and its
+-- must be whole too, as far as the bytes tell: every backward jmp, the jump
+-- each loop of a kava program closes with, goes to a listed loop's top, so
+-- such a loop the compiler misses fails here rather than going unpadded and
+-- unchecked alike (the messages after the code decode as junk, but ASCII
+-- holds no jmp opcode). A runtime routine's loop closes with a backward
+-- jcc, which the bytes can't tell from a jump to a trap, so a routine's
+-- loop the compiler misses would pass. The answer names each offending jump by its address and its
 -- loop's top.
 function jumps_on_32_byte_lines(stem, text, loops_listing)
   local at = {}
@@ -354,6 +359,13 @@ end
 function frozen_held(stem, name, target, text)
   local frozen = stem .. "." .. target .. ".code"
   if FROZEN == "unheld" then return nil end
+  if target == "x86" then
+    local full = FULL_RACES[name]
+    local figure = "median_wall_ms_" .. full.runs .. "_rounds"
+    local sha = re_find(first_line(read(frozen)), "^sha256 ([0-9a-f]+),")
+    local was = perf_was(race_tool(name), "kava-x86", full.n, figure)
+    if sha == nil or not was.found or was.code ~= sha.groups[1] then gate_fail(frozen .. "'s sha256 is not the code the bar's " .. race_tool(name) .. " kava-x86 " .. full.n .. " " .. figure .. " row holds: only its race writes it, shale " .. full.script .. ", once it has timed that code") end
+  end
   if read(frozen) ~= text then
     local now = OUT .. "/" .. name .. "." .. target .. ".code"
     replace(now, text)
@@ -422,7 +434,7 @@ for stem in programs do
   end
 end
 ok("every program held to its oracles on vm, wasm, x86 and the playground page, the page's VM code to kava vm's and its Pascal button to kava_pascal's")
-if FROZEN == "held" then ok("each benchmark's wasm and x86, built at its race's size, held to its frozen code, which only its race writes") end
+if FROZEN == "held" then ok("each benchmark's wasm and x86, built at its race's size, held to its frozen code, which only its race writes, the x86's sha256 its bar row's") end
 if #jumps_on_lines > 0 then
   for b in jumps_on_lines do print("the JCC erratum: " .. b) end
   gate_fail("benchmark loops break the JCC erratum's rule: a jump on a 32-byte line, or a loop kava loops doesn't list or lists wrongly (named above)")

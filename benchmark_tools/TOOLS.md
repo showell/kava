@@ -142,7 +142,10 @@ all the caveats."
   so a change to one is a reminder of every benchmark. A change fails the gate
   with the diff's start and the race that writes the new code. The frozen
   x86's first line is the executable's sha256, the code its bar rows are
-  keyed by. The text is the third-party tools' too: a new binaryen or
+  keyed by, and the gate holds it to the bar's row for the benchmark's full
+  race, so frozen code no race timed fails the gate; the wasm text holds no
+  sha, so its tie to the bar is the race's alone. The text is the
+  third-party tools' too: a new binaryen or
   binutils can change it with no change of ours, and then the race, finding
   its code unchanged in the bar, writes the new text and its commit says so.
   Roc and wall time stay out of the gate.

@@ -16,8 +16,10 @@
 --   outcome passed     or `outcome failed`, then a line for each pair that
 --   differs <source> on <output>: <where it first differs>
 -- A record is current while HEAD and the working tree's hash are the
--- stamp's: an edit, a new file or a removed one since makes it another
--- tree's, and the brief refuses it.
+-- stamp's and its base is HEAD, the commit the change goes on: an edit, a
+-- new file or a removed one since makes it another tree's, and a run with
+-- base= further back holds the change to another commit; the brief refuses
+-- either.
 
 const SAME_BYTES_STAMP = "_build/same_bytes.stamp"
 
@@ -81,6 +83,7 @@ function same_bytes_record(who)
     if not has_key(got, field) then stamp_fail(who, SAME_BYTES_STAMP .. " has no " .. field .. " line: run same_bytes.shale again") end
   end
   local head = head_commit(who)
+  if got.base ~= head then stamp_fail(who, SAME_BYTES_STAMP .. " held the change to " .. got.base .. ", not to HEAD " .. head .. ", the commit it goes on: run same_bytes.shale again with no base=") end
   if got.head ~= head then stamp_fail(who, SAME_BYTES_STAMP .. " is of HEAD " .. got.head .. ", and HEAD is " .. head .. ": run same_bytes.shale again") end
   if got.tree ~= working_tree_hash(who) then stamp_fail(who, SAME_BYTES_STAMP .. " is of another working tree than this one (an edit since it ran): run same_bytes.shale again") end
   return lines(trim(read(SAME_BYTES_STAMP)))
