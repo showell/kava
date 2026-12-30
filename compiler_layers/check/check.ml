@@ -2106,8 +2106,20 @@ let callers_frame base arguments =
   let starts = Array.of_list starts in
   { slot = (fun slot -> if slot < parameter_count then starts.(slot) else base + scalars + slot - parameter_count); first_free = base + scalars }
 
+type held_argument = Held_argument : { parameter : 'k Array_local.t; held : 'k held } -> held_argument
+
+let held_arguments arguments =
+  List.fold_right
+    (fun argument found ->
+      Option.bind found (fun rest ->
+          match argument with
+          | Scalar_argument _ -> Some rest
+          | Array_argument { parameter; array = Held held } -> Some (Held_argument { parameter; held } :: rest)
+          | Array_argument { parameter = _; array = Choose_held _ } -> None))
+    arguments (Some [])
+
 module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments = struct
-  type renaming = { slot : int -> int; arguments : argument list }
+  type renaming = { slot : int -> int; arrays : held_argument list }
 
   let renamed_local renaming local = Local.make (renaming.slot (local_slot local)) (Local.scalar local) (Local.binding local)
 
@@ -2116,11 +2128,13 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
     match found with
     | Global_held _ -> found
     | Local_held parameter -> (
-        let scalar = Array_local.scalar parameter in
-        match List.nth renaming.arguments (array_local_slot parameter) with
-        | Array_argument { parameter = _; array = Held argument } -> (
-            match same_scalar (held_scalar argument) scalar with Some Same -> argument | None -> found)
-        | Array_argument { parameter = _; array = Choose_held _ } | Scalar_argument _ -> found)
+        let same_parameter (Held_argument argument) = array_local_slot argument.parameter = array_local_slot parameter in
+        match List.find_opt same_parameter renaming.arrays with
+        | Some (Held_argument { parameter = _; held = argument }) -> (
+            match same_scalar (held_scalar argument) (Array_local.scalar parameter) with
+            | Some Same -> argument
+            | None -> invalid_arg "Check: an array argument that is not its parameter's scalar")
+        | None -> invalid_arg "Check: an array parameter with no argument")
 
   let proof renaming found = Proof.make (renamed_local renaming (Proof.counter found)) (held renaming (Proof.held found))
 
@@ -2214,29 +2228,23 @@ type 'a found =
       statements : nothing statement list;
       gives : 'k expr;
       arguments : argument list;
+      arrays : held_argument list;
       rebuilt : 'k operand -> 'a;
     }
       -> 'a found
-  | Runs of { callee : callee; arguments : argument list }
+  | Runs of { callee : callee; arguments : argument list; arrays : held_argument list }
 
 let found_map : type a b. (a -> b) -> a found -> b found =
  fun rebuild -> function
   | Clear -> Clear
   | Blocked -> Blocked
-  | Calls { statements; gives; arguments; rebuilt } -> Calls { statements; gives; arguments; rebuilt = (fun o -> rebuild (rebuilt o)) }
-  | Runs { callee; arguments } -> Runs { callee; arguments }
+  | Calls { statements; gives; arguments; arrays; rebuilt } -> Calls { statements; gives; arguments; arrays; rebuilt = (fun o -> rebuild (rebuilt o)) }
+  | Runs { callee; arguments; arrays } -> Runs { callee; arguments; arrays }
 
 let first_found searches =
   List.fold_left (fun found search -> match found with Clear -> search () | Blocked | Calls _ | Runs _ -> found) Clear searches
 
 let clear_as_blocked = function Clear -> Blocked | (Blocked | Calls _ | Runs _) as found -> found
-
-let arrays_held arguments =
-  List.for_all
-    (function
-      | Scalar_argument _ | Array_argument { parameter = _; array = Held _ } -> true
-      | Array_argument { parameter = _; array = Choose_held _ } -> false)
-    arguments
 
 module Walk_statement_to_find_the_call_it_does_first = struct
   let rec operand : type k. inlining -> k operand -> k operand found =
@@ -2246,12 +2254,12 @@ module Walk_statement_to_find_the_call_it_does_first = struct
     | Index_proved _ | Length _ | Chosen _ -> Blocked
     | Call { func; arguments } -> (
         let not_inlined () = clear_as_blocked (found_map (fun arguments -> Call { func; arguments }) (argument_list inlining arguments)) in
-        match List.assoc_opt (Func.index func) inlining.callees with
-        | Some { statements; returned = Returns_value gives } when arrays_held arguments -> (
+        match (List.assoc_opt (Func.index func) inlining.callees, held_arguments arguments) with
+        | Some { statements; returned = Returns_value gives }, Some arrays -> (
             match same_scalar (expr_scalar gives) (Func.gives func) with
-            | Some Same -> Calls { statements; gives; arguments; rebuilt = (fun o -> o) }
+            | Some Same -> Calls { statements; gives; arguments; arrays; rebuilt = (fun o -> o) }
             | None -> not_inlined ())
-        | Some { statements = _; returned = Returns_value _ | Returns_nothing } | None -> not_inlined ())
+        | Some { statements = _; returned = Returns_value _ | Returns_nothing }, (Some _ | None) | None, (Some _ | None) -> not_inlined ())
     | Index { held; index } -> clear_as_blocked (found_map (fun index -> Index { held; index }) (arithmetic inlining index))
     | Sqrt argument -> clear_as_blocked (found_map (fun argument -> Sqrt argument) (expr inlining argument))
     | To_f64 argument -> clear_as_blocked (found_map (fun argument -> To_f64 argument) (expr inlining argument))
@@ -2315,9 +2323,9 @@ module Walk_statement_to_find_the_call_it_does_first = struct
             (fun () -> found_map (fun expected -> Expect { at; relation; actual; expected }) (arithmetic inlining expected)) ]
     | If { condition; chosen; otherwise } -> found_map (fun condition -> If { condition; chosen; otherwise }) (comparison inlining condition)
     | Run { func; arguments } -> (
-        match List.assoc_opt (Func.index func) inlining.callees with
-        | Some callee when arrays_held arguments -> Runs { callee; arguments }
-        | Some _ | None -> found_map (fun arguments -> Run { func; arguments }) (argument_list inlining arguments))
+        match (List.assoc_opt (Func.index func) inlining.callees, held_arguments arguments) with
+        | Some callee, Some arrays -> Runs { callee; arguments; arrays }
+        | Some _, None | None, (Some _ | None) -> found_map (fun arguments -> Run { func; arguments }) (argument_list inlining arguments))
     | Return _ -> .
     | Loop (While _) -> Blocked
     | Loop (Range { counter; limit; lo; hi; body; lengths; guard }) ->
@@ -2369,15 +2377,15 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
 
   and statement inlining next found =
     match Walk_statement_to_find_the_call_it_does_first.walk inlining found with
-    | Runs { callee; arguments } ->
+    | Runs { callee; arguments; arrays } ->
         let frame = callers_frame next arguments in
-        let inlined, next = body_inlined inlining frame arguments (callee_body (List.length arguments) callee) in
+        let inlined, next = body_inlined inlining frame arguments arrays (callee_body (List.length arguments) callee) in
         (Rewritten inlined, next)
-    | Calls { statements; gives; arguments; rebuilt } ->
+    | Calls { statements; gives; arguments; arrays; rebuilt } ->
         let frame = callers_frame next arguments in
         let body, result = with_result_stored (List.length arguments) statements gives in
-        let inlined, next = body_inlined inlining frame arguments body in
-        let after = rebuilt (Read (Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments.renamed_local { slot = frame.slot; arguments } result)) in
+        let inlined, next = body_inlined inlining frame arguments arrays body in
+        let after = rebuilt (Read (Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments.renamed_local { slot = frame.slot; arrays } result)) in
         let rest, next = statement inlining next after in
         (Rewritten (inlined @ kept [ after ] rest), next)
     | Clear | Blocked -> descended inlining next found
@@ -2411,10 +2419,10 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
     if List.for_all (function _, Unchanged -> true | _, Rewritten _ -> false) results then (Unchanged, next)
     else (Rewritten (List.concat_map (fun (found, result) -> kept [ found ] result) results), next)
 
-  and body_inlined inlining frame arguments body =
+  and body_inlined inlining frame arguments arrays body =
     let renamed =
       Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments.walk
-        { slot = frame.slot; arguments } body
+        { slot = frame.slot; arrays } body
     in
     let bound =
       List.filter_map
