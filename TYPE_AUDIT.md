@@ -1204,9 +1204,12 @@ Across the spine, by what each root removes:
    array, Steve's choice):** Lower's five scalar guards and its
    let-or-const arm, and check's inliner lookup. Asked for by Lower and
    check.
-2. **1b, a function's identity:** check's three positional lookups,
-   wasm's two, and 1a's same_scalar leftover. Asked for by check and
-   wasm.
+2. **1b, a function's identity (done 12-30):** a witness per Func, typed
+   callees (1a's same_scalar gone), check's renumbering pass deleted for
+   a number at emission (Inlined.number), and wasm's entries carrying
+   their bodies (its List.assoc gone). Left: reached and calls_itself
+   read call lists by List.nth at the declared index, which is the
+   position in the checked program, now that nothing renumbers it.
 3. **B, a proof that leads to its range:** Lower's proved_at.
 4. **Root 20, a message by identity:** wasm's message_offset.
 5. **A, in its small form:** Lower's Valued body saying how it ends, so
