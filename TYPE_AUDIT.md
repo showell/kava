@@ -849,9 +849,13 @@ went in.
   makes it into a register at each use that needs one, or uses it as an
   immediate or a static address where it can. Integer_remade, the Remade
   location and placed's and stored's two refusals are gone; the census's
-  guard arms 8 to 6. Rematerialization moved from the allocator's spill
-  policy into selection, so a constant a loop reads is remade on each read
-  rather than held in a free register; the races wait for q497.
+  guard arms 8 to 6. Rematerialization first moved into selection, so a
+  loop remade its constants on each read; restored 12-30 (seed 1245, Steve:
+  "restore holding loop-read constants in registers"): a known constant is
+  made once where Lower defines it, and the allocator remakes a temporary
+  written once by Mov_imm or Lea_elements at each read when it spills it
+  (the shape Makes), so its two arms on writing a remade value are back
+  (guard arms 5 to 7), now an invariant of the allocator's own count.
 
 - **Where:** `Integer_remade of int * remade` is an integer_virtual (210), so a
   virtual_register, so the types let it be a destination.
