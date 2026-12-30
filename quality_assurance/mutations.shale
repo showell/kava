@@ -211,6 +211,10 @@ const MUTATIONS = {
       let computed = List.rev !defs in
       [ While { computed; condition; body = looped_block env returned body } ]]=],
    why = "Lower keeps a bounds check made in a while loop's body after the loop, where a loop that never ran never made it (either nesting alone holds it: the condition runs last before the loop exits, so its checks stand after it)"},
+  {name = "check_inliner_renames_each_local_once", file = "compiler_layers/check/check.ml",
+   old = [=[        renamed := Renamed (found, fresh) :: !renamed;]=],
+   new = [=[        renamed := !renamed;]=],
+   why = "The inliner renames each callee Local once, so a parameter's store and every read of it are one Local, which Lower finds by its witness"},
   {name = "lower_range_body_keeps_checks", file = "compiler_layers/lower/lower.ml",
    old = [=[        let inner = nested { env with consts = Consts.add counter value env.consts; ranges = proving :: env.ranges } in]=],
    new = [=[        let inner = { env with consts = Consts.add counter value env.consts; ranges = proving :: env.ranges } in]=],
