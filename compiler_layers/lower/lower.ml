@@ -192,7 +192,7 @@ type top =
   | Set_array_global : { global : 'k Array_global.t; elements : 'k Value.t list } -> top
   | Main_statement : nothing statement -> top
 
-type program = { functions : func list; main : top list; globals : int; arrays : (some_scalar * int) list }
+type program = { functions : func list; main : top list; globals : int }
 type hoisting = Per_range | Function_wide
 
 module Slots = Map.Make (Int)
@@ -768,7 +768,6 @@ let program ~hoisting inlined =
     functions = List.map (func inlined hoisting fixed) functions;
     main = main inlined fixed tops;
     globals = Check.main_globals checked;
-    arrays = Check.main_arrays checked;
   }
 
 let operation_name : type t. t operation -> string = function
@@ -831,7 +830,7 @@ and statement_named : type r. string list -> r statement -> string list =
   | Range { counter = _; lo = _; hi = _; proved = _; body } -> statements_named found body
   | Set _ | Set_element _ | Push _ | Print _ | Draw_line _ | Expect _ | Run _ | Return _ -> found
 
-let constructors_held { functions; main; globals = _; arrays = _ } =
+let constructors_held { functions; main; globals = _ } =
   let in_function found = function
     | Valued { id = _; parameters = _; body } -> statements_named found body
     | Void { id = _; parameters = _; body } -> statements_named found body

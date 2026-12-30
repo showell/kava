@@ -654,6 +654,15 @@ code before it went in.
 
 ### 24. An array's room is computed twice, and its place found by position
 
+- **Done 12-30, byte-identical (Steve: "go ahead with root 24").** In wasm
+  and in x86, one function, room_of, gives an array's room from its own
+  Set_array_global (its scalar and its items), and both placement
+  (array_rooms) and initialization call it, so the capacity written and
+  the room reserved can't differ. Each array is placed by its index in a
+  table built from those same statements, not by its position in a second
+  list: Lower's `arrays` field, which only restated the Set statements,
+  is gone. The lookup is a Hashtbl.find over that table.
+
 - **Where:** wasm.ml:729 and 708-714, 1055-1067. Placement reserves
   `reserved length` slots from Lower.arrays (some_scalar and length), and
   initialization stores `reserved (List.length items)` as the capacity,

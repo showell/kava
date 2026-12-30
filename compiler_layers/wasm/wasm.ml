@@ -115,7 +115,7 @@ let when_true body = If (body, [])
 type wasm_module = {
   main : body;
   globals : int;
-  arrays : room list;
+  arrays : (int * room) list;
   functions : (int * kava_function) list;
   digit_routines : ((Vocabulary.signedness * channel) * body) list;
   trap_routines : (Vocabulary.trap * body) list;
@@ -209,6 +209,15 @@ let scalar_width : type k. k Vocabulary.scalar -> width = function
   | Vocabulary.Integer_scalar integer -> width integer
   | Vocabulary.F64_scalar -> Eight
 
+
+let room_of global items = { width = scalar_width (Lower.Array_global.scalar global); slots = reserved (List.length items) }
+
+let array_rooms main =
+  List.filter_map
+    (function
+      | Lower.Set_array_global { global; elements } -> Some (Lower.Array_global.index global, room_of global elements)
+      | Lower.Set_global _ | Lower.Main_statement _ -> None)
+    main
 
 let f64_operation (operator : Vocabulary.f64_valued Vocabulary.operator) =
   match operator with Vocabulary.Add -> F64_add | Vocabulary.Subtract -> F64_sub | Vocabulary.Multiply -> F64_mul | Vocabulary.Divide -> F64_div
@@ -712,10 +721,10 @@ let top f = function
   | Lower.Set_global { global; value = v } -> [ value f v; Global_set (Global (Lower.Global.index global)) ]
   | Lower.Set_array_global { global; elements = items } ->
       let place = [ Array_reference (Lower.Array_global.index global); I32_wrap_i64 ] in
-      let w = scalar_width (Lower.Array_global.scalar global) in
+      let { width = w; slots } = room_of global items in
       let length = List.length items in
       place @ [ I64_const (Int64.of_int length); I64_store length_at ]
-      @ place @ [ I64_const (Int64.of_int (reserved length)); I64_store capacity_at ]
+      @ place @ [ I64_const (Int64.of_int slots); I64_store capacity_at ]
       @ place @ [ Array_reference (Lower.Array_global.index global); I64_const (Int64.of_int header_bytes); I64_add; I64_store elements_at ]
       @ List.concat
           (List.mapi
@@ -725,13 +734,13 @@ let top f = function
              items)
   | Lower.Main_statement s -> statement f never_returned s
 
-let assembled { Lower.functions; main; globals; arrays } =
+let assembled { Lower.functions; main; globals } =
   let f = frame [] in
   let code = List.concat_map (top f) main in
   {
     main = { locals = List.rev f.declared; code; ending = Falls_off };
     globals;
-    arrays = List.map (fun (Vocabulary.Some_scalar scalar, length) -> { width = scalar_width scalar; slots = reserved length }) arrays;
+    arrays = array_rooms main;
     functions = List.map kava_function functions;
     digit_routines = List.map (fun c -> (c, digits c)) channels;
     trap_routines = List.map (fun t -> (t, trap_routine t)) Vocabulary.traps;
@@ -1070,12 +1079,15 @@ let function_body array_at scratch_at text_at index bytes { locals; code; ending
 let array_places messages arrays =
   let messages_end = Int32.to_int message_at + String.length (String.concat "" messages) in
   let first = (messages_end + 7) / 8 * 8 in
-  let places, data_end =
+  let places = Hashtbl.create 8 in
+  let data_end =
     List.fold_left
-      (fun (places, at) { width = w; slots } -> (at :: places, (at + header_bytes + (width_bytes w * slots) + 7) / 8 * 8))
-      ([], first) arrays
+      (fun at (k, { width = w; slots }) ->
+        Hashtbl.replace places k at;
+        (at + header_bytes + (width_bytes w * slots) + 7) / 8 * 8)
+      first arrays
   in
-  (data_end, List.rev places)
+  (data_end, places)
 
 let distinct texts = List.fold_left (fun found text -> if List.mem text found then found else found @ [ text ]) [] texts
 
@@ -1092,7 +1104,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
   in
   let text_at = message_offset messages in
   let data_end, places = array_places messages arrays in
-  let array_at k = List.nth places k in
+  let array_at k = Hashtbl.find places k in
   let scratch_at = data_end in
   let memory_end = scratch_at + scratch_bytes_of_any_f64 in
   let entries =

@@ -270,6 +270,15 @@ let scalar_width : type k. k Vocabulary.scalar -> width = function
   | Vocabulary.Integer_scalar integer -> width integer
   | Vocabulary.F64_scalar -> Eight
 
+let room_of global items = { width = scalar_width (Lower.Array_global.scalar global); slots = reserved (List.length items) }
+
+let array_rooms main =
+  List.filter_map
+    (function
+      | Lower.Set_array_global { global; elements } -> Some (Lower.Array_global.index global, room_of global elements)
+      | Lower.Set_global _ | Lower.Main_statement _ -> None)
+    main
+
 let scalar_load : type k. k Vocabulary.scalar -> load = function
   | Vocabulary.Integer_scalar integer -> integer_load integer
   | Vocabulary.F64_scalar -> Eight_bytes
@@ -400,7 +409,7 @@ type branch = On_condition of condition | On_equality of equality
 type terminator = Falls_into of label | Jumps_to of label | Branches of branch * label | Returns | Falls_off
 type ('r, 'x) block = { name : label; body : ('r, 'x) instr list; ends : terminator }
 type selected_block = (virtual_register, float_virtual) block
-type program = { blocks : (entry * (reg, xmm) block list) list; globals : int; arrays : room list }
+type program = { blocks : (entry * (reg, xmm) block list) list; globals : int; arrays : (int * room) list }
 
 let transfer = function
   | Jump (Always, l) -> Some (Jumps_to l)
@@ -904,12 +913,12 @@ let top s = function
       | In_float x -> puts s [ Movq_from_xmm (rax, x); Store_global (slot, rax) ])
   | Lower.Set_array_global { global; elements = items } ->
       let k = Lower.Array_global.index global in
-      let w = scalar_width (Lower.Array_global.scalar global) in
+      let { width = w; slots } = room_of global items in
       let length = List.length items in
       let h = fresh_integer s in
       let e = fresh_integer s in
       puts s
-        [ Lea_array (h, k); Mov_imm (rax, Int64.of_int length); Store_memory (Length_at h, rax); Mov_imm (rax, Int64.of_int (reserved length));
+        [ Lea_array (h, k); Mov_imm (rax, Int64.of_int length); Store_memory (Length_at h, rax); Mov_imm (rax, Int64.of_int slots);
           Store_memory (Capacity_at h, rax); Lea_elements (e, k); Store_memory (Elements_at h, e) ];
       List.iteri (stored_item s w k e) items
   | Lower.Main_statement found -> statement s never_returned found
@@ -1535,7 +1544,7 @@ let outputs =
 
 let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Vocabulary.signednesses) outputs
 
-let assembled { Lower.functions; main; globals; arrays } =
+let assembled { Lower.functions; main; globals } =
   let code = unread_dropped (reads_forwarded (select_main main)) in
   let allocation = allocate code in
   {
@@ -1554,7 +1563,7 @@ let assembled { Lower.functions; main; globals; arrays } =
       @ List.map (fun stream -> (Entry (Routine (Write_text stream)), Routine_code.machine (Routine_code.write_text_routine stream))) [ Stdout; Stderr ]
       @ [ (Entry (Routine Expect_failed), Routine_code.machine Routine_code.expect_failed) ];
     globals;
-    arrays = List.map (fun (Vocabulary.Some_scalar scalar, length) -> { width = scalar_width scalar; slots = reserved length }) arrays;
+    arrays = array_rooms main;
   }
 
 let number = function
@@ -2310,12 +2319,14 @@ let messages_of encoded =
   distinct (List.concat_map (fun rank -> List.concat_map (fun (entry, pieces) -> if message_rank entry = rank then texts_of pieces else []) encoded) [ 0; 1; 2; 3 ])
 
 let encode { blocks; globals; arrays } =
-  let array_starts, memory =
+  let array_starts = Hashtbl.create 8 in
+  let memory =
     List.fold_left
-      (fun (starts, at) { width = w; slots } -> (at :: starts, (at + header_bytes + (width_bytes w * slots) + 7) / 8 * 8))
-      ([], 8 * globals) arrays
+      (fun at (k, { width = w; slots }) ->
+        Hashtbl.replace array_starts k at;
+        (at + header_bytes + (width_bytes w * slots) + 7) / 8 * 8)
+      (8 * globals) arrays
   in
-  let array_starts = List.rev array_starts in
   let segments = if memory = 0 then 1 else 2 in
   let headers = 64 + (56 * segments) in
   let code_at = base + headers in
@@ -2344,7 +2355,7 @@ let encode { blocks; globals; arrays } =
     | Callee callee -> Hashtbl.find starts (Entry callee)
     | Message t -> Hashtbl.find placed t
     | Global_slot (Global k) -> globals_at - headers + (8 * k)
-    | Array_place k -> globals_at - headers + List.nth array_starts k
+    | Array_place k -> globals_at - headers + Hashtbl.find array_starts k
     | Element_place { array; displacement } -> locate (Array_place array) + header_bytes + displacement
   in
   List.iter

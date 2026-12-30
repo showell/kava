@@ -120,7 +120,7 @@ type top =
   | Set_array_global : { global : 'k Array_global.t; elements : 'k Value.t list } -> top
   | Main_statement : nothing statement -> top
 
-type program = { functions : func list; main : top list; globals : int; arrays : (some_scalar * int) list }
+type program = { functions : func list; main : top list; globals : int }
 
 val constant_given : 'k Value.t giving -> Int64.t option
 
