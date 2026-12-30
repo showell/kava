@@ -767,6 +767,52 @@ The census: four guards, eight guard arms, one boundary (Stack_bytes.of_int),
 five bool matches, 15 partials, 51 bare fields and two `int_key` tables. The
 q495 seeds from the 12-30 review of the last fifteen commits are read
 here in the code; each holds as stated unless the entry says otherwise.
+A cold review of this layer (12-30) found roots 32 and 33 and found no x86
+emitted wrongly. It checked every overflow check, flags surviving
+placement, reads_forwarded's and unread_dropped's soundness, the hint, the
+calling convention, the frame's regions, the routines' buffers, the
+encodings and the ELF header. Each claim was read in the code before it
+went in.
+
+### 32. A register's role has no type
+
+- **Where:** reg (49) is one type for five roles: the allocator's pool
+  (R8-R10, R12-R15, 954); the scratch registers (R11, Rsi, Rdi, 1145); the
+  selection's fixed registers (Rax, Rcx, Rdx, and Rsi and Rdi in
+  write_text, 393); Rbx, the call-depth counter; and the registers the
+  routines use.
+- **Symptoms:**
+  - placed's guard "a spilled operand beside a fixed scratch register"
+    (1174) exists only because Rsi and Rdi are both scratch and fixed.
+  - uses (359-384) leaves out implicit operands: Cqo, Idiv, Div, Mul and
+    Mul32 touch rax and rdx; Syscall clobbers rcx and r11;
+    Store_dl_at_rsi reads rdx and rsi. Sound only because the allocator
+    never tracks a Fixed register.
+  - A float may be live across a routine's call (crosses_call, 1126,
+    counts only calls of defined functions, 878-879), and an integer across
+    any call. Right only because no routine touches the pool, xmm2-7 or
+    Rbx: digits, f64_text, print_f64, push_routine and trap_routine use
+    only Rax, Rcx, Rdx, Rsi and Rdi. A routine edited to use R8 would
+    corrupt its callers silently.
+- **Should be:** the routines their own instruction type over `Rax | Rcx |
+  Rdx | Rsi | Rdi`, and the selection's fixed registers a type that leaves
+  the scratch out (Draw_line's and Expect's text writes as routine calls).
+  placed's guard at 1174 then has nothing to refuse.
+- **Why it ranks first here:** the likeliest source of a future silent bug,
+  with no guard at all.
+- **Bytes:** none, if the routines' registers stay.
+
+### 33. A remade constant is a virtual register
+
+- **Where:** `Integer_remade of int * remade` is an integer_virtual (211), so a
+  virtual_register, so the types let it be a destination.
+- **Symptoms:** placed's "a move into a remade value" (1162), stored's "a
+  write to a remade value" (1187, root 27), and constants found by looking
+  at a register's name: constant_bits (494) and element_address (501).
+- **Should be:** a source operand type (a register, a constant, a fixed
+  array's elements) that a destination can't take. It is upstream of root
+  27.
+- **Bytes:** none.
 
 ### 25. Code is a flat list of ops and marks, and its structure is rebuilt by search
 
@@ -862,8 +908,10 @@ here in the code; each holds as stated unless the entry says otherwise.
 - **Where:** flow (1913-1925): Transfers holds Jump, Jump_equality, Trap_if,
   Call and Ret alike. erratum_units (1954-1957) fuses a flags-setting
   instruction with any transfer after it.
-- **Allows:** a Fused pair the CPU never fuses (a compare before a call).
-  The cost is only a padding choice, but the type says something false.
+- **Allows:** a Fused pair the CPU never fuses: a compare before a call, an
+  unconditional jump or a return, and Shrink_stack (an add to rsp) before a
+  jump. The cost is only a padding choice, but the type says something
+  false.
 - **Should be:** Transfers split into a conditional jump (which fuses) and
   the rest.
 - **Bytes:** possibly, where a cmp sits before a call; same_bytes decides.
@@ -890,18 +938,32 @@ here in the code; each holds as stated unless the entry says otherwise.
 - **The allocation's lookups** (918-922, the census's two guard arms) can't
   fail: allocate makes it from the very code it is applied to. Typing that
   takes a per-function key; low value.
-- **run and loops encode the whole program twice** (2140-2141), and kava.ml
-  calls each (kava.ml:20, 31): the loops are a by-product of encoding.
+- **run and loops are two entry points to one encoding** (2140-2141): kava's
+  x86 command and its loops command (kava.ml:20, 31) each encode once,
+  where one entry returning the image and its loops would do.
+- **Negate's Through_rax arm is dead** (631-634): Negate borrows
+  integer_code with Subtract, and every Subtract arm gives In_place.
+- **Store_dl_at_rsi duplicates Store_byte (Rsi, 0, Rdx):** both encode as 88
+  16 (1741-1743, 1846-1850).
+- **Jump_equality's literal 0x02** (1776), the length of the jump it skips,
+  belongs with root 29's hand-counted offsets.
 - **Each id a fresh int from a mutable counter:** next_virtual and
   next_label (395-419). Labels are unique per selection, and each block's
   labels are its own table at encode (2072), so they can't collide.
 
 ### Layer 5's ranking
 
-1. Root 25, the flat code: three guards and the two answers to what a
+1. Root 32, the registers' roles: a future silent bug with no guard.
+2. Root 33, remade constants as registers, which root 27 rests on.
+3. Root 25, the flat code: three guards and the two answers to what a
    loop is, all from one shape.
-2. Root 26, the twice-computed positions: the "out of reach" guard and the
+4. Root 26, the twice-computed positions: the "out of reach" guard and the
    patch convention.
-3. Root 27, the spilled operands: the census's guard arms here.
-4. Root 28's slot regions and root 29's operands.
-5. Root 30's transfers and root 31's smaller shapes.
+5. Root 27, the spilled operands: the census's guard arms here.
+6. Root 28's slot regions and root 29's operands.
+7. Root 30's transfers and root 31's smaller shapes.
+
+Tools the review named: line coverage of x86.ml over the test programs,
+which would show the dead arms and guards that never fire; and an
+encoding table matching each instruction's bytes against every other's,
+which would have found the duplicate store.
