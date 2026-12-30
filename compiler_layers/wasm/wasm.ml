@@ -769,14 +769,13 @@ let shape = function
 let import_name = function Fd_write -> "fd_write" | Proc_exit -> "proc_exit"
 let import_signature = function Fd_write -> Fd_write_type | Proc_exit -> Proc_exit_type
 
-let defined_signature functions = function
-  | Start | Routine (Trap _) -> I64s { taking = 0; giving = 0 }
-  | Routine (Digits _ | Print_f64 _) -> I64s { taking = 1; giving = 0 }
-  | Routine F64_text -> Text_end_type
-  | Routine (Array_push _) -> I64s { taking = 2; giving = 0 }
-  | Kava_function i ->
-      let { arguments; giving; body = _ } = List.assoc i functions in
-      I64s { taking = arguments; giving }
+let routine_signature = function
+  | Trap _ -> I64s { taking = 0; giving = 0 }
+  | Digits _ | Print_f64 _ -> I64s { taking = 1; giving = 0 }
+  | F64_text -> Text_end_type
+  | Array_push _ -> I64s { taking = 2; giving = 0 }
+
+let routine routine body = (Routine routine, routine_signature routine, body)
 
 let position wanted items =
   let rec go i = function
@@ -1067,34 +1066,23 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
   let array_at k = List.nth places k in
   let scratch_at = data_end in
   let memory_end = scratch_at + scratch_bytes_of_any_f64 in
-  let defined =
-    [ Start ]
-    @ List.map (fun (c, _) -> Routine (Digits c)) digit_routines
-    @ List.map (fun (t, _) -> Routine (Trap t)) trap_routines
-    @ List.map (fun (w, _) -> Routine (Array_push w)) push_routines
-    @ List.map (fun (i, _) -> Kava_function i) functions
-    @ [ Routine F64_text ]
-    @ List.map (fun (c, _) -> Routine (Print_f64 c)) print_routines
+  let entries =
+    [ (Start, I64s { taking = 0; giving = 0 }, main) ]
+    @ List.map (fun (c, body) -> routine (Digits c) body) digit_routines
+    @ List.map (fun (t, body) -> routine (Trap t) body) trap_routines
+    @ List.map (fun (w, body) -> routine (Array_push w) body) push_routines
+    @ List.map (fun (i, { arguments; giving; body }) -> (Kava_function i, I64s { taking = arguments; giving }, body)) functions
+    @ [ routine F64_text text_routine ]
+    @ List.map (fun (c, body) -> routine (Print_f64 c) body) print_routines
   in
+  let defined = List.map (fun (d, _, _) -> d) entries in
   let defined_index d = List.length imports + position d defined in
   let index = function
     | Host i -> position i imports
     | Own r -> defined_index (Routine r)
     | Kava i -> defined_index (Kava_function i)
   in
-  let body = function
-    | Start -> main
-    | Routine (Digits c) -> List.assoc c digit_routines
-    | Routine (Trap t) -> List.assoc t trap_routines
-    | Routine (Array_push w) -> List.assoc w push_routines
-    | Routine F64_text -> text_routine
-    | Routine (Print_f64 c) -> List.assoc c print_routines
-    | Kava_function i -> (List.assoc i functions).body
-  in
-  let signatures =
-    List.sort_uniq compare
-      ([ Fd_write_type; Proc_exit_type ] @ List.map (defined_signature functions) defined)
-  in
+  let signatures = List.sort_uniq compare ([ Fd_write_type; Proc_exit_type ] @ List.map (fun (_, signature, _) -> signature) entries) in
   let type_index s = position s signatures in
   let out = Buffer.create 256 in
   Buffer.add_string out "\x00asm\x01\x00\x00\x00";
@@ -1106,7 +1094,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
           Buffer.add_char b '\x00';
           unsigned b (type_index (import_signature i))));
   section out 3 (fun b ->
-      vector b defined (fun b d -> unsigned b (type_index (defined_signature functions d))));
+      vector b entries (fun b (_, signature, _) -> unsigned b (type_index signature)));
   section out 5 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
@@ -1124,7 +1112,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
           Buffer.add_char b kind;
           unsigned b i));
   section out 10 (fun b ->
-      vector b (List.map (fun d -> (snd (shape (defined_signature functions d)), body d)) defined) (function_body array_at scratch_at index));
+      vector b (List.map (fun (_, signature, body) -> (snd (shape signature), body)) entries) (function_body array_at scratch_at index));
   section out 11 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
