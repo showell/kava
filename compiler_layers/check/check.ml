@@ -21,13 +21,15 @@ module Local : sig
   val frame_slot : 'k t -> Frame_slot.t
   val scalar : 'k t -> 'k scalar
   val binding : 'k t -> binding
+  val same : 'a t -> 'b t -> ('a, 'b) same option
 end = struct
-  type 'k t = { frame_slot : Frame_slot.t; scalar : 'k scalar; binding : binding }
+  type 'k t = { frame_slot : Frame_slot.t; scalar : 'k scalar; binding : binding; witness : 'k Witness.t }
 
-  let make index scalar binding = { frame_slot = Frame_slot.make index; scalar; binding }
-  let frame_slot { frame_slot; scalar = _; binding = _ } = frame_slot
-  let scalar { frame_slot = _; scalar; binding = _ } = scalar
-  let binding { frame_slot = _; scalar = _; binding } = binding
+  let make index scalar binding = { frame_slot = Frame_slot.make index; scalar; binding; witness = Witness.fresh () }
+  let frame_slot { frame_slot; scalar = _; binding = _; witness = _ } = frame_slot
+  let scalar { frame_slot = _; scalar; binding = _; witness = _ } = scalar
+  let binding { frame_slot = _; scalar = _; binding; witness = _ } = binding
+  let same { frame_slot = _; scalar = _; binding = _; witness = a } { frame_slot = _; scalar = _; binding = _; witness = b } = Witness.same a b
 end
 
 module Let_local : sig
@@ -35,13 +37,13 @@ module Let_local : sig
 
   val of_local : 'k Local.t -> 'k t option
   val local : 'k t -> 'k Local.t
-  val renamed : (int -> int) -> 'k t -> 'k t
+  val renamed : ('k Local.t -> 'k Local.t) -> 'k t -> 'k t
 end = struct
   type 'k t = 'k Local.t
 
   let of_local local = match Local.binding local with Let -> Some local | Const -> None
   let local found = found
-  let renamed slot found = Local.make (slot (Frame_slot.index (Local.frame_slot found))) (Local.scalar found) Let
+  let renamed rename found = rename found
 end
 
 module Array_local : sig
@@ -50,12 +52,14 @@ module Array_local : sig
   val make : int -> 'k scalar -> 'k t
   val frame_slot : 'k t -> Frame_slot.t
   val scalar : 'k t -> 'k scalar
+  val same : 'a t -> 'b t -> ('a, 'b) same option
 end = struct
-  type 'k t = { frame_slot : Frame_slot.t; scalar : 'k scalar }
+  type 'k t = { frame_slot : Frame_slot.t; scalar : 'k scalar; witness : 'k Witness.t }
 
-  let make index scalar = { frame_slot = Frame_slot.make index; scalar }
-  let frame_slot { frame_slot; scalar = _ } = frame_slot
-  let scalar { frame_slot = _; scalar } = scalar
+  let make index scalar = { frame_slot = Frame_slot.make index; scalar; witness = Witness.fresh () }
+  let frame_slot { frame_slot; scalar = _; witness = _ } = frame_slot
+  let scalar { frame_slot = _; scalar; witness = _ } = scalar
+  let same { frame_slot = _; scalar = _; witness = a } { frame_slot = _; scalar = _; witness = b } = Witness.same a b
 end
 
 type parameter = Scalar_parameter : 'k Local.t -> parameter | Array_parameter : 'k Array_local.t -> parameter
@@ -104,12 +108,14 @@ module Array_global : sig
   val make : int -> 'k scalar -> 'k t
   val index : 'k t -> int
   val scalar : 'k t -> 'k scalar
+  val same : 'a t -> 'b t -> ('a, 'b) same option
 end = struct
-  type 'k t = { index : int; scalar : 'k scalar }
+  type 'k t = { index : int; scalar : 'k scalar; witness : 'k Witness.t }
 
-  let make index scalar = { index; scalar }
-  let index { index; scalar = _ } = index
-  let scalar { index = _; scalar } = scalar
+  let make index scalar = { index; scalar; witness = Witness.fresh () }
+  let index { index; scalar = _; witness = _ } = index
+  let scalar { index = _; scalar; witness = _ } = scalar
+  let same { index = _; scalar = _; witness = a } { index = _; scalar = _; witness = b } = Witness.same a b
 end
 
 type 'k held = Local_held of 'k Array_local.t | Global_held of 'k Array_global.t
@@ -130,9 +136,10 @@ let identity : type k. k held -> array_identity = function
 
 let same_held : type a b. a held -> b held -> (a, b) same option =
  fun found want ->
-  match same_scalar (held_scalar found) (held_scalar want) with
-  | None -> None
-  | Some Same -> if identity found = identity want then Some Same else None
+  match (found, want) with
+  | Local_held f, Local_held w -> Array_local.same f w
+  | Global_held f, Global_held w -> Array_global.same f w
+  | Local_held _, Global_held _ | Global_held _, Local_held _ -> None
 
 let same_array found want =
   match (found, want) with Some_held f, Some_held w -> Option.is_some (same_held f w)
@@ -2118,22 +2125,36 @@ let held_arguments arguments =
           | Array_argument { parameter = _; array = Choose_held _ } -> None))
     arguments (Some [])
 
-module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments = struct
-  type renaming = { slot : int -> int; arrays : held_argument list }
+type renaming = { local : 'k. 'k Local.t -> 'k Local.t; arrays : held_argument list }
+type renamed = Renamed : 'k Local.t * 'k Local.t -> renamed
 
-  let renamed_local renaming local = Local.make (renaming.slot (local_slot local)) (Local.scalar local) (Local.binding local)
+let renaming_into frame arrays =
+  let renamed = ref [] in
+  let local : type k. k Local.t -> k Local.t =
+   fun found ->
+    let earlier (Renamed (original, fresh)) : k Local.t option = match Local.same original found with Some Same -> Some fresh | None -> None in
+    match List.find_map earlier !renamed with
+    | Some fresh -> fresh
+    | None ->
+        let fresh = Local.make (frame.slot (local_slot found)) (Local.scalar found) (Local.binding found) in
+        renamed := Renamed (found, fresh) :: !renamed;
+        fresh
+  in
+  { local; arrays }
+
+module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments = struct
+  let renamed_local renaming local = renaming.local local
 
   let held : type k. renaming -> k held -> k held =
    fun renaming found ->
     match found with
     | Global_held _ -> found
     | Local_held parameter -> (
-        let same_parameter (Held_argument argument) = array_local_slot argument.parameter = array_local_slot parameter in
-        match List.find_opt same_parameter renaming.arrays with
-        | Some (Held_argument { parameter = _; held = argument }) -> (
-            match same_scalar (held_scalar argument) (Array_local.scalar parameter) with
-            | Some Same -> argument
-            | None -> invalid_arg "Check: an array argument that is not its parameter's scalar")
+        let argument_of (Held_argument { parameter = taken; held }) : k held option =
+          match Array_local.same taken parameter with Some Same -> Some held | None -> None
+        in
+        match List.find_map argument_of renaming.arrays with
+        | Some argument -> argument
         | None -> invalid_arg "Check: an array parameter with no argument")
 
   let proof renaming found = Proof.make (renamed_local renaming (Proof.counter found)) (held renaming (Proof.held found))
@@ -2184,7 +2205,7 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
   let rec step renaming : nothing step -> nothing step = function
     | Print { ending; value } -> Print { ending; value = expr renaming value }
     | Draw_line { x1; y1; x2; y2 } -> Draw_line { x1 = expr renaming x1; y1 = expr renaming y1; x2 = expr renaming x2; y2 = expr renaming y2 }
-    | Assign { local; value } -> Assign { local = Let_local.renamed renaming.slot local; value = expr renaming value }
+    | Assign { local; value } -> Assign { local = Let_local.renamed renaming.local local; value = expr renaming value }
     | Assign_index { held = found; index; value } ->
         Assign_index { held = held renaming found; index = arithmetic renaming index; value = expr renaming value }
     | Assign_proved { proof = found; value } -> Assign_proved { proof = proof renaming found; value = expr renaming value }
@@ -2379,13 +2400,15 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
     match Walk_statement_to_find_the_call_it_does_first.walk inlining found with
     | Runs { callee; arguments; arrays } ->
         let frame = callers_frame next arguments in
-        let inlined, next = body_inlined inlining frame arguments arrays (callee_body (List.length arguments) callee) in
+        let renaming = renaming_into frame arrays in
+        let inlined, next = body_inlined inlining frame arguments renaming (callee_body (List.length arguments) callee) in
         (Rewritten inlined, next)
     | Calls { statements; gives; arguments; arrays; rebuilt } ->
         let frame = callers_frame next arguments in
         let body, result = with_result_stored (List.length arguments) statements gives in
-        let inlined, next = body_inlined inlining frame arguments arrays body in
-        let after = rebuilt (Read (Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments.renamed_local { slot = frame.slot; arrays } result)) in
+        let renaming = renaming_into frame arrays in
+        let inlined, next = body_inlined inlining frame arguments renaming body in
+        let after = rebuilt (Read (renaming.local result)) in
         let rest, next = statement inlining next after in
         (Rewritten (inlined @ kept [ after ] rest), next)
     | Clear | Blocked -> descended inlining next found
@@ -2419,15 +2442,12 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
     if List.for_all (function _, Unchanged -> true | _, Rewritten _ -> false) results then (Unchanged, next)
     else (Rewritten (List.concat_map (fun (found, result) -> kept [ found ] result) results), next)
 
-  and body_inlined inlining frame arguments arrays body =
-    let renamed =
-      Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments.walk
-        { slot = frame.slot; arrays } body
-    in
+  and body_inlined inlining frame arguments renaming body =
+    let renamed = Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments.walk renaming body in
     let bound =
       List.filter_map
         (function
-          | Scalar_argument { parameter; value } -> Some (Bind (Store { local = Local.make (frame.slot (local_slot parameter)) (Local.scalar parameter) (Local.binding parameter); init = value }))
+          | Scalar_argument { parameter; value } -> Some (Bind (Store { local = renaming.local parameter; init = value }))
           | Array_argument _ -> None)
         arguments
     in

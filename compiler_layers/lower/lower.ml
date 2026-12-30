@@ -249,8 +249,62 @@ let constant_given : type k. k Value.t giving -> Int64.t option =
           None)
   | [] | _ :: _ :: _ -> None
 
-type local = Bound_value : 'k Value.t -> local | Bound_var : 'k Var.t -> local
-type array_local = Bound_header : 'k Header.t -> array_local
+module Bound_to (Key : sig
+  type 'k t
+
+  val slot : 'k t -> int
+  val same : 'a t -> 'b t -> ('a, 'b) same option
+end) (Bound : sig
+  type 'k t
+end) : sig
+  type t
+
+  val empty : t
+  val add : 'k Key.t -> 'k Bound.t -> t -> t
+  val find : 'k Key.t -> t -> 'k Bound.t option
+end = struct
+  type binding = Binding : 'k Key.t * 'k Bound.t -> binding
+  type t = binding Slots.t
+
+  let empty = Slots.empty
+  let add key bound map = Slots.add (Key.slot key) (Binding (key, bound)) map
+
+  let find : type k. k Key.t -> t -> k Bound.t option =
+   fun key map ->
+    match Slots.find_opt (Key.slot key) map with
+    | Some (Binding (found, bound)) -> ( match Key.same found key with Some Same -> Some bound | None -> None)
+    | None -> None
+end
+
+module Consts =
+  Bound_to
+    (struct
+      type 'k t = 'k Check.Local.t
+
+      let slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
+      let same = Check.Local.same
+    end)
+    (Value)
+
+module Lets =
+  Bound_to
+    (struct
+      type 'k t = 'k Check.Let_local.t
+
+      let slot local = Check.Frame_slot.index (Check.Local.frame_slot (Check.Let_local.local local))
+      let same a b = Check.Local.same (Check.Let_local.local a) (Check.Let_local.local b)
+    end)
+    (Var)
+
+module Array_parameters =
+  Bound_to
+    (struct
+      type 'k t = 'k Check.Array_local.t
+
+      let slot local = Check.Frame_slot.index (Check.Array_local.frame_slot local)
+      let same = Check.Array_local.same
+    end)
+    (Header)
 type hoisted = Hoisted : 'k Check.held * 'k Elements.t -> hoisted
 type proved_pair = Proved_pair : 'k Check.held * Bounded.t -> proved_pair
 type proving = { counter_slot : int; mutable pairs : proved_pair list }
@@ -279,8 +333,9 @@ type established = { mutable checks : Bounded.t Arrays.t Operands.t; mutable val
 
 type env = {
   numbering : numbering;
-  locals : local Slots.t;
-  arrays : array_local Slots.t;
+  consts : Consts.t;
+  lets : Lets.t;
+  arrays : Array_parameters.t;
   hoisted : hoisted list;
   ranges : proving list;
   established : established;
@@ -338,37 +393,27 @@ let reused : type k. env -> k operator -> k Value.t -> operand_key -> (unit -> k
 
 let computes defs = List.rev_map (fun d -> Compute d) !defs
 let local_slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
-let array_slot local = Check.Frame_slot.index (Check.Array_local.frame_slot local)
 let global_of global = Global.make (Check.Global.index global) (Check.Global.scalar global)
 let array_global_of global = Array_global.make (Check.Array_global.index global) (Check.held_scalar (Check.Global_held global))
 let func_of func = Func.make (Check.Func.index func) (Check.Func.gives func)
-let mismatched what = invalid_arg ("Lower: " ^ what ^ " is not the scalar its check type says")
 
 let read : type k. env -> defs -> k Check.Local.t -> k Value.t =
  fun env defs local ->
-  match Slots.find_opt (local_slot local) env.locals with
-  | Some (Bound_value value) -> ( match same_scalar (Value.scalar value) (Check.Local.scalar local) with Some Same -> value | None -> mismatched "a const")
-  | Some (Bound_var var) -> (
-      match same_scalar (Var.scalar var) (Check.Local.scalar local) with Some Same -> emit env defs (Get var) | None -> mismatched "a let")
-  | None -> invalid_arg "Lower: a local read before it is bound"
+  match Check.Let_local.of_local local with
+  | Some let_local -> ( match Lets.find let_local env.lets with Some var -> emit env defs (Get var) | None -> invalid_arg "Lower: a let read before it is bound")
+  | None -> ( match Consts.find local env.consts with Some value -> value | None -> invalid_arg "Lower: a const read before it is bound")
 
 let header : type k. env -> defs -> k Check.held -> k Header.t =
  fun env defs held ->
   match held with
   | Check.Local_held local -> (
-      match Slots.find_opt (array_slot local) env.arrays with
-      | Some (Bound_header found) -> (
-          match same_scalar (Header.scalar found) (Check.held_scalar held) with Some Same -> found | None -> mismatched "an array parameter")
-      | None -> invalid_arg "Lower: an array read before it is bound")
+      match Array_parameters.find local env.arrays with Some found -> found | None -> invalid_arg "Lower: an array read before it is bound")
   | Check.Global_held global -> emit env defs (Global_header (array_global_of global))
 
 let hoisted_elements : type k. env -> k Check.held -> k Elements.t option =
  fun env held ->
   List.find_map
-    (fun (Hoisted (found, elements)) : k Elements.t option ->
-      if Check.same_array (Check.Some_held found) (Check.Some_held held) then
-        match same_scalar (Elements.scalar elements) (Check.held_scalar held) with Some Same -> Some elements | None -> mismatched "a hoisted array"
-      else None)
+    (fun (Hoisted (found, elements)) : k Elements.t option -> match Check.same_held found held with Some Same -> Some elements | None -> None)
     env.hoisted
 
 let elements_behind : type k. env -> defs -> k Check.held -> k Header.t Lazy.t -> k Elements.t =
@@ -535,18 +580,14 @@ let lowered lower =
 let bind env (Check.Store { local; init }) =
   let defs = ref [] in
   let value = expr env defs init in
-  match Check.Local.binding local with
-  | Check.Const -> (computes defs, { env with locals = Slots.add (local_slot local) (Bound_value value) env.locals })
-  | Check.Let ->
+  match Check.Let_local.of_local local with
+  | None -> (computes defs, { env with consts = Consts.add local value env.consts })
+  | Some let_local ->
       let var = Var.make (fresh_variable env.numbering) (Check.Local.scalar local) in
-      (computes defs @ [ Set (var, value) ], { env with locals = Slots.add (local_slot local) (Bound_var var) env.locals })
+      (computes defs @ [ Set (var, value) ], { env with lets = Lets.add let_local var env.lets })
 
-let assignment : type k r. env -> k Check.Local.t -> k Value.t -> r statement =
- fun env local value ->
-  match Slots.find_opt (local_slot local) env.locals with
-  | Some (Bound_var var) -> ( match same_scalar (Var.scalar var) (Check.Local.scalar local) with Some Same -> Set (var, value) | None -> mismatched "a let")
-  | Some (Bound_value _) -> invalid_arg "Lower: an assignment to a const"
-  | None -> invalid_arg "Lower: an assignment before its let"
+let assignment : type k r. env -> k Check.Let_local.t -> k Value.t -> r statement =
+ fun env local value -> match Lets.find local env.lets with Some var -> Set (var, value) | None -> invalid_arg "Lower: an assignment before its let"
 
 let rec block : type a r. env -> (env -> defs -> a -> r) -> a Check.statement list -> r statement list * env =
  fun env returned statements ->
@@ -583,7 +624,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           let x2 = expr env defs x2 in
           let y2 = expr env defs y2 in
           [ Draw_line { x1; y1; x2; y2 } ])
-  | Check.Assign { local; value } -> lowered (fun defs -> [ assignment env (Check.Let_local.local local) (expr env defs value) ])
+  | Check.Assign { local; value } -> lowered (fun defs -> [ assignment env local (expr env defs value) ])
   | Check.Assign_index { held; index; value } ->
       lowered (fun defs ->
           let index = arithmetic env defs index in
@@ -627,7 +668,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
       let defs = ref [] in
       let lo = arithmetic env defs lo in
       let hi = arithmetic env defs hi in
-      let env = { env with locals = Slots.add (local_slot limit) (Bound_value hi) env.locals } in
+      let env = { env with consts = Consts.add limit hi env.consts } in
       let hoisted =
         match lengths with
         | Check.Lengths_of_its_body Check.Some_length_may_change -> []
@@ -639,7 +680,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
       let range body =
         let value = Value.make (fresh env.numbering) (Value.scalar lo) in
         let proving = { counter_slot = local_slot counter; pairs = [] } in
-        let inner = nested { env with locals = Slots.add (local_slot counter) (Bound_value value) env.locals; ranges = proving :: env.ranges } in
+        let inner = nested { env with consts = Consts.add counter value env.consts; ranges = proving :: env.ranges } in
         let body = looped_block inner returned body in
         let proved = List.rev_map (fun (Proved_pair (_, at)) -> at) proving.pairs in
         [ Range { counter = value; lo; hi; proved; body } ]
@@ -659,8 +700,9 @@ let never_returned _ _ n = never n
 let empty fixed =
   {
     numbering = { temporaries = 0; variables = 0; known = Slots.empty };
-    locals = Slots.empty;
-    arrays = Slots.empty;
+    consts = Consts.empty;
+    lets = Lets.empty;
+    arrays = Array_parameters.empty;
     hoisted = [];
     ranges = [];
     established = { checks = Operands.empty; values = Computed.empty };
@@ -672,10 +714,10 @@ let func hoisting fixed f =
   let bound (env, parameters) = function
     | Check.Scalar_parameter local ->
         let value = Value.make (fresh env.numbering) (Check.Local.scalar local) in
-        ({ env with locals = Slots.add (local_slot local) (Bound_value value) env.locals }, Scalar_parameter value :: parameters)
+        ({ env with consts = Consts.add local value env.consts }, Scalar_parameter value :: parameters)
     | Check.Array_parameter local ->
         let found = Header.make (fresh env.numbering) (Check.held_scalar (Check.Local_held local)) in
-        ({ env with arrays = Slots.add (array_slot local) (Bound_header found) env.arrays }, Array_parameter found :: parameters)
+        ({ env with arrays = Array_parameters.add local found env.arrays }, Array_parameter found :: parameters)
   in
   let env, parameters = List.fold_left bound (env, []) (Check.function_parameters f) in
   let parameters = List.rev parameters in

@@ -13,12 +13,13 @@ module Local : sig
 
   val frame_slot : 'k t -> Frame_slot.t
   val scalar : 'k t -> 'k scalar
-  val binding : 'k t -> binding
+  val same : 'a t -> 'b t -> ('a, 'b) same option
 end
 
 module Let_local : sig
   type 'k t
 
+  val of_local : 'k Local.t -> 'k t option
   val local : 'k t -> 'k Local.t
 end
 
@@ -33,6 +34,7 @@ module Array_local : sig
   type 'k t
 
   val frame_slot : 'k t -> Frame_slot.t
+  val same : 'a t -> 'b t -> ('a, 'b) same option
 end
 
 module Array_global : sig
@@ -54,6 +56,7 @@ type 'k held = Local_held of 'k Array_local.t | Global_held of 'k Array_global.t
 type some_held = Some_held : 'k held -> some_held
 
 val held_scalar : 'k held -> 'k scalar
+val same_held : 'a held -> 'b held -> ('a, 'b) same option
 val same_array : some_held -> some_held -> bool
 
 type array_identity = Global_array_identity of int | Parameter_identity of int

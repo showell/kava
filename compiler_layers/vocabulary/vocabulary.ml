@@ -96,6 +96,31 @@ type _ scalar = Integer_scalar : integer -> integer_valued scalar | F64_scalar :
 type some_scalar = Some_scalar : 'k scalar -> some_scalar
 type (_, _) same = Same : ('a, 'a) same
 
+module Witness : sig
+  type 'k t
+
+  val fresh : unit -> 'k t
+  val same : 'a t -> 'b t -> ('a, 'b) same option
+end = struct
+  type _ key = ..
+
+  module type Key = sig
+    type k
+    type _ key += Key : k key
+  end
+
+  type 'k t = (module Key with type k = 'k)
+
+  let fresh (type a) () : a t =
+    let module Fresh = struct
+      type k = a
+      type _ key += Key : k key
+    end in
+    (module Fresh)
+
+  let same : type a b. a t -> b t -> (a, b) same option = fun (module A) (module B) -> match A.Key with B.Key -> Some Same | _ -> None
+end
+
 let same_scalar : type a b. a scalar -> b scalar -> (a, b) same option =
  fun found want ->
   match (found, want) with
