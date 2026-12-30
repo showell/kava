@@ -51,7 +51,14 @@ type channel = Out of Vocabulary.ending | Diagnostic
 type stream = Stdout | Stderr
 type width = One | Four | Eight
 type room = { width : width; slots : int }
-type routine = Digits of (Vocabulary.signedness * channel) | Trap of Vocabulary.trap | Array_push of width | F64_text | Print_f64 of channel
+type routine =
+  | Digits of (Vocabulary.signedness * channel)
+  | Trap of Vocabulary.trap
+  | Array_push of width
+  | F64_text
+  | Print_f64 of channel
+  | Write_text of stream
+  | Expect_failed
 type callee = Routine of routine | Defined of int
 type label =
   | Digit_loop
@@ -209,7 +216,10 @@ type ('r, 'x) instr =
 type known = Constant of Int64.t | Inline_elements of int
 type integer_virtual = Integer_temporary of int | Integer_variable of int
 type float_virtual = Float_temporary of int | Float_variable of int
-type virtual_register = Fixed of reg | Virtual of integer_virtual
+type fixed = Fixed_rax | Fixed_rcx | Fixed_rdx
+type virtual_register = Fixed of fixed | Virtual of integer_virtual
+
+let fixed_reg = function Fixed_rax -> Rax | Fixed_rcx -> Rcx | Fixed_rdx -> Rdx
 type selected = (virtual_register, float_virtual) instr
 type machine = (reg, xmm) instr
 type ('r, 'x) step = Op of ('r, 'x) instr | Mark of label
@@ -382,12 +392,8 @@ let uses = function
 
 let step_uses = function Op i -> uses i | Mark _ -> untouched
 
-let exit_with fixed code = [ Mov_imm (fixed Rax, 60L); Mov_imm (fixed Rdi, Int64.of_int code); Syscall ]
 let stream_fd = function Stdout -> 1L | Stderr -> 2L
 let stream_of = function Out _ -> Stdout | Diagnostic -> Stderr
-
-let write_text fixed stream text =
-  [ Mov_imm (fixed Rax, 1L); Mov_imm (fixed Rdi, stream_fd stream); Lea_message (fixed Rsi, text); Mov_imm (fixed Rdx, Int64.of_int (String.length text)); Syscall ]
 
 type selection = {
   mutable next_virtual : int;
@@ -448,9 +454,10 @@ let held_integer s index =
 
 let loaded s into index = match Hashtbl.find_opt s.known index with Some made -> put s (made_into into made) | None -> put s (Mov (into, temporary s index))
 let same_as s index from = match Hashtbl.find_opt s.known from with Some made -> Hashtbl.replace s.known index made | None -> alias s index (temporary s from)
-let rax = Fixed Rax
-let rcx = Fixed Rcx
-let rdx = Fixed Rdx
+let rax = Fixed Fixed_rax
+let rcx = Fixed Fixed_rcx
+let rdx = Fixed Fixed_rdx
+let text_written stream text = [ Lea_message (rax, text); Mov_imm (rdx, Int64.of_int (String.length text)); Call (Routine (Write_text stream)) ]
 let integer_of : Vocabulary.integer_valued Vocabulary.scalar -> Vocabulary.integer = function Vocabulary.Integer_scalar integer -> integer
 
 let held_in : type k. selection -> k Lower.Value.t -> k held_in =
@@ -764,9 +771,9 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
   | Lower.Draw_line { x1; y1; x2; y2 } ->
       List.iter (fun v -> puts s [ Movq_from_xmm (rax, float s v); Push rax ]) [ x1; y1; x2; y2 ];
       let shown offset ending = [ Load_stack (rax, offset); Call (Routine (Print_f64 (Out ending))) ] in
-      let between = write_text (fun r -> Fixed r) Stdout Vocabulary.line_between in
+      let between = text_written Stdout Vocabulary.line_between in
       puts s
-        (write_text (fun r -> Fixed r) Stdout Vocabulary.line_start
+        (text_written Stdout Vocabulary.line_start
         @ shown 24 Vocabulary.Same_line
         @ between @ shown 16 Vocabulary.Same_line
         @ between @ shown 8 Vocabulary.Same_line
@@ -782,12 +789,12 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
           puts s [ Movq_from_xmm (rax, e); Push rax; Movq_from_xmm (rax, a); Push rax ]);
       let shown offset = [ Load_stack (rax, offset); Call (Routine (printer scalar Diagnostic)) ] in
       let piece = function
-        | Vocabulary.Text text -> write_text (fun r -> Fixed r) Stderr text
+        | Vocabulary.Text text -> text_written Stderr text
         | Vocabulary.Got -> shown 0
         | Vocabulary.Expected -> shown 8
       in
       puts s (List.concat_map piece (Vocabulary.expect_message at relation));
-      puts s (exit_with (fun r -> Fixed r) Vocabulary.failure_status);
+      put s (Call (Routine Expect_failed));
       mark s (Passed k)
   | Lower.Run { func; arguments } -> invoke s (Lower.Func.index func) arguments
   | Lower.If { condition; chosen; otherwise } ->
@@ -914,8 +921,15 @@ let loop_bound = function
   | Printed _ | Epilogue ->
       Not_a_loop_bound
 
-type integer_location = In_register of reg | Integer_spilled of slot
-type float_location = In_xmm of xmm | Float_spilled of slot
+type home = Home_r8 | Home_r9 | Home_r10 | Home_r12 | Home_r13 | Home_r14 | Home_r15
+type float_home = Home_xmm2 | Home_xmm3 | Home_xmm4 | Home_xmm5 | Home_xmm6 | Home_xmm7
+
+let home_reg = function Home_r8 -> R8 | Home_r9 -> R9 | Home_r10 -> R10 | Home_r12 -> R12 | Home_r13 -> R13 | Home_r14 -> R14 | Home_r15 -> R15
+let home_xmm = function Home_xmm2 -> Xmm2 | Home_xmm3 -> Xmm3 | Home_xmm4 -> Xmm4 | Home_xmm5 -> Xmm5 | Home_xmm6 -> Xmm6 | Home_xmm7 -> Xmm7
+
+type integer_location = In_register of home | Integer_spilled of slot
+type float_location = In_xmm of float_home | Float_spilled of slot
+type operand_place = In of reg | At of slot
 
 module Allocation : sig
   type t
@@ -969,7 +983,8 @@ let unread_dropped code =
           | Argument_loaded _ | Calls_defined | Other -> true))
     code
 
-let pool = [ R8; R9; R10; R12; R13; R14; R15 ]
+let pool = [ Home_r8; Home_r9; Home_r10; Home_r12; Home_r13; Home_r14; Home_r15 ]
+let float_pool = [ Home_xmm2; Home_xmm3; Home_xmm4; Home_xmm5; Home_xmm6; Home_xmm7 ]
 
 type any_virtual = Integer_virtual of integer_virtual | Float_virtual of float_virtual
 type forward = Integer_forward of int * integer_virtual | Float_forward of int * float_virtual
@@ -1144,7 +1159,7 @@ let allocate code =
   let crosses_call { start; finish } = List.exists (fun p -> start < p && p < finish) !calls in
   let integer_weight v = weight (Integer_virtual v) in
   let integer_homes, integer_spilled = scanned pool (fun _ -> false) integer_weight (Hashtbl.find_opt integer_hints) (by_start integers) in
-  let float_homes, float_spilled = scanned [ Xmm2; Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] crosses_call (fun x -> weight (Float_virtual x)) (Hashtbl.find_opt float_hints) (by_start floats) in
+  let float_homes, float_spilled = scanned float_pool crosses_call (fun x -> weight (Float_virtual x)) (Hashtbl.find_opt float_hints) (by_start floats) in
   let slotless v =
     if Hashtbl.find_opt written v = Some 1 then Option.map (fun k -> Integer_spilled (argument_slot k)) (Hashtbl.find_opt arguments v) else None
   in
@@ -1161,21 +1176,24 @@ let integer_scratch = [ R11; Rsi; Rdi ]
 let float_scratch = [ Xmm0; Xmm1 ]
 
 let placed allocation i =
-  let location = function Fixed r -> In_register r | Virtual v -> Allocation.integer allocation v in
+  let place = function
+    | Fixed r -> In (fixed_reg r)
+    | Virtual v -> ( match Allocation.integer allocation v with In_register h -> In (home_reg h) | Integer_spilled slot -> At slot)
+  in
   let float_location = Allocation.float allocation in
   match shape i with
-  | Argument_loaded (r, k) when location r = Integer_spilled (argument_slot k) -> []
+  | Argument_loaded (r, k) when place r = At (argument_slot k) -> []
   | Integer_move (d, s) -> (
-      match (location d, location s) with
-      | In_register d, In_register s -> if d = s then [] else [ Mov (d, s) ]
-      | Integer_spilled slot, In_register s -> [ Store (slot, s) ]
-      | In_register d, Integer_spilled slot -> [ Load (d, slot) ]
-      | Integer_spilled d, Integer_spilled s -> [ Load (R11, s); Store (d, R11) ])
+      match (place d, place s) with
+      | In d, In s -> if d = s then [] else [ Mov (d, s) ]
+      | At slot, In s -> [ Store (slot, s) ]
+      | In d, At slot -> [ Load (d, slot) ]
+      | At d, At s -> [ Load (R11, s); Store (d, R11) ])
   | Float_move (d, s) -> (
       match (float_location d, float_location s) with
-      | In_xmm d, In_xmm s -> if d = s then [] else [ Movsd (d, s) ]
-      | Float_spilled slot, In_xmm s -> [ Store_xmm (slot, s) ]
-      | In_xmm d, Float_spilled slot -> [ Load_xmm (d, slot) ]
+      | In_xmm d, In_xmm s -> if d = s then [] else [ Movsd (home_xmm d, home_xmm s) ]
+      | Float_spilled slot, In_xmm s -> [ Store_xmm (slot, home_xmm s) ]
+      | In_xmm d, Float_spilled slot -> [ Load_xmm (home_xmm d, slot) ]
       | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
   | Defines_only _ | Argument_loaded _ | Calls_defined | Other ->
       let { reads; writes; float_reads; float_writes } = uses i in
@@ -1193,14 +1211,12 @@ let placed allocation i =
       let spills = ref [] and free = ref integer_scratch in
       let float_spills = ref [] and float_free = ref float_scratch in
       let register = function
-        | Fixed r -> r
-        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled slot -> in_scratch spills free v slot)
+        | Fixed r -> fixed_reg r
+        | Virtual v -> ( match Allocation.integer allocation v with In_register h -> home_reg h | Integer_spilled slot -> in_scratch spills free v slot)
       in
-      let xmm_of x = match float_location x with In_xmm x -> x | Float_spilled slot -> in_scratch float_spills float_free x slot in
+      let xmm_of x = match float_location x with In_xmm h -> home_xmm h | Float_spilled slot -> in_scratch float_spills float_free x slot in
       let machine = mapped register xmm_of i in
       let spills = List.rev !spills and float_spills = List.rev !float_spills in
-      let fixed = List.filter_map (function Fixed r -> Some r | Virtual _ -> None) (reads @ writes) in
-      if spills <> [] && List.exists (fun r -> List.mem r integer_scratch) fixed then invalid_arg "placed: a spilled operand beside a fixed scratch register";
       let read_virtuals = virtuals_of reads and written_virtuals = virtuals_of writes in
       List.filter_map (fun (v, slot, r) -> if List.mem v read_virtuals then Some (Load (r, slot)) else None) spills
       @ List.filter_map (fun (x, slot, r) -> if List.mem x float_reads then Some (Load_xmm (r, slot)) else None) float_spills
@@ -1221,12 +1237,30 @@ let kava_function f =
   let saved = List.mapi (fun j home -> (Slot (frame + j), home)) (saved_registers allocation code) in
   ops
     ([ Enter_frame (Stack_bytes.of_int (8 * (frame + List.length saved))) ]
-    @ List.map (fun (s, home) -> Store (s, home)) saved
+    @ List.map (fun (s, home) -> Store (s, home_reg home)) saved
     @ [ Inc Rbx; Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater, Vocabulary.Call_too_deep) ])
   @ assigned allocation code
-  @ marking Epilogue ([ Dec Rbx ] @ List.map (fun (s, home) -> Load (home, s)) saved @ [ Leave_frame; Ret ])
+  @ marking Epilogue ([ Dec Rbx ] @ List.map (fun (s, home) -> Load (home_reg home, s)) saved @ [ Leave_frame; Ret ])
 
 let function_index = function Lower.Valued { id; parameters = _; body = _ } -> Lower.Func.index id | Lower.Void { id; parameters = _; body = _ } -> Lower.Func.index id
+
+module Routine_code = struct
+  let machine_rax = Rax
+  let machine_rcx = Rcx
+  let machine_rdx = Rdx
+  let machine_rsi = Rsi
+  let machine_rdi = Rdi
+
+  type register = Rax | Rcx | Rdx | Rsi | Rdi
+  type no_xmm = |
+
+  let reg = function Rax -> machine_rax | Rcx -> machine_rcx | Rdx -> machine_rdx | Rsi -> machine_rsi | Rdi -> machine_rdi
+  let no_xmm (x : no_xmm) = match x with _ -> .
+  let machine code : machine_step list = List.map (step_mapped reg no_xmm) code
+  let exit_with code = [ Mov_imm (Rax, 60L); Mov_imm (Rdi, Int64.of_int code); Syscall ]
+
+  let write_text stream text =
+    [ Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd stream); Lea_message (Rsi, text); Mov_imm (Rdx, Int64.of_int (String.length text)); Syscall ]
 
 let digits (signedness, channel) =
   let start =
@@ -1356,7 +1390,10 @@ let push_routine w =
     [ Load_memory (Rcx, Length_at Rdx); Pop Rax;
     Load_memory (Rdi, Elements_at Rdx); Store_element { address = Indexed { elements = Rdi; index = By_register Rcx }; from = Rax; width = w }; Inc Rcx; Store_memory (Length_at Rdx, Rcx); Ret ]
 
-let trap_routine trap = ops (write_text Fun.id Stderr (Vocabulary.trap_text trap) @ exit_with Fun.id (Vocabulary.trap_status trap))
+let trap_routine trap = ops (write_text Stderr (Vocabulary.trap_text trap) @ exit_with (Vocabulary.trap_status trap))
+let write_text_routine stream = ops [ Mov (Rsi, Rax); Mov_imm (Rax, 1L); Mov_imm (Rdi, stream_fd stream); Syscall; Ret ]
+let expect_failed = ops (exit_with Vocabulary.failure_status)
+end
 
 let outputs =
   Vocabulary.listed (function Out Vocabulary.Newline -> Some (Out Vocabulary.Same_line) | Out Vocabulary.Same_line -> Some Diagnostic | Diagnostic -> None) (Out Vocabulary.Newline)
@@ -1368,13 +1405,15 @@ let assembled { Lower.functions; main; globals; arrays } =
   let allocation = allocate code in
   {
     blocks =
-      [ (Main, ops [ Enter_main_frame (Stack_bytes.of_int (8 * Allocation.frame allocation)); Zero Rbx ] @ assigned allocation code @ ops (exit_with Fun.id 0)) ]
-      @ List.map (fun c -> (Entry (Routine (Digits c)), digits c)) channels
-      @ List.map (fun t -> (Entry (Routine (Trap t)), trap_routine t)) Vocabulary.traps
-      @ List.map (fun w -> (Entry (Routine (Array_push w)), push_routine w)) widths
+      [ (Main, ops [ Enter_main_frame (Stack_bytes.of_int (8 * Allocation.frame allocation)); Zero Rbx ] @ assigned allocation code @ Routine_code.machine (ops (Routine_code.exit_with 0))) ]
+      @ List.map (fun c -> (Entry (Routine (Digits c)), Routine_code.machine (Routine_code.digits c))) channels
+      @ List.map (fun t -> (Entry (Routine (Trap t)), Routine_code.machine (Routine_code.trap_routine t))) Vocabulary.traps
+      @ List.map (fun w -> (Entry (Routine (Array_push w)), Routine_code.machine (Routine_code.push_routine w))) widths
       @ List.map (fun f -> (Entry (Defined (function_index f)), kava_function f)) functions
-      @ [ (Entry (Routine F64_text), f64_text) ]
-      @ List.map (fun c -> (Entry (Routine (Print_f64 c)), print_f64 c)) outputs;
+      @ [ (Entry (Routine F64_text), Routine_code.machine Routine_code.f64_text) ]
+      @ List.map (fun c -> (Entry (Routine (Print_f64 c)), Routine_code.machine (Routine_code.print_f64 c))) outputs
+      @ List.map (fun stream -> (Entry (Routine (Write_text stream)), Routine_code.machine (Routine_code.write_text_routine stream))) [ Stdout; Stderr ]
+      @ [ (Entry (Routine Expect_failed), Routine_code.machine Routine_code.expect_failed) ];
     globals;
     arrays = List.map (fun (Vocabulary.Some_scalar scalar, length) -> { width = scalar_width scalar; slots = reserved length }) arrays;
   }
@@ -2053,7 +2092,7 @@ let message_rank = function
   | Entry (Routine (Trap _)) -> 0
   | Main -> 1
   | Entry (Defined _) -> 2
-  | Entry (Routine (Digits _ | Array_push _ | F64_text | Print_f64 _)) -> 3
+  | Entry (Routine (Digits _ | Array_push _ | F64_text | Print_f64 _ | Write_text _ | Expect_failed)) -> 3
 
 let distinct texts = List.fold_left (fun found text -> if List.mem text found then found else found @ [ text ]) [] texts
 

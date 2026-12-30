@@ -795,6 +795,19 @@ went in.
 
 ### 32. A register's role has no type
 
+- **Done 12-30 (seeds 1241 and 1242; Steve: "make the clash impossible by
+  type"):** selection's fixed registers are `Fixed_rax | Fixed_rcx |
+  Fixed_rdx`, Draw_line's and Expect's text writes and Expect's exit being
+  routine calls (Write_text, Expect_failed); the routines are written in
+  Routine_code over its own `Rax | Rcx | Rdx | Rsi | Rdi` and no xmm; the
+  allocator's homes are `home` (R8-R10, R12-R15) and `float_home`
+  (xmm2-7). So no home can be a register a routine, an implicit operand or
+  a fixed operand touches, and placed's "a spilled operand beside a fixed
+  scratch register" is gone (census guards 3 to 2). Per-routine inputs and
+  outputs, and implicit operands in `uses`, wait for a reader: no pass
+  tracks a fixed register. Bytes change: the two routines are in every
+  executable.
+
 - **Where:** reg (49) is one type for five roles: the allocator's pool
   (R8-R10, R12-R15, 954); the scratch registers (R11, Rsi, Rdi, 1145); the
   selection's fixed registers (Rax, Rcx, Rdx, and Rsi and Rdi in
