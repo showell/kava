@@ -526,6 +526,7 @@ let same_as s index from =
 let rax = Fixed Fixed_rax
 let rcx = Fixed Fixed_rcx
 let rdx = Fixed Fixed_rdx
+let stack_offset count k = 8 * (count - 1 - k)
 let text_written stream text = [ Lea_message (rax, text); Mov_imm (rdx, Int64.of_int (String.length text)); Call (Routine (Write_text stream)) ]
 let integer_of : Vocabulary.integer_valued Vocabulary.scalar -> Vocabulary.integer = function Vocabulary.Integer_scalar integer -> integer
 
@@ -840,16 +841,17 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
       into_rax s value;
       put s (Call (Routine (printer (Lower.Value.scalar value) (Out ending))))
   | Lower.Draw_line { x1; y1; x2; y2 } ->
-      List.iter (fun v -> puts s [ Movq_from_xmm (rax, float s v); Push rax ]) [ x1; y1; x2; y2 ];
-      let shown offset ending = [ Load_stack (rax, offset); Call (Routine (Print_f64 (Out ending))) ] in
+      let pushed = [ x1; y1; x2; y2 ] in
+      List.iter (fun v -> puts s [ Movq_from_xmm (rax, float s v); Push rax ]) pushed;
+      let shown k ending = [ Load_stack (rax, stack_offset (List.length pushed) k); Call (Routine (Print_f64 (Out ending))) ] in
       let between = text_written Stdout Vocabulary.line_between in
       puts s
         (text_written Stdout Vocabulary.line_start
-        @ shown 24 Vocabulary.Same_line
-        @ between @ shown 16 Vocabulary.Same_line
-        @ between @ shown 8 Vocabulary.Same_line
-        @ between @ shown 0 Vocabulary.Newline
-        @ [ Shrink_stack (Stack_bytes.of_int 32) ])
+        @ shown 0 Vocabulary.Same_line
+        @ between @ shown 1 Vocabulary.Same_line
+        @ between @ shown 2 Vocabulary.Same_line
+        @ between @ shown 3 Vocabulary.Newline
+        @ [ Shrink_stack (Stack_bytes.of_int (8 * List.length pushed)) ])
   | Lower.Expect { at; relation; actual; expected } ->
       let k = label s in
       let scalar = Lower.Value.scalar actual in
@@ -858,11 +860,11 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
       | In_float a, In_float e ->
           f64_jump s relation a e (Passed k);
           puts s [ Movq_from_xmm (rax, e); Push rax; Movq_from_xmm (rax, a); Push rax ]);
-      let shown offset = [ Load_stack (rax, offset); Call (Routine (printer scalar Diagnostic)) ] in
+      let shown k = [ Load_stack (rax, stack_offset 2 k); Call (Routine (printer scalar Diagnostic)) ] in
       let piece = function
         | Vocabulary.Text text -> text_written Stderr text
-        | Vocabulary.Got -> shown 0
-        | Vocabulary.Expected -> shown 8
+        | Vocabulary.Expected -> shown 0
+        | Vocabulary.Got -> shown 1
       in
       puts s (List.concat_map piece (Vocabulary.expect_message at relation));
       put s (Call (Routine Expect_failed));
@@ -1814,6 +1816,7 @@ let rec instruction reach (i : machine) =
     element_operand (xmm x) address Eight
   in
   let short_code condition = match condition_code condition with Some code -> code - 0x10 | None -> 0xeb in
+  let short_jump_length = 2 in
   let jump condition place =
     (match condition_code condition with
     | None -> byte 0xe9
@@ -1981,7 +1984,7 @@ let rec instruction reach (i : machine) =
         inner_jump Equal label
     | Jump_equality (Unordered_or_unequal, label) ->
         byte (short_code Parity);
-        byte 0x02;
+        byte short_jump_length;
         byte (short_code Equal);
         byte (inner_jump_length Always label);
         inner_jump Always label

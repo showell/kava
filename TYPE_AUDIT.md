@@ -1000,6 +1000,11 @@ went in.
   imm's invalid_arg (1480); Shr_imm of int (191) goes through Char.chr
   (1816). The same gap 0a12d70 closed for displacements' encoded forms,
   left open at the instruction.
+- **Done 12-30, byte-identical:** Draw_line and Expect read their pushes
+  back through stack_offset (where the k-th of n pushed values sits), and
+  Draw_line shrinks the stack by its own list's length; Jump_equality's
+  0x02 is short_jump_length beside short_code. f64_text's slot k stays: it
+  names each slot once, in one place.
 - **Stack offsets counted by hand:** Draw_line pushes x1..y2 and reads them
   back at 24, 16, 8 and 0; Expect pushes expected then actual and reads 0
   and 8; f64_text lays its scratch out by `slot k` arithmetic (1258-1260).
