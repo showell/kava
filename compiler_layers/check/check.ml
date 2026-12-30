@@ -77,15 +77,15 @@ module Func : sig
   val index : 'gives t -> int
   val parameters : 'gives t -> parameter list
   val gives : 'gives t -> 'gives
-  val numbered : int -> 'gives t -> 'gives t
+  val same : 'a t -> 'b t -> ('a, 'b) same option
 end = struct
-  type 'gives t = { index : int; parameters : parameter list; gives : 'gives }
+  type 'gives t = { index : int; parameters : parameter list; gives : 'gives; witness : 'gives Witness.t }
 
-  let make index takes gives = { index; parameters = List.mapi parameter_of takes; gives }
-  let numbered index { index = _; parameters; gives } = { index; parameters; gives }
-  let index { index; parameters = _; gives = _ } = index
-  let parameters { index = _; parameters; gives = _ } = parameters
-  let gives { index = _; parameters = _; gives } = gives
+  let make index takes gives = { index; parameters = List.mapi parameter_of takes; gives; witness = Witness.fresh () }
+  let index { index; parameters = _; gives = _; witness = _ } = index
+  let parameters { index = _; parameters; gives = _; witness = _ } = parameters
+  let gives { index = _; parameters = _; gives; witness = _ } = gives
+  let same { index = _; parameters = _; gives = _; witness = a } { index = _; parameters = _; gives = _; witness = b } = Witness.same a b
 end
 
 module Global : sig
@@ -2229,15 +2229,22 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
   let walk renaming body = List.map (statement renaming) body
 end
 
-type returned = Returns_value : 'k expr -> returned | Returns_nothing
-type callee = { statements : nothing statement list; returned : returned }
-type inlining = { callees : (int * callee) list }
+type _ returned = Returns_value : 'k expr -> 'k scalar returned | Returns_nothing : unit returned
+type 'g callee = { statements : nothing statement list; returned : 'g returned }
+type inlinable = Inlinable : 'g Func.t * 'g callee -> inlinable
+type inlining = { callees : inlinable list }
+
+let callee_of : type g. inlining -> g Func.t -> g callee option =
+ fun inlining func ->
+  let found (Inlinable (id, callee)) : g callee option = match Func.same id func with Some Same -> Some callee | None -> None in
+  List.find_map found inlining.callees
 
 let with_result_stored parameter_count statements gives =
   let result = Local.make (parameter_count + binds statements) (expr_scalar gives) Const in
   (statements @ [ Bind (Store { local = result; init = gives }) ], result)
 
-let callee_body parameter_count { statements; returned } =
+let callee_body : type g. int -> g callee -> nothing statement list =
+ fun parameter_count { statements; returned } ->
   match returned with
   | Returns_value gives -> fst (with_result_stored parameter_count statements gives)
   | Returns_nothing -> statements
@@ -2253,7 +2260,7 @@ type 'a found =
       rebuilt : 'k operand -> 'a;
     }
       -> 'a found
-  | Runs of { callee : callee; arguments : argument list; arrays : held_argument list }
+  | Runs of { callee : unit callee; arguments : argument list; arrays : held_argument list }
 
 let found_map : type a b. (a -> b) -> a found -> b found =
  fun rebuild -> function
@@ -2275,12 +2282,9 @@ module Walk_statement_to_find_the_call_it_does_first = struct
     | Index_proved _ | Length _ | Chosen _ -> Blocked
     | Call { func; arguments } -> (
         let not_inlined () = clear_as_blocked (found_map (fun arguments -> Call { func; arguments }) (argument_list inlining arguments)) in
-        match (List.assoc_opt (Func.index func) inlining.callees, held_arguments arguments) with
-        | Some { statements; returned = Returns_value gives }, Some arrays -> (
-            match same_scalar (expr_scalar gives) (Func.gives func) with
-            | Some Same -> Calls { statements; gives; arguments; arrays; rebuilt = (fun o -> o) }
-            | None -> not_inlined ())
-        | Some { statements = _; returned = Returns_value _ | Returns_nothing }, (Some _ | None) | None, (Some _ | None) -> not_inlined ())
+        match (callee_of inlining func, held_arguments arguments) with
+        | Some { statements; returned = Returns_value gives }, Some arrays -> Calls { statements; gives; arguments; arrays; rebuilt = (fun o -> o) }
+        | Some { statements = _; returned = Returns_value _ }, None | None, (Some _ | None) -> not_inlined ())
     | Index { held; index } -> clear_as_blocked (found_map (fun index -> Index { held; index }) (arithmetic inlining index))
     | Sqrt argument -> clear_as_blocked (found_map (fun argument -> Sqrt argument) (expr inlining argument))
     | To_f64 argument -> clear_as_blocked (found_map (fun argument -> To_f64 argument) (expr inlining argument))
@@ -2344,7 +2348,7 @@ module Walk_statement_to_find_the_call_it_does_first = struct
             (fun () -> found_map (fun expected -> Expect { at; relation; actual; expected }) (arithmetic inlining expected)) ]
     | If { condition; chosen; otherwise } -> found_map (fun condition -> If { condition; chosen; otherwise }) (comparison inlining condition)
     | Run { func; arguments } -> (
-        match (List.assoc_opt (Func.index func) inlining.callees, held_arguments arguments) with
+        match (callee_of inlining func, held_arguments arguments) with
         | Some callee, Some arrays -> Runs { callee; arguments; arrays }
         | Some _, None | None, (Some _ | None) -> found_map (fun arguments -> Run { func; arguments }) (argument_list inlining arguments))
     | Return _ -> .
@@ -2376,19 +2380,19 @@ and step_holds_a_loop = function
 
 let with_callee_if_inlinable calls inlining f =
   let index = function_index f in
-  let callee =
+  let inlinable =
     match f with
-    | Valued { id = _; body = Valued_returns_at_end { statements; gives } } -> Some { statements; returned = Returns_value gives }
-    | Void { id = _; body = Void_returns_at_end statements } -> Some { statements; returned = Returns_nothing }
+    | Valued { id; body = Valued_returns_at_end { statements; gives } } -> Some (Inlinable (id, { statements; returned = Returns_value gives }))
+    | Void { id; body = Void_returns_at_end statements } -> Some (Inlinable (id, { statements; returned = Returns_nothing }))
     | Valued { id = _; body = Valued_returns_anywhere _ } | Void { id = _; body = Void_returns_anywhere _ } -> None
   in
-  match callee with
-  | Some callee when (not (List.exists (calls_itself calls) (reached calls [ index ]))) && not (statements_hold_a_loop callee.statements) ->
+  match inlinable with
+  | Some (Inlinable (_, callee) as found) when (not (List.exists (calls_itself calls) (reached calls [ index ]))) && not (statements_hold_a_loop callee.statements) ->
       if
         Walk_block_to_count_the_operations_it_does.walk (callee_body (List.length (function_parameters f)) callee) <= most_operations_inlined
-      then { callees = (index, callee) :: inlining.callees }
+      then { callees = found :: inlining.callees }
       else inlining
-  | Some _ | None -> inlining
+  | Some (Inlinable _) | None -> inlining
 
 module Walk_program_to_inline_each_call_the_rules_allow = struct
 
@@ -2484,124 +2488,6 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
     in
     let main, _ = List.fold_left (top inlining) ([], main_locals program) main in
     { functions; main }
-end
-
-module Walk_program_to_keep_only_the_functions_it_is_given_and_number_them_densely = struct
-  let numbered numbering func = Func.numbered (List.assoc (Func.index func) numbering) func
-
-  let rec operand : type k. (int * int) list -> k operand -> k operand =
-   fun numbering o ->
-    match o with
-    | Constant _ | F64_constant _ | Read _ | Read_global _ | Index_proved _ | Length _ -> o
-    | Call { func; arguments } -> Call { func = numbered numbering func; arguments = List.map (argument numbering) arguments }
-    | Index { held; index } -> Index { held; index = arithmetic numbering index }
-    | Sqrt argument -> Sqrt (expr numbering argument)
-    | To_f64 argument -> To_f64 (expr numbering argument)
-    | Widened { argument; wider } -> Widened { argument = expr numbering argument; wider }
-    | Rounded_to_i64 { argument; rounding } -> Rounded_to_i64 { argument = expr numbering argument; rounding }
-    | Negate negated -> Negate (arithmetic numbering negated)
-    | Chosen { condition; chosen; otherwise } ->
-        Chosen { condition = comparison numbering condition; chosen = expr numbering chosen; otherwise = expr numbering otherwise }
-
-  and argument numbering = function
-    | Scalar_argument { parameter; value } -> Scalar_argument { parameter; value = expr numbering value }
-    | Array_argument { parameter; array } -> Array_argument { parameter; array = array_expr numbering array }
-
-  and array_expr : type k. (int * int) list -> k array_expr -> k array_expr =
-   fun numbering chosen ->
-    match chosen with
-    | Held _ -> chosen
-    | Choose_held { condition; chosen; otherwise } ->
-        Choose_held { condition = comparison numbering condition; chosen = array_expr numbering chosen; otherwise = array_expr numbering otherwise }
-
-  and arithmetic : type k. (int * int) list -> k arithmetic -> k arithmetic =
-   fun numbering -> function
-    | Operand o -> Operand (operand numbering o)
-    | Binary (operator, left, right) -> Binary (operator, arithmetic numbering left, arithmetic numbering right)
-
-  and expr : type k. (int * int) list -> k expr -> k expr =
-   fun numbering -> function
-    | Arithmetic s -> Arithmetic (arithmetic numbering s)
-    | Choose { condition; chosen; otherwise } ->
-        Choose { condition = comparison numbering condition; chosen = expr numbering chosen; otherwise = expr numbering otherwise }
-
-  and comparison numbering = function
-    | Compare (relation, left, right) -> Compare (relation, arithmetic numbering left, arithmetic numbering right)
-
-  let stored numbering = function Store { local; init } -> Store { local; init = expr numbering init }
-
-  let rec step numbering returned = function
-    | Print { ending; value } -> Print { ending; value = expr numbering value }
-    | Draw_line { x1; y1; x2; y2 } ->
-        Draw_line { x1 = expr numbering x1; y1 = expr numbering y1; x2 = expr numbering x2; y2 = expr numbering y2 }
-    | Assign { local; value } -> Assign { local; value = expr numbering value }
-    | Assign_index { held; index; value } -> Assign_index { held; index = arithmetic numbering index; value = expr numbering value }
-    | Assign_proved { proof; value } -> Assign_proved { proof; value = expr numbering value }
-    | Push { held; value } -> Push { held; value = expr numbering value }
-    | Expect { at; relation; actual; expected } ->
-        Expect { at; relation; actual = arithmetic numbering actual; expected = arithmetic numbering expected }
-    | If { condition; chosen; otherwise } ->
-        If
-          {
-            condition = comparison numbering condition;
-            chosen = List.map (statement numbering returned) chosen;
-            otherwise = List.map (statement numbering returned) otherwise;
-          }
-    | Run { func; arguments } -> Run { func = numbered numbering func; arguments = List.map (argument numbering) arguments }
-    | Return r -> Return (returned r)
-    | Loop (While { condition; body }) ->
-        Loop (While { condition = comparison numbering condition; body = List.map (looped numbering returned) body })
-    | Loop (Range { counter; limit; lo; hi; body; lengths; guard }) ->
-        Loop
-          (Range
-             {
-               counter;
-               limit;
-               lo = arithmetic numbering lo;
-               hi = arithmetic numbering hi;
-               body = List.map (looped numbering returned) body;
-               lengths;
-               guard;
-             })
-
-  and looped numbering returned = function
-    | Bind_each store -> Bind_each (stored numbering store)
-    | Each s -> Each (step numbering returned s)
-
-  and statement numbering returned = function
-    | Bind store -> Bind (stored numbering store)
-    | Step s -> Step (step numbering returned s)
-
-  let top numbering = function
-    | Set_global { global; init } -> Set_global { global; init = expr numbering init }
-    | Set_array_global { global; elements } -> Set_array_global { global; elements = List.map (expr numbering) elements }
-    | Statement s -> Statement (statement numbering Fun.id s)
-
-  let walk kept ({ functions; main } : checked) =
-    let numbering = List.mapi (fun index old -> (old, index)) kept in
-    {
-      functions =
-        List.filter_map
-          (fun f ->
-            if not (List.mem (function_index f) kept) then None
-            else
-              Some
-                (match f with
-                | Valued { id; body = Valued_returns_anywhere statements } ->
-                    Valued { id = numbered numbering id; body = Valued_returns_anywhere (List.map (statement numbering (expr numbering)) statements) }
-                | Valued { id; body = Valued_returns_at_end { statements; gives } } ->
-                    Valued
-                      {
-                        id = numbered numbering id;
-                        body = Valued_returns_at_end { statements = List.map (statement numbering Fun.id) statements; gives = expr numbering gives };
-                      }
-                | Void { id; body = Void_returns_anywhere statements } ->
-                    Void { id = numbered numbering id; body = Void_returns_anywhere (List.map (statement numbering Fun.id) statements) }
-                | Void { id; body = Void_returns_at_end statements } ->
-                    Void { id = numbered numbering id; body = Void_returns_at_end (List.map (statement numbering Fun.id) statements) }))
-          functions;
-      main = List.map (top numbering) main;
-    }
 end
 
 module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = struct
@@ -2709,21 +2595,26 @@ end
 module Inlined : sig
   type t
 
-  val make : checked -> t
+  val make : int list -> checked -> t
   val program : t -> checked
+  val number : t -> 'g Func.t -> int
 end = struct
-  type t = checked
+  type t = { kept : int list; program : checked }
 
-  let make program = program
-  let program inlined = inlined
+  let make kept program = { kept; program }
+  let program { kept = _; program } = program
+
+  let number { kept; program = _ } func =
+    let rec position at = function
+      | [] -> invalid_arg "Check: a call to a function the program does not keep"
+      | index :: rest -> if index = Func.index func then at else position (at + 1) rest
+    in
+    position 0 kept
 end
 
 let inlined checked =
   let program = Walk_program_to_inline_each_call_the_rules_allow.walk (Walk_program_to_list_the_functions_called_by_main_and_by_each_function.walk checked) checked in
   let calls = Walk_program_to_list_the_functions_called_by_main_and_by_each_function.walk program in
   let kept = List.sort compare (reached calls calls.from_main) in
-  let program =
-    if List.length kept = List.length program.functions then program
-    else Walk_program_to_keep_only_the_functions_it_is_given_and_number_them_densely.walk kept program
-  in
-  Inlined.make (Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal.walk program)
+  let program = { program with functions = List.filter (fun f -> List.mem (function_index f) kept) program.functions } in
+  Inlined.make kept (Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal.walk program)

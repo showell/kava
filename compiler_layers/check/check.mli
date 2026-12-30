@@ -221,6 +221,7 @@ module Inlined : sig
   type t
 
   val program : t -> checked
+  val number : t -> 'g Func.t -> int
 end
 
 val inlined : checked -> Inlined.t

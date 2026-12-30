@@ -332,6 +332,7 @@ end)
 type established = { mutable checks : Bounded.t Arrays.t Operands.t; mutable values : integer_valued Value.t Computed.t }
 
 type env = {
+  inlined : Check.Inlined.t;
   numbering : numbering;
   consts : Consts.t;
   lets : Lets.t;
@@ -395,7 +396,7 @@ let computes defs = List.rev_map (fun d -> Compute d) !defs
 let local_slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
 let global_of global = Global.make (Check.Global.index global) (Check.Global.scalar global)
 let array_global_of global = Array_global.make (Check.Array_global.index global) (Check.held_scalar (Check.Global_held global))
-let func_of func = Func.make (Check.Func.index func) (Check.Func.gives func)
+let func_of env func = Func.make (Check.Inlined.number env.inlined func) (Check.Func.gives func)
 
 let read : type k. env -> defs -> k Check.Local.t -> k Value.t =
  fun env defs local ->
@@ -509,7 +510,7 @@ let rec operand : type k. env -> defs -> k Check.operand -> k Value.t =
   | Check.Read_global global -> emit env defs (Read_global (global_of global))
   | Check.Call { func; arguments } ->
       let arguments = List.map (argument env defs) arguments in
-      emit env defs (Call { func = func_of func; arguments })
+      emit env defs (Call { func = func_of env func; arguments })
   | Check.Index { held; index } ->
       let elements, at = checked_element env defs held (arithmetic env defs index) in
       emit env defs (Element_at { elements; at })
@@ -656,7 +657,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
   | Check.Run { func; arguments } ->
       lowered (fun defs ->
           let arguments = List.map (argument env defs) arguments in
-          [ Run { func = func_of func; arguments } ])
+          [ Run { func = func_of env func; arguments } ])
   | Check.Return r -> lowered (fun defs -> [ Return (returned env defs r) ])
   | Check.Loop (Check.While { condition; body }) ->
       let env = nested env in
@@ -697,8 +698,9 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           computes defs @ [ If { condition; chosen; otherwise } ]
 
 let never_returned _ _ n = never n
-let empty fixed =
+let empty inlined fixed =
   {
+    inlined;
     numbering = { temporaries = 0; variables = 0; known = Slots.empty };
     consts = Consts.empty;
     lets = Lets.empty;
@@ -709,8 +711,8 @@ let empty fixed =
     fixed;
   }
 
-let func hoisting fixed f =
-  let env = empty fixed in
+let func inlined hoisting fixed f =
+  let env = empty inlined fixed in
   let bound (env, parameters) = function
     | Check.Scalar_parameter local ->
         let value = Value.make (fresh env.numbering) (Check.Local.scalar local) in
@@ -733,18 +735,18 @@ let func hoisting fixed f =
   let env = { env with hoisted } in
   match f with
   | Check.Valued { id; body = Check.Valued_returns_anywhere statements } ->
-      Valued { id = func_of id; parameters; body = computes entry @ fst (block env expr statements) }
+      Valued { id = func_of env id; parameters; body = computes entry @ fst (block env expr statements) }
   | Check.Valued { id; body = Check.Valued_returns_at_end { statements; gives } } ->
       let code, env = block env never_returned statements in
       let defs = ref [] in
       let given = expr env defs gives in
-      Valued { id = func_of id; parameters; body = computes entry @ code @ computes defs @ [ Return given ] }
+      Valued { id = func_of env id; parameters; body = computes entry @ code @ computes defs @ [ Return given ] }
   | Check.Void { id; body = Check.Void_returns_anywhere statements } ->
-      Void { id = func_of id; parameters; body = computes entry @ fst (block env (fun _ _ () -> ()) statements) }
+      Void { id = func_of env id; parameters; body = computes entry @ fst (block env (fun _ _ () -> ()) statements) }
   | Check.Void { id; body = Check.Void_returns_at_end statements } ->
-      Void { id = func_of id; parameters; body = computes entry @ fst (block env never_returned statements) }
+      Void { id = func_of env id; parameters; body = computes entry @ fst (block env never_returned statements) }
 
-let main fixed tops =
+let main inlined fixed tops =
   let lowered_top (env, items) = function
     | Check.Set_global { global; init } ->
         let defs = ref [] in
@@ -758,14 +760,14 @@ let main fixed tops =
         let code, env = block env never_returned [ s ] in
         (env, items @ List.map (fun s -> Main_statement s) code)
   in
-  snd (List.fold_left lowered_top (empty fixed, []) tops)
+  snd (List.fold_left lowered_top (empty inlined fixed, []) tops)
 
 let program ~hoisting inlined =
   let ({ Check.functions; main = tops } as checked) = Check.Inlined.program inlined in
   let fixed = List.fold_left (fun found { Check.global; length } -> Slots.add global length found) Slots.empty (Check.fixed_lengths checked) in
   {
-    functions = List.map (func hoisting fixed) functions;
-    main = main fixed tops;
+    functions = List.map (func inlined hoisting fixed) functions;
+    main = main inlined fixed tops;
     messages = Check.texts checked;
     globals = Check.main_globals checked;
     arrays = Check.main_arrays checked;
