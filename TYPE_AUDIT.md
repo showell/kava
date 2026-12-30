@@ -864,8 +864,8 @@ went in.
   allocator's intervals come from liveness over the blocks, its loops are
   the graph's back edges, and forwarding's "a loop's bound" is a back edge's
   block too: loop_bound, stretched and the tops table (its partial) are
-  gone. Left for steps 5 and 6: labelled's guard and the encoder's own
-  loops_of. New: successors' arm for a jump to a label no block has.
+  gone. labelled's guard went with step 5: a label is its block's place.
+  Left for step 6: the encoder's own loops_of. New: successors' arm for a jump to a label no block has.
 
 - **Where:** x86.ml:215, `('r, 'x) step = Op of instr | Mark of label`, the
   form of every block from selection to encoding (selected_step and
@@ -890,6 +890,15 @@ went in.
 - **Bytes:** none.
 
 ### 26. Each block's positions are computed twice, and a patch is found by its length
+
+- **Done 12-30 (CFG step 5, seed 1244):** the encoder takes blocks. Settling
+  places each entry once and resolves every inner jump to its displacement
+  as it goes (a short one too far becomes near and the entry is placed
+  again), so encode patches only places outside the code. `instruction`
+  returns the bytes before the hole, the hole and the bytes after, so no
+  patch is found by length. "A short jump out of reach" and the String.sub
+  pair are gone. A jump to the block that follows, past any block that
+  emits nothing, is not emitted: 58 programs' x86 shrink.
 
 - **Where:** jumps_off_lines (1972-2032) places every piece to settle which
   jumps fit in a byte: each label's offset (label_at, 2017-2018) and each
