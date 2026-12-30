@@ -104,9 +104,10 @@ type instr =
   | Element_address of { elements : elements_at; index : read; width : width }
   | Copy_elements of { header : int; block : int; counter : int; length : int; width : width }
 
-type body = { locals : valtype list; code : instr list }
+type ending = Falls_off | Gives_by_falling_off | Gives_by_return
+type body = { locals : valtype list; code : instr list; ending : ending }
 
-type kava_function = { arguments : int; giving : int; body : body }
+type kava_function = { arguments : int; body : body }
 
 let when_true body = If (body, [])
 
@@ -280,6 +281,7 @@ let digits (signedness, channel) =
   let locals = match signedness with Vocabulary.Signed -> [ I32; I32; I64 ] | Vocabulary.Unsigned -> [ I32 ] in
   {
     locals;
+    ending = Falls_off;
     code =
       setup
       @ finish
@@ -414,6 +416,7 @@ let f64_text =
   in
   {
     locals = [ I64; I32; I32; I64; I32; I32; I64; I64; I32; I32; I32; I32; I32; I64; I32 ];
+    ending = Gives_by_falling_off;
     code =
       f64_text_at @ [ Local_set t ]
       @ [ Block
@@ -435,6 +438,7 @@ let print_f64 channel =
   in
   {
     locals = [ I32 ];
+    ending = Falls_off;
     code =
       [ Local_get 0; Call (Own F64_text); Local_set t ]
       @ ending
@@ -445,6 +449,7 @@ let print_f64 channel =
 let trap_routine messages trap =
   {
     locals = [];
+    ending = Falls_off;
     code =
       write_text messages Stderr (Vocabulary.trap_text trap)
       @ [ I32_const (Int32.of_int (Vocabulary.trap_status trap)); Call (Host Proc_exit) ];
@@ -473,6 +478,7 @@ let push_routine w =
   in
   {
     locals = [ I32; I64; I64; I64; I32; I64; I64 ];
+    ending = Falls_off;
     code =
       [ Local_get 1; I32_wrap_i64; Local_set header;
         Local_get header; I64_load length_at; Local_set length;
@@ -697,11 +703,11 @@ let kava_function messages = function
   | Lower.Valued { id; parameters; body } ->
       let f = frame messages parameters in
       let code = List.concat_map (statement f returned_value) body in
-      (Lower.Func.index id, { arguments = List.length parameters; giving = 1; body = { locals = List.rev f.declared; code = enter @ code } })
+      (Lower.Func.index id, { arguments = List.length parameters; body = { locals = List.rev f.declared; code = enter @ code; ending = Gives_by_return } })
   | Lower.Void { id; parameters; body } ->
       let f = frame messages parameters in
       let code = List.concat_map (statement f returned_nothing) body in
-      (Lower.Func.index id, { arguments = List.length parameters; giving = 0; body = { locals = List.rev f.declared; code = enter @ code @ leave } })
+      (Lower.Func.index id, { arguments = List.length parameters; body = { locals = List.rev f.declared; code = enter @ code @ leave; ending = Falls_off } })
 
 let top f = function
   | Lower.Set_global { global; value = v } -> [ value f v; Global_set (Global (Lower.Global.index global)) ]
@@ -724,7 +730,7 @@ let assembled { Lower.functions; main; messages; globals; arrays } =
   let f = frame messages [] in
   let code = List.concat_map (top f) main in
   {
-    main = { locals = List.rev f.declared; code };
+    main = { locals = List.rev f.declared; code; ending = Falls_off };
     globals;
     arrays = List.map (fun (Vocabulary.Some_scalar scalar, length) -> { width = scalar_width scalar; slots = reserved length }) arrays;
     functions = List.map (kava_function messages) functions;
@@ -776,6 +782,7 @@ let routine_signature = function
   | Array_push _ -> I64s { taking = 2; giving = 0 }
 
 let routine routine body = (Routine routine, routine_signature routine, body)
+let gives_of = function Falls_off -> 0 | Gives_by_falling_off | Gives_by_return -> 1
 
 let position wanted items =
   let rec go i = function
@@ -1021,9 +1028,11 @@ let functype bytes (params, results) =
   vector bytes params (fun b t -> Buffer.add_char b (valtype t));
   vector bytes results (fun b t -> Buffer.add_char b (valtype t))
 
-let with_trap_blocks array_at scratch_at index bytes results code =
+let with_trap_blocks array_at scratch_at index bytes ending code =
   match List.filter (fun t -> List.mem t (traps_in code)) Vocabulary.traps with
-  | [] -> List.iter (instr array_at scratch_at index outside bytes) code
+  | [] -> (
+      List.iter (instr array_at scratch_at index outside bytes) code;
+      match ending with Gives_by_return -> instr array_at scratch_at index outside bytes Unreachable | Falls_off | Gives_by_falling_off -> ())
   | used ->
       let k = List.length used in
       for _ = 0 to k do
@@ -1031,7 +1040,7 @@ let with_trap_blocks array_at scratch_at index bytes results code =
       done;
       let inner = { depth = k + 1; traps = List.mapi (fun i t -> (t, k - i)) used } in
       List.iter (instr array_at scratch_at index inner bytes) code;
-      instr array_at scratch_at index outside bytes (Br k);
+      instr array_at scratch_at index outside bytes (match ending with Gives_by_falling_off -> Return | Falls_off | Gives_by_return -> Br k);
       List.iter
         (fun t ->
           Buffer.add_char bytes '\x0b';
@@ -1039,14 +1048,14 @@ let with_trap_blocks array_at scratch_at index bytes results code =
           instr array_at scratch_at index outside bytes Unreachable)
         used;
       Buffer.add_char bytes '\x0b';
-      (match results with [] -> () | _ :: _ -> instr array_at scratch_at index outside bytes Unreachable)
+      (match ending with Gives_by_return | Gives_by_falling_off -> instr array_at scratch_at index outside bytes Unreachable | Falls_off -> ())
 
-let function_body array_at scratch_at index bytes (results, { locals; code }) =
+let function_body array_at scratch_at index bytes { locals; code; ending } =
   let content = Buffer.create 64 in
   vector content locals (fun b t ->
       unsigned b 1;
       Buffer.add_char b (valtype t));
-  with_trap_blocks array_at scratch_at index content results code;
+  with_trap_blocks array_at scratch_at index content ending code;
   Buffer.add_char content '\x0b';
   unsigned bytes (Buffer.length content);
   Buffer.add_buffer bytes content
@@ -1071,7 +1080,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
     @ List.map (fun (c, body) -> routine (Digits c) body) digit_routines
     @ List.map (fun (t, body) -> routine (Trap t) body) trap_routines
     @ List.map (fun (w, body) -> routine (Array_push w) body) push_routines
-    @ List.map (fun (i, { arguments; giving; body }) -> (Kava_function i, I64s { taking = arguments; giving }, body)) functions
+    @ List.map (fun (i, { arguments; body }) -> (Kava_function i, I64s { taking = arguments; giving = gives_of body.ending }, body)) functions
     @ [ routine F64_text text_routine ]
     @ List.map (fun (c, body) -> routine (Print_f64 c) body) print_routines
   in
@@ -1112,7 +1121,7 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
           Buffer.add_char b kind;
           unsigned b i));
   section out 10 (fun b ->
-      vector b (List.map (fun (_, signature, body) -> (snd (shape signature), body)) entries) (function_body array_at scratch_at index));
+      vector b (List.map (fun (_, _, body) -> body) entries) (function_body array_at scratch_at index));
   section out 11 (fun b ->
       unsigned b 1;
       Buffer.add_char b '\x00';
