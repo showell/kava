@@ -171,7 +171,6 @@ type ('r, 'x) instr =
   | Div of 'r
   | Push of 'r
   | Pop of 'r
-  | Store_dl_at_rsi
   | Lea_stack of 'r * int
   | Load_stack of 'r * int
   | Lea_message of 'r * string
@@ -311,7 +310,6 @@ let mapped f g = function
   | Div r -> Div (f r)
   | Push r -> Push (f r)
   | Pop r -> Pop (f r)
-  | Store_dl_at_rsi -> Store_dl_at_rsi
   | Lea_stack (r, d) -> Lea_stack (f r, d)
   | Load_stack (r, d) -> Load_stack (f r, d)
   | Lea_message (r, t) -> Lea_message (f r, t)
@@ -381,7 +379,7 @@ let uses = function
   | Movq_from_xmm (r, x) | Cvttsd2si (r, x) -> { (writing [ r ]) with float_reads = [ x ] }
   | Addsd (a, c) | Subsd (a, c) | Mulsd (a, c) | Divsd (a, c) -> { untouched with float_reads = [ a; c ]; float_writes = [ a ] }
   | Ucomisd (a, c) -> { untouched with float_reads = [ a; c ] }
-  | Cqo | Store_dl_at_rsi | Jump _ | Jump_equality _ | Trap_if _ | Call _ | Ret | Syscall | Grow_stack _ | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame -> untouched
+  | Cqo | Jump _ | Jump_equality _ | Trap_if _ | Call _ | Ret | Syscall | Grow_stack _ | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame -> untouched
 
 let step_uses = function Op i -> uses i | Mark _ -> untouched
 
@@ -528,13 +526,24 @@ let unless s (Lower.Compare (relation, left, right)) target =
 
 type integer_code = In_place of selected list | Through_rax of selected_step list
 
+let narrowed integer on =
+  let overflow = Vocabulary.Overflow integer in
+  [ Mov_imm (rdx, Vocabulary.value_bits (Vocabulary.largest integer)); Cmp (on, rdx); Trap_if (Greater, overflow);
+    Mov_imm (rdx, Vocabulary.value_bits (Vocabulary.least integer)); Cmp (on, rdx); Trap_if (Less, overflow) ]
+
+let u8_checked t = [ Cmp_imm (t, imm 255); Trap_if (Above, Vocabulary.Overflow Vocabulary.U8) ]
+
+let subtracted integer t r =
+  let overflow = Vocabulary.Overflow integer in
+  match integer with
+  | Vocabulary.I64 -> [ Sub (t, r); Trap_if (Overflow, overflow) ]
+  | Vocabulary.I32 -> Sub (t, r) :: narrowed integer t
+  | Vocabulary.U8 -> Sub (t, r) :: u8_checked t
+  | Vocabulary.U32 -> [ Sub32 (t, r); Trap_if (Below, overflow) ]
+  | Vocabulary.U64 -> [ Sub (t, r); Trap_if (Below, overflow) ]
+
 let integer_code k integer operator t r =
   let overflow = Vocabulary.Overflow integer in
-  let narrow on =
-    [ Mov_imm (rdx, Vocabulary.value_bits (Vocabulary.largest integer)); Cmp (on, rdx); Trap_if (Greater, overflow);
-      Mov_imm (rdx, Vocabulary.value_bits (Vocabulary.least integer)); Cmp (on, rdx); Trap_if (Less, overflow) ]
-  in
-  let small = [ Cmp_imm (t, imm 255); Trap_if (Above, overflow) ] in
   let nonzero = [ Test (rcx, rcx); Trap_if (Equal, Vocabulary.Division_by_zero) ] in
   let signed_divide by_minus_one machine =
     ops (nonzero @ [ Cmp_imm (rcx, imm (-1)); Jump (Not_zero, Divides k) ] @ by_minus_one @ [ Jump (Always, Divided k) ])
@@ -543,23 +552,19 @@ let integer_code k integer operator t r =
   in
   match (integer, operator) with
   | Vocabulary.I64, Vocabulary.Add -> In_place [ Add (t, r); Trap_if (Overflow, overflow) ]
-  | Vocabulary.I64, Vocabulary.Subtract -> In_place [ Sub (t, r); Trap_if (Overflow, overflow) ]
   | Vocabulary.I64, Vocabulary.Multiply -> In_place [ Imul (t, r); Trap_if (Overflow, overflow) ]
-  | Vocabulary.I32, Vocabulary.Add -> In_place (Add (t, r) :: narrow t)
-  | Vocabulary.I32, Vocabulary.Subtract -> In_place (Sub (t, r) :: narrow t)
-  | Vocabulary.I32, Vocabulary.Multiply -> In_place (Imul (t, r) :: narrow t)
-  | Vocabulary.U8, Vocabulary.Add -> In_place (Add (t, r) :: small)
-  | Vocabulary.U8, Vocabulary.Subtract -> In_place (Sub (t, r) :: small)
-  | Vocabulary.U8, Vocabulary.Multiply -> In_place (Imul (t, r) :: small)
+  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64), Vocabulary.Subtract -> In_place (subtracted integer t r)
+  | Vocabulary.I32, Vocabulary.Add -> In_place (Add (t, r) :: narrowed integer t)
+  | Vocabulary.I32, Vocabulary.Multiply -> In_place (Imul (t, r) :: narrowed integer t)
+  | Vocabulary.U8, Vocabulary.Add -> In_place (Add (t, r) :: u8_checked t)
+  | Vocabulary.U8, Vocabulary.Multiply -> In_place (Imul (t, r) :: u8_checked t)
   | Vocabulary.U32, Vocabulary.Add -> In_place [ Add32 (t, r); Trap_if (Below, overflow) ]
-  | Vocabulary.U32, Vocabulary.Subtract -> In_place [ Sub32 (t, r); Trap_if (Below, overflow) ]
   | Vocabulary.U64, Vocabulary.Add -> In_place [ Add (t, r); Trap_if (Below, overflow) ]
-  | Vocabulary.U64, Vocabulary.Subtract -> In_place [ Sub (t, r); Trap_if (Below, overflow) ]
   | Vocabulary.U32, Vocabulary.Multiply -> Through_rax (ops [ Mul32 rcx; Trap_if (Overflow, overflow) ])
   | Vocabulary.U64, Vocabulary.Multiply -> Through_rax (ops [ Mul rcx; Trap_if (Overflow, overflow) ])
   | Vocabulary.I64, Vocabulary.Divide -> Through_rax (signed_divide [ Neg rax; Trap_if (Overflow, overflow) ] [])
   | (Vocabulary.I64 | Vocabulary.I32), Vocabulary.Remainder -> Through_rax (signed_divide [ Zero rax ] [ Mov (rax, rdx) ])
-  | Vocabulary.I32, Vocabulary.Divide -> Through_rax (signed_divide [ Neg rax ] [] @ ops (narrow rax))
+  | Vocabulary.I32, Vocabulary.Divide -> Through_rax (signed_divide [ Neg rax ] [] @ ops (narrowed integer rax))
   | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Divide -> Through_rax (ops (nonzero @ [ Zero rdx; Div rcx ]))
   | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.U64), Vocabulary.Remainder -> Through_rax (ops (nonzero @ [ Zero rdx; Div rcx; Mov (rax, rdx) ]))
 
@@ -624,14 +629,9 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
       | In_float t -> puts s [ Movsd (t, float s left); f64_binary operator t (float s right) ])
   | Lower.Negate negated -> (
       match held_in s defined with
-      | In_integer t -> (
+      | In_integer t ->
           let x = integer s negated in
-          match integer_code (label s) (integer_of (Lower.Value.scalar negated)) Vocabulary.Subtract t x with
-          | In_place code -> puts s (Zero t :: code)
-          | Through_rax code ->
-              puts s [ Zero rax; Mov (rcx, x) ];
-              steps s code;
-              put s (Mov (t, rax)))
+          puts s (Zero t :: subtracted (integer_of (Lower.Value.scalar negated)) t x)
       | In_float t -> puts s [ Movq_from_xmm (rax, float s negated); Mov_imm (rcx, Int64.min_int); Xor (rax, rcx); Movq_to_xmm (t, rax) ])
   | Lower.Call { func; arguments } ->
       invoke s (Lower.Func.index func) arguments;
@@ -879,7 +879,7 @@ let shape = function
   | Call (Routine _)
   | Load _ | Store _ | Load_xmm _ | Store_xmm _ | Store_global _ | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _
   | Store_f64_element _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
-  | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _
+  | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Lea_stack _ | Load_stack _ | Lea_message _
   | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _
   | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall | Grow_stack _
   | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame ->
@@ -1223,7 +1223,7 @@ let function_index = function Lower.Valued { id; parameters = _; body = _ } -> L
 let digits (signedness, channel) =
   let start =
     match channel with
-    | Out Vocabulary.Newline -> [ Dec Rsi; Mov_imm (Rdx, 10L); Store_dl_at_rsi ]
+    | Out Vocabulary.Newline -> [ Dec Rsi; Mov_imm (Rdx, 10L); Store_byte (Rsi, 0, Rdx) ]
     | Out Vocabulary.Same_line | Diagnostic -> []
   in
   let digit_loop =
@@ -1231,11 +1231,11 @@ let digits (signedness, channel) =
     | Vocabulary.Signed ->
         marking Digit_loop [ Cqo; Idiv Rcx; Test (Rdx, Rdx); Jump (Not_negative, Digit_positive); Neg Rdx ]
         @ marking Digit_positive
-            [ Add_imm (Rdx, imm 48); Dec Rsi; Store_dl_at_rsi; Test (Rax, Rax); Jump (Not_zero, Digit_loop); Test (Rdi, Rdi); Jump (Not_negative, Positive);
-              Dec Rsi; Mov_imm (Rdx, 45L); Store_dl_at_rsi ]
+            [ Add_imm (Rdx, imm 48); Dec Rsi; Store_byte (Rsi, 0, Rdx); Test (Rax, Rax); Jump (Not_zero, Digit_loop); Test (Rdi, Rdi); Jump (Not_negative, Positive);
+              Dec Rsi; Mov_imm (Rdx, 45L); Store_byte (Rsi, 0, Rdx) ]
         @ [ Mark Positive ]
     | Vocabulary.Unsigned ->
-        marking Digit_loop [ Zero Rdx; Div Rcx; Add_imm (Rdx, imm 48); Dec Rsi; Store_dl_at_rsi; Test (Rax, Rax); Jump (Not_zero, Digit_loop) ]
+        marking Digit_loop [ Zero Rdx; Div Rcx; Add_imm (Rdx, imm 48); Dec Rsi; Store_byte (Rsi, 0, Rdx); Test (Rax, Rax); Jump (Not_zero, Digit_loop) ]
   in
   ops
     ([ Grow_stack (Stack_bytes.of_int buffer_bytes); Lea_stack (Rsi, buffer_bytes) ]
@@ -1738,10 +1738,6 @@ let rec instruction reach (i : machine) =
         narrow ~r:0 ~x:0 ~base:(high reg);
         byte (0x58 lor low reg);
         No_patch
-    | Store_dl_at_rsi ->
-        byte 0x88;
-        byte (0x10 lor low Rsi);
-        No_patch
     | Load_stack (reg, disp) ->
         stack_relative 0x8b reg disp;
         No_patch
@@ -1918,7 +1914,7 @@ let flow = function
       Sets_fusible_flags
   | Jump _ | Jump_equality _ | Trap_if _ | Call _ | Ret -> Transfers
   | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Imul _ | Imul_imm _ | Cmov _ | Mul32 _ | Zero _ | Neg _ | Cqo
-  | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Store_dl_at_rsi | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _
+  | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Lea_stack _ | Load_stack _ | Lea_message _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _
   | Load_memory _ | Store_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Syscall | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _
   | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | Store_stack _ | Load_limb _ | Store_limb _
   | Load_byte _ | Store_byte _ | Leave_frame ->
