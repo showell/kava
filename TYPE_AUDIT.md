@@ -667,7 +667,9 @@ code before it went in.
   x86.ml:244), and x86 uses it in placement (1372) and again when it
   initialises an array (831), and places arrays with `List.nth array_starts
   k` (2080). So the fix is one record per array global made in Lower and
-  read by both backends, not a wasm fix.
+  read by both backends, not a wasm fix. Steve 12-30: an array's room is
+  the backend's own implementation decision, so the record stays in each
+  backend; the fix is each computing it once, inside itself.
 - **Should be:** one record per array global (scalar, length) keyed by the
   array, made in Lower, used by placement and initialization alike.
 - **Bytes:** none, if the arrays' order is kept.
