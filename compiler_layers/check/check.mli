@@ -195,7 +195,6 @@ type refusal =
 
 val refusal_text : refusal -> string
 
-val texts : checked -> string list
 val main_locals : checked -> int
 val main_most_indexed : checked -> int
 val main_globals : checked -> int

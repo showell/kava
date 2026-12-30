@@ -231,7 +231,7 @@ let address_mapped f = function
 let address_reads = function Indexed { elements; index } -> elements :: index_reads index | Static { array = _; at = _ } -> []
 
 type entry = Main | Entry of callee
-type program = { blocks : (entry * machine_step list) list; messages : string list; globals : int; arrays : room list }
+type program = { blocks : (entry * machine_step list) list; globals : int; arrays : room list }
 type place = Callee of callee | Inner of label | Message of string | Global_slot of global_slot | Array_place of int | Element_place of { array : int; displacement : int }
 
 let buffer_bytes = 32
@@ -1355,7 +1355,7 @@ let outputs =
 
 let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Vocabulary.signednesses) outputs
 
-let assembled { Lower.functions; main; messages; globals; arrays } =
+let assembled { Lower.functions; main; globals; arrays } =
   let code = unread_dropped (reads_forwarded (select_main main)) in
   let allocation = allocate code in
   {
@@ -1367,7 +1367,6 @@ let assembled { Lower.functions; main; messages; globals; arrays } =
       @ List.map (fun f -> (Entry (Defined (function_index f)), kava_function f)) functions
       @ [ (Entry (Routine F64_text), f64_text) ]
       @ List.map (fun c -> (Entry (Routine (Print_f64 c)), print_f64 c)) outputs;
-    messages;
     globals;
     arrays = List.map (fun (Vocabulary.Some_scalar scalar, length) -> { width = scalar_width scalar; slots = reserved length }) arrays;
   }
@@ -2033,7 +2032,27 @@ let jumps_off_lines code_at blocks =
 
 type image = { image : string; loops : (int * int) list }
 
-let encode { blocks; messages; globals; arrays } =
+let texts_of pieces =
+  List.concat_map
+    (function
+      | Instruction { patch = Rel32 (Message text); bytes = _; labels = _; flow = _ } -> [ text ]
+      | Instruction { patch = Rel32 (Callee _ | Inner _ | Global_slot _ | Array_place _ | Element_place _) | No_patch | Rel8 _; bytes = _; labels = _; flow = _ }
+      | Padding _ ->
+          [])
+    pieces
+
+let message_rank = function
+  | Entry (Routine (Trap _)) -> 0
+  | Main -> 1
+  | Entry (Defined _) -> 2
+  | Entry (Routine (Digits _ | Array_push _ | F64_text | Print_f64 _)) -> 3
+
+let distinct texts = List.fold_left (fun found text -> if List.mem text found then found else found @ [ text ]) [] texts
+
+let messages_of encoded =
+  distinct (List.concat_map (fun rank -> List.concat_map (fun (entry, pieces) -> if message_rank entry = rank then texts_of pieces else []) encoded) [ 0; 1; 2; 3 ])
+
+let encode { blocks; globals; arrays } =
   let array_starts, memory =
     List.fold_left
       (fun (starts, at) { width = w; slots } -> (at :: starts, (at + header_bytes + (width_bytes w * slots) + 7) / 8 * 8))
@@ -2044,6 +2063,7 @@ let encode { blocks; messages; globals; arrays } =
   let headers = 64 + (56 * segments) in
   let code_at = base + headers in
   let encoded, loops = jumps_off_lines code_at blocks in
+  let messages = messages_of encoded in
   let length pieces = List.fold_left (fun total piece -> total + String.length (piece_bytes piece)) 0 pieces in
   let starts = Hashtbl.create 64 in
   let code_end =

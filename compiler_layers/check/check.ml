@@ -391,40 +391,6 @@ let refusal_text = function
       let counted n = Printf.sprintf "%d argument%s" n (if n = 1 then "" else "s") in
       Parse.refused_at (Printf.sprintf "`%s` takes %s; this call passes %s" name.Parse.spelling (counted wanted) (counted found)) name.Parse.at
 
-module Walk_program_to_collect_the_text_of_every_message_it_writes = struct
-  let rec step = function
-    | Draw_line { x1 = _; y1 = _; x2 = _; y2 = _ } -> [ line_start; line_between ]
-    | Expect { at; relation; actual = _; expected = _ } ->
-        List.filter_map
-          (function Text text -> Some text | Got | Expected -> None)
-          (expect_message at relation)
-    | If { condition = _; chosen; otherwise } -> List.concat_map statement chosen @ List.concat_map statement otherwise
-    | Loop (While { condition = _; body }) -> List.concat_map looped body
-    | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> List.concat_map looped body
-    | Print _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Run _ | Return _ -> []
-
-  and looped = function Each s -> step s | Bind_each _ -> []
-
-  and statement = function Step s -> step s | Bind _ -> []
-
-  let top = function Statement s -> statement s | Set_global _ | Set_array_global _ -> []
-
-  let walk { main; functions } =
-    let distinct = List.fold_left (fun found text -> if List.mem text found then found else found @ [ text ]) [] in
-    distinct
-    @@ List.map trap_text traps
-    @ List.concat_map top main
-    @ List.concat_map
-        (function
-          | Valued { id = _; body = Valued_returns_anywhere statements } -> List.concat_map statement statements
-          | Valued { id = _; body = Valued_returns_at_end { statements; gives = _ } } -> List.concat_map statement statements
-          | Void { id = _; body = Void_returns_anywhere statements } -> List.concat_map statement statements
-          | Void { id = _; body = Void_returns_at_end statements } -> List.concat_map statement statements)
-        functions
-end
-
-let texts = Walk_program_to_collect_the_text_of_every_message_it_writes.walk
-
 let rec step_binds = function
   | If { condition = _; chosen; otherwise } -> binds chosen + binds otherwise
   | Loop (While { condition = _; body }) -> looped_binds body
