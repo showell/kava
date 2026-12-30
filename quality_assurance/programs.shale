@@ -119,8 +119,14 @@ end
 -- {kava, made, why}: kava_pascal's run, whether the executable was written,
 -- and when it wasn't, why.
 function pascal_compile(source, dir, name, units)
+  return pascal_compile_with(KAVA_PASCAL, source, dir, name, units)
+end
+
+-- pascal_compile with a kava_pascal of the caller's, such as the copy a long
+-- run takes so a build beside it can't change what it compiles with.
+function pascal_compile_with(kava_pascal, source, dir, name, units)
   local pas = dir .. "/" .. name .. ".pas"
-  local k = run({KAVA_PASCAL, source, pas}, {timeout_ms = 60000, whole = 1000000, want = "kava: the kava_pascal the build made"})
+  local k = run({kava_pascal, source, pas}, {timeout_ms = 60000, whole = 1000000, want = "kava: the kava_pascal the build made"})
   if k.ended ~= "exit" or k.code ~= 0 then return {kava = k, made = false, why = trim(get(lines(k.out), 1, "kava_pascal: exit " .. tostring(k.code)))} end
   local c = run({"fpc", "-Fu" .. units, "-FU" .. units, "-FE" .. dir, "-o" .. dir .. "/" .. name, pas}, {timeout_ms = 60000, tail = 40})
   if c.ended ~= "exit" or c.code ~= 0 then

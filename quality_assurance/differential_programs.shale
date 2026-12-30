@@ -20,6 +20,9 @@
 -- or a gate on this box. Program k of a seed is the same program on every
 -- run, so a seed and a count name a run (and pascal=0, when given). Everything it keeps is under
 -- _build/differential_programs/<seed>/, emptied when the run starts:
+--   compilers/          the kava, kava_vm and kava_pascal it runs, copied
+--                       from _build/default as it starts, so a build during
+--                       the run can't change what the run tests
 --   disagreement_<k>/   the program, each target's outcome (<target>.out:
 --                       its exit status, then what it printed, both streams
 --                       combined; at most 20000 lines kept), and reduced.kava
@@ -64,6 +67,10 @@ const WHO = "differential_programs.shale"
 const REFUSED_EXIT = ocaml_status(WHO, "compiler_driver/driver.ml", "refused_status")
 const KAVA_VM = "_build/default/command_line_tools/kava_vm.exe"
 const OUT = "_build/differential_programs/" .. SEED
+const COMPILERS = OUT .. "/compilers"
+const RUN_KAVA = COMPILERS .. "/kava.exe"
+const RUN_VM = COMPILERS .. "/kava_vm.exe"
+const RUN_PASCAL = COMPILERS .. "/kava_pascal.exe"
 function targets(pascal)
   local all = {}
   for t in KAVA_TARGETS do push(all, t) end
@@ -663,7 +670,7 @@ function case_compile(source, dir)
     local r = nil
     local text = ""
     if t == "pascal" then
-      local p = pascal_compile(source, dir, "program", PASCAL_UNITS)
+      local p = pascal_compile_with(RUN_PASCAL, source, dir, "program", PASCAL_UNITS)
       r = p.kava
       text = "exit " .. tostring(r.code) .. " (" .. r.ended .. ")\n" .. r.out
       if not p.made and r.ended == "exit" and r.code == 0 then
@@ -671,7 +678,7 @@ function case_compile(source, dir)
         found.all_ok = false
       end
     else
-      r = run({KAVA_EXE, t, source, dir .. "/program." .. EXTENSIONS[t]}, {timeout_ms = 60000, whole = 1000000, want = "differential_programs: the kava compiler the build made"})
+      r = run({RUN_KAVA, t, source, dir .. "/program." .. EXTENSIONS[t]}, {timeout_ms = 60000, whole = 1000000, want = "differential_programs: the kava compiler the build made"})
       text = "exit " .. tostring(r.code) .. " (" .. r.ended .. ")\n" .. r.out
     end
     found.texts[t] = text
@@ -730,7 +737,7 @@ end
 
 function case_run(dir)
   local outcomes = {}
-  local vm = case_limited_run({KAVA_VM, dir .. "/program.kvm"})
+  local vm = case_limited_run({RUN_VM, dir .. "/program.kvm"})
   local wasm_argv = {"wasmtime"}
   for o in WASMTIME_RESERVES_NOTHING do push(wasm_argv, o) end
   push(wasm_argv, dir .. "/program.wasm")
@@ -882,6 +889,13 @@ end
 if exists(OUT) then remove_tree(OUT) end
 mkdir(OUT .. "/work")
 mkdir(OUT .. "/reduce")
+mkdir(COMPILERS)
+local copies = {{KAVA_EXE, RUN_KAVA}, {KAVA_VM, RUN_VM}}
+if PASCAL then push(copies, {KAVA_PASCAL, RUN_PASCAL}) end
+for c in copies do
+  local cp = run({"cp", "-p", c[1], c[2]}, {timeout_ms = 30000, whole = 10000})
+  if cp.ended ~= "exit" or cp.code ~= 0 then fail(WHO .. ": cp " .. c[1] .. ": " .. trim(cp.out)) end
+end
 if PASCAL then pascal_runtime(WHO, PASCAL_UNITS) end
 
 local counts = {refused = 0, compile_failure = 0, timed_out = 0, ran_out = 0, ran_out_partly = 0, trapped = 0, agreed = 0, disagreed = 0}
