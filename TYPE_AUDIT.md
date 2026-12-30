@@ -14,6 +14,9 @@ on; whether it can change a byte.
 Tools used: `survey_symptoms` (the census, `group=1`), `map_table_flow`,
 `map_constructor_flow`, and reading.
 
+Line numbers are the compiler's at 97c1116 (12-30), after q515's two
+commits and the x86 refactor; git holds every earlier form.
+
 ## Layer 1: lex, parse, check, vocabulary
 
 The census finds little here: no guard or guard arm, one boundary
@@ -29,10 +32,10 @@ went in.
   Array_local, Func, Global and Array_global. Each is made from any int
   (`make : int -> ...`, sealed inside check.ml) and gives its int back
   (`index`, exported by check.mli). The ints come from four counters in
-  `checking` (check.ml:1823-1832: `local`, `global`, `array` and `func`),
+  `checking` (check.ml:1836-1845: `local`, `global`, `array` and `func`),
   each bumped by hand (`func + 1`, `global + 1`), and from `local`, the
   next free frame slot, threaded through step, steps, loop and looped_body
-  (check.ml:1522-1655: `Local.make local`, `local + 1`, `local + 2`).
+  (check.ml:1535-1668: `Local.make local`, `local + 1`, `local + 2`).
 - **It is three things in one int:**
   - **identity:** compare, key and map by the id;
   - **allocation:** the hand-threaded counters, and frame layout by
@@ -44,36 +47,36 @@ went in.
   when the list is renumbered.
 - **Symptoms in this layer:**
   - Locals compared by slot: `local_index l = local_index local`
-    (check.ml:1084-1085), and `local_slot l = local_slot counter`
-    (by_counter, 1180-1183).
+    (check.ml:1097-1098), and `local_slot l = local_slot counter`
+    (by_counter, 1193-1196).
   - Int-built Hashtbl keys: fixed_length.global, reach.Passes' callee and
-    slot, frame.Function_frame and array_key (1426-1520).
+    slot, frame.Function_frame and array_key (1439-1533).
   - A function found by its position: `call_lists.from_each_function : int
     list list` read with `List.nth` (the census's `reached` and
-    `calls_itself` partials, 2017-2026), and `inlining.callees` an `(int *
-    callee) list` (2189, 2235).
+    `calls_itself` partials, 2030-2039), and `inlining.callees` an `(int *
+    callee) list` (2202, 2248).
   - A dense renumbering after inlining, there only to keep position and
     identity one (Walk_program_to_keep_only_the_functions_it_is_given_and_number_them_densely,
-    2446-2562, its `List.assoc` a partial).
-  - read_as_literal finds a global by `Global.index` (2569-2570).
+    2459-2575, its `List.assoc` a partial).
+  - read_as_literal finds a global by `Global.index` (2582-2583).
   - The inliner renames slots by arithmetic on ints: callers_frame's `slot
-    : int -> int` (2084-2097), and `Local.make (renaming.slot ...)` (2102).
+    : int -> int` (2097-2110), and `Local.make (renaming.slot ...)` (2115).
   - **An inlined call's result slot is computed twice.** callee_body binds
-    the value at `Local.make (parameter_count + binds statements)` (2193),
+    the value at `Local.make (parameter_count + binds statements)` (2206),
     and the caller reads it back at `Local.make (frame.slot (List.length
-    arguments + binds statements))` (2365), each from its own arithmetic.
+    arguments + binds statements))` (2378), each from its own arithmetic.
     If either changes alone, inlining reads a wrong slot and nothing
     refuses it.
   - **The inliner finds an array parameter's argument by position:**
     `List.nth renaming.arguments (array_local_slot parameter)`
-    (2104-2113). That works only because parameter_of numbers both kinds
+    (2117-2126). That works only because parameter_of numbers both kinds
     of parameter by position (63-67, 80). Its three fallbacks are
     unreachable, and each hands back the parameter unrenamed rather than
     failing:
     - a Scalar_argument at an array parameter's place, which passed
-      refuses (959-964);
+      refuses (967-972);
     - a scalar that differs (root 2);
-    - Choose_held, which arrays_held blocks first (2236, 2304).
+    - Choose_held, which arrays_held blocks first (2249, 2317).
   - Downstream, to trace in each layer: `X.index` 97 times (check 16,
     lower 12, vm 8, wasm 33, x86 20, pascal 8), and per the review, a
     Proof finding its Range by the counter's slot (lower.ml:394, to read
@@ -110,8 +113,8 @@ went in.
 - **Symptoms:**
   - same_held's scalar test (check.ml:131-135), whose None is dead once
     the identities match, since one array holds one scalar;
-  - the inliner's "scalar that differs" fallback (2112);
-  - read_as_literal's fallback (2570);
+  - the inliner's "scalar that differs" fallback (2125);
+  - read_as_literal's fallback (2583);
   - lower's `mismatched` invalid_args (the q498 seed: lower.ml:350, 352,
     361, 370 and 547; to read there).
 - **Should be:** indexed by the scalar itself (`U8 : u8 scalar | ... | F64 :
@@ -124,22 +127,22 @@ went in.
 ### 3. Facts derived from a node, stored in it, and kept true by hand
 
 - **Where:** Range's `lengths` and `guard` (check.ml:217-225) are analyses
-  of its `body` (range_with_lengths_and_guard, 1408-1416), stored beside
+  of its `body` (range_with_lengths_and_guard, 1421-1429), stored beside
   it.
 - **Symptoms:**
-  - Each rewrite of a body must recompute them, and two do (2177, 2385).
+  - Each rewrite of a body must recompute them, and two do (2190, 2398).
   - Others copy them unchanged: the proving walk rewrites an inner loop's
-    body and keeps its guard (1342-1353), and read_as_literal rewrites
-    `lo` and `hi` and keeps both (2632), though proof_of depends on what
-    `lo` is (1398-1406).
+    body and keeps its guard (1355-1366), and read_as_literal rewrites
+    `lo` and `hi` and keeps both (2645), though proof_of depends on what
+    `lo` is (1411-1419).
   - Walk_fixed_loop_body_to_mark_each_range_loop_inside_as_fixed_outside
-    overwrites `lengths` after the fact (1380-1393).
+    overwrites `lengths` after the fact (1393-1406).
   - Guard keeps a copy of the counter taken from its Proof (161-163),
     which always equals the Range's counter.
   - range_loop.step is a `counter_step option`, None exactly when the
-    body's last statement returns (229, 1369-1378).
+    body's last statement returns (229, 1382-1391).
   - A function body's "returns only at its end" form is found after the
-    fact by a retyping walk (1689-1717, 1857-1888).
+    fact by a retyping walk (1702-1730, 1870-1901).
 - **Today:** every stale copy is safe. Read through, each costs at most an
   extra bounds check: a stale guard names an array the body may no longer
   index, and literal reading can only turn Unproved into Proved, which
@@ -154,11 +157,11 @@ went in.
 
 ### 4. Two walks type an expression (a bug: q515)
 
-- **Where:** check.ml:521-578. operand_type, arithmetic_type and expr_type,
+- **Where:** check.ml:529-586. operand_type, arithmetic_type and expr_type,
   and the operand_literal family beside them, redo the scope lookup that
-  `operand` does (707-785). paired (839-854), declared_arithmetic (870),
-  builtin_call (898-951), printed (1010-1020), Expect (1563-1574) and Range
-  (1628) each dispatch on what the first walk says, then run the second.
+  `operand` does (715-793). paired (847-862), declared_arithmetic (878),
+  builtin_call (906-959), printed (1023-1033), Expect (1576-1587) and Range
+  (1641) each dispatch on what the first walk says, then run the second.
 - **Allows:** the two walks to disagree. The first gives `some_scalar
   option`, None for two things: a literal with no type of its own, and a
   name or call that is no scalar value (a void call, an array, a
@@ -189,15 +192,15 @@ went in.
 - **Symptoms:** each consumer writes four arms to reach "its statements":
   - function_index, function_parameters, function_locals and
     function_most_indexed (466-484);
-  - function_body_lengths (1418-1424);
-  - checked_items (1857-1888);
-  - the reach walk (1484-1488), the call-list walk (2007-2012) and the
-    numbering walk (2546-2558);
-  - with_callee_if_inlinable (2333-2347), the inliner's func
-    (2414-2425) and the literal walk (2646-2652);
+  - function_body_lengths (1431-1437);
+  - checked_items (1870-1901);
+  - the reach walk (1497-1501), the call-list walk (2020-2025) and the
+    numbering walk (2559-2571);
+  - with_callee_if_inlinable (2346-2360), the inliner's func
+    (2427-2438) and the literal walk (2659-2665);
   - downstream, vm.ml:212-219 and each backend's function match.
   - Each walk also takes a `values` closure to reach a Return's
-    expressions (1160, 1472, 1989), and the returning record carries
+    expressions (1173, 1485, 2002), and the returning record carries
     another (512-516).
 - **Should be (the review's sketch):** a witness of what a function gives:
   `('g, 'r) returns = Value_returns : ('k scalar, 'k expr) returns |
@@ -213,13 +216,13 @@ went in.
 - **Where:**
   - Parse.statement (parse.ml:94-98) is one type for the top level,
     function bodies and the library. So a Function can stand nested
-    (refused at check.ml:1667), and a Let or Step can stand in the
-    library (refused at 1922).
+    (refused at check.ml:1680), and a Let or Step can stand in the
+    library (refused at 1935).
   - Const_each of binding (parse.ml:89) admits an array binding, which
-    check refuses (1111); parse already refuses an array let itself
+    check refuses (1124); parse already refuses an array let itself
     (parse.ml:607).
   - Grouped (parse.ml:65) keeps parentheses, so check calls `bare` ten
-    times (620-994).
+    times (628-1007).
 - **Should be:** an item type and a statement type; Const_each of a scalar
   binding; and Grouped only where it means something (a parenthesised
   ternary), Negated holding an arithmetic.
@@ -251,9 +254,9 @@ went in.
 
 ### 8. Each analysis walks the whole checked tree itself
 
-- **Where:** a dozen walk modules (check.ml:387-417, 1067-1080, 1118-1178,
-  1185-1245, 1259-1364, 1380-1393, 1430-1493, 1689-1717, 1948-2015,
-  2028-2080, 2099-2185, 2446-2562, 2564-2664), each 40-120 lines,
+- **Where:** a dozen walk modules (check.ml:387-417, 1080-1093, 1131-1191,
+  1198-1258, 1272-1377, 1393-1406, 1443-1506, 1702-1730, 1961-2028,
+  2041-2093, 2112-2198, 2459-2575, 2577-2677), each 40-120 lines,
   repeating the traversal over operand, argument, array_expr, arithmetic,
   expr, comparison, step, looped and statement.
 - **What it is:** duplication, not a type gap. A fold or map over the tree
@@ -266,19 +269,19 @@ went in.
 - **Local carries its binding as a field beside Let_local** (check.ml:15-45),
   a runtime view: Let_local.of_local is an option, and Let_local.renamed
   re-mints a Local with Let written in.
-- **Inlined.t is checked** (2666-2676): it hides nothing of what inlining
+- **Inlined.t is checked** (2679-2689): it hides nothing of what inlining
   sets up (dense numbering, no inlinable call left).
-- **The inliner's proof renaming is dead.** proof (2115), Index_proved's
-  arm (2124) and Assign_proved's (2166) rename proofs in a callee's body,
-  but a callee holding a loop is never inlined (2342), and a proof stands
+- **The inliner's proof renaming is dead.** proof (2128), Index_proved's
+  arm (2137) and Assign_proved's (2179) rename proofs in a callee's body,
+  but a callee holding a loop is never inlined (2355), and a proof stands
   only inside a range.
 - **Func.parameters drops the names** its locals were made from, so
-  checked_items zips them back with `List.combine parameters locals` (1840;
+  checked_items zips them back with `List.combine parameters locals` (1853;
   a census partial).
 - **Vocabulary.value_of** (vocabulary.ml:63-69) checks U8, U32 and U64
   against their range by Unsigned.make's `invalid_arg` (the census's
   boundary), but truncates I32 silently with `Int64.to_int32`. Every
-  caller passes bits in range (check.ml:586, 607, 1370; vocabulary.ml:71,
+  caller passes bits in range (check.ml:594, 615, 1383; vocabulary.ml:71,
   75), so neither fires today. A checked magnitude in the type would make
   that so by construction.
 
@@ -366,7 +369,7 @@ went in.
   at lookup, so the per-site `same_scalar` arms shrink to one witness test
   inside the map. Locals are bound before they are read in check.run's
   tree. But Lower reads Check.inlined, and the inliner makes locals by
-  slot arithmetic (check.ml:2102, 2365, 2407, 2417; layer 1's root 1). So
+  slot arithmetic (check.ml:2115, 2378, 2420, 2430; layer 1's root 1). So
   the "before it is bound" arms guard the inliner too, and they go only
   when it maps typed locals.
 - **The fix deletes:** the `mismatched` arms and helper. The "before it
@@ -409,15 +412,17 @@ went in.
     check of an operand and is harmless only because every Bounded of
     one operand aliases one register.
 - **Today:** a proof can't escape its range. Proofs are made only in a
-  range's scope (check.ml:1651), by the guard's walk (1264-1285) and by
-  the inliner, and the inliner's proof renaming is dead, since a callee
-  holding a loop is never inlined (2342).
+  range's scope (check.ml:1651), by the guard's walk (check.ml:1264-1285)
+  and by the inliner, and the inliner's proof renaming is dead, since a
+  callee holding a loop is never inlined (check.ml:2355).
 - **Should be:** a Bounded holding its integer (`Bounded.value : t ->
   integer_valued Value.t`). A proved index is then the counter's Value,
   which env.locals already holds (630, 642), and the backends read the
   value rather than alias an id.
 - **The fix deletes:** all of the above, and the backends' six alias
-  calls. It needs nothing from layer 1.
+  calls, proved_at's search by counter slot (a root 1 symptom) with them.
+  It touches the code roots 3 and 15 touch, so the three are one design:
+  a proof is a value, scoped by the code that dominates it.
 - **Bytes:** probably none, since the aliases are renamings; same_bytes
   decides.
 
@@ -454,7 +459,7 @@ went in.
   Pascal." (12-28, WORKING.md).
 - **Symptoms:**
   - The meaning of a range loop (start at lo, test `<`, add 1) is
-    written in Check.range_loop (check.ml:1369-1378), wasm (wasm.ml:672-683)
+    written in Check.range_loop (check.ml:1382-1391), wasm (wasm.ml:672-683)
     and x86 (x86.ml:789-799). Lower doesn't write it at all; it hands
     Range to each backend.
   - Check.range_loop and its `step : counter_step option` (layer 1's root
@@ -651,10 +656,15 @@ code before it went in.
   Placement also finds an array's place by `List.nth places k`, so
   Lower.arrays must be in Array_global.index order, a third convention
   (Check.main_arrays keeps declaration order, and check numbers arrays in
-  that order, check.ml:1903-1908).
+  that order, check.ml:1916-1921).
+- **x86 has the same shape:** `reserved` is defined twice (wasm.ml:192,
+  x86.ml:244), and x86 uses it in placement (1372) and again when it
+  initialises an array (831), and places arrays with `List.nth array_starts
+  k` (2080). So the fix is one record per array global made in Lower and
+  read by both backends, not a wasm fix.
 - **Should be:** one record per array global (scalar, length) keyed by the
-  array, used by placement and initialization alike.
-- **Bytes:** none.
+  array, made in Lower, used by placement and initialization alike.
+- **Bytes:** none, if the arrays' order is kept.
 
 ### 20. A message is identified by its text, and the set of texts is a second walk
 
@@ -672,9 +682,9 @@ code before it went in.
   Expect's and drawn line's pieces; lower's guard copy and inlining only
   duplicate statements check walked. The two lists of "what texts a
   program writes" (the walk, and the emitters) agree by hand.
-- **Symptoms:** the guard arm over `string list`. The q495 seed's x86 twin:
-  strings as identity (Lea_message, place.Message, looked up by text at
-  x86.ml:2082; to read in x86's layer).
+- **Symptoms:** the guard arm over `string list`. x86's twin: strings as
+  identity (Lea_message, place.Message, looked up by text at x86.ml:2078;
+  layer 5's root 31).
 - **Should be:** texts interned where they are emitted, a builder that
   gives each new text its offset as it is first used, or a message type
   (a trap's, an Expect's piece, a line's start) whose offsets are a total
@@ -683,7 +693,8 @@ code before it went in.
   failwith.
 - **Depends on:** nothing.
 - **Bytes:** none if the order of texts stays the walk's; else every
-  module's data section moves.
+  module's data section moves. The home for the interned table is Lower,
+  so wasm and x86 read one.
 
 ### 21. The module's function space is lists searched by equality
 
@@ -779,12 +790,12 @@ went in.
 - **Where:** reg (49) is one type for five roles: the allocator's pool
   (R8-R10, R12-R15, 954); the scratch registers (R11, Rsi, Rdi, 1145); the
   selection's fixed registers (Rax, Rcx, Rdx, and Rsi and Rdi in
-  write_text, 393); Rbx, the call-depth counter; and the registers the
+  write_text, 391); Rbx, the call-depth counter; and the registers the
   routines use.
 - **Symptoms:**
   - placed's guard "a spilled operand beside a fixed scratch register"
     (1174) exists only because Rsi and Rdi are both scratch and fixed.
-  - uses (359-384) leaves out implicit operands: Cqo, Idiv, Div, Mul and
+  - uses (357-382) leaves out implicit operands: Cqo, Idiv, Div, Mul and
     Mul32 touch rax and rdx; Syscall clobbers rcx and r11;
     Store_dl_at_rsi reads rdx and rsi. Sound only because the allocator
     never tracks a Fixed register.
@@ -804,11 +815,11 @@ went in.
 
 ### 33. A remade constant is a virtual register
 
-- **Where:** `Integer_remade of int * remade` is an integer_virtual (211), so a
+- **Where:** `Integer_remade of int * remade` is an integer_virtual (210), so a
   virtual_register, so the types let it be a destination.
 - **Symptoms:** placed's "a move into a remade value" (1162), stored's "a
   write to a remade value" (1187, root 27), and constants found by looking
-  at a register's name: constant_bits (494) and element_address (501).
+  at a register's name: constant_bits (492) and element_address (499).
 - **Should be:** a source operand type (a register, a constant, a fixed
   array's elements) that a destination can't take. It is upstream of root
   27.
@@ -816,17 +827,17 @@ went in.
 
 ### 25. Code is a flat list of ops and marks, and its structure is rebuilt by search
 
-- **Where:** x86.ml:216, `('r, 'x) step = Op of instr | Mark of label`, the
+- **Where:** x86.ml:215, `('r, 'x) step = Op of instr | Mark of label`, the
   form of every block from selection to encoding (selected_step and
-  machine_step, 221-222).
+  machine_step, 220-221).
 - **Symptoms:**
-  - labelled (1929-1935) refuses a block that ends in a mark: "encode: a
-    label ends its block, marking no instruction". marking (219) can build
+  - labelled (1925-1931) refuses a block that ends in a mark: "encode: a
+    label ends its block, marking no instruction". marking (218) can build
     one, `marking label []`; no block does.
   - allocate finds each loop by pairing a Loop_exit with its Loop_top
     through `Hashtbl.find tops k` (1097-1100, a census partial).
   - Two answers to what a loop is: loop_bound (888-895) knows only
-    Loop_top and Loop_exit, the allocator's loops; loops_of (1962-1974)
+    Loop_top and Loop_exit, the allocator's loops; loops_of (1958-1970)
     treats any jump back to an earlier label as a loop, the encoder's,
     and so finds the runtime routines' loops too. Defensible, since the
     allocator never sees routines, but it is two homes for one word.
@@ -840,16 +851,16 @@ went in.
 
 ### 26. Each block's positions are computed twice, and a patch is found by its length
 
-- **Where:** jumps_off_lines (1976-2036) places every piece to settle which
-  jumps fit in a byte: each label's offset (label_at, 2021-2022) and each
-  instruction's end (ends). encode (2040-2137) walks the pieces again for
-  the labels (2072-2078) and patches.
+- **Where:** jumps_off_lines (1972-2032) places every piece to settle which
+  jumps fit in a byte: each label's offset (label_at, 2017-2018) and each
+  instruction's end (ends). encode (2036-2133) walks the pieces again for
+  the labels (2068-2074) and patches.
 - **Symptoms:**
-  - "encode: a short jump out of reach" (2096) exists only because the
+  - "encode: a short jump out of reach" (2092) exists only because the
     two placements could disagree.
   - A Rel32 patch is taken to be the instruction's last four bytes
-    (`String.sub bytes 0 (String.length bytes - 4)`, 2091), and a Rel8 its
-    last byte (2094): `encoded` holds the bytes and the patch apart (1927),
+    (`String.sub bytes 0 (String.length bytes - 4)`, 2087), and a Rel8 its
+    last byte (2090): `encoded` holds the bytes and the patch apart (1923),
     so the patch's place in them is a convention.
 - **Should be:** settling resolves each inner jump's displacement, so a
   Rel8 carries its signed byte and encode patches only places outside the
@@ -893,9 +904,9 @@ went in.
   condition_code's option (1400-1414). Parity exists only for
   Jump_equality. A jcc condition apart from "always" would hold it.
 - **Bare-int displacements and shifts:** Lea_stack, Load_stack and
-  Store_stack (175-176, 196) and Load_byte (199) take an int that reaches
-  imm's invalid_arg (1480); Shr_imm of int (192) goes through Char.chr
-  (1820). The same gap 0a12d70 closed for displacements' encoded forms,
+  Store_stack (174-175, 195) and Load_byte (198) take an int that reaches
+  imm's invalid_arg (1480); Shr_imm of int (191) goes through Char.chr
+  (1816). The same gap 0a12d70 closed for displacements' encoded forms,
   left open at the instruction.
 - **Stack offsets counted by hand:** Draw_line pushes x1..y2 and reads them
   back at 24, 16, 8 and 0; Expect pushes expected then actual and reads 0
@@ -905,8 +916,8 @@ went in.
 
 ### 30. A jump, a call and a return are one kind of transfer
 
-- **Where:** flow (1913-1925): Transfers holds Jump, Jump_equality, Trap_if,
-  Call and Ret alike. erratum_units (1954-1957) fuses a flags-setting
+- **Where:** flow (1909-1921): Transfers holds Jump, Jump_equality, Trap_if,
+  Call and Ret alike. erratum_units (1950-1953) fuses a flags-setting
   instruction with any transfer after it.
 - **Allows:** a Fused pair the CPU never fuses: a compare before a call, an
   unconditional jump or a return, and Shrink_stack (an add to rsp) before a
@@ -919,37 +930,37 @@ went in.
 ### 31. Smaller shapes in x86, most of them upstream roots
 
 - **A read before its definition makes a fresh register, silently:**
-  temporary (424-430) creates a virtual for any index not yet seen, where
+  temporary (422-428) creates a virtual for any index not yet seen, where
   wasm's read fails loudly (wasm.ml:525). So x86 relies on Lower's
   define-before-use order with no guard at all, and on Bounded aliases
-  (alias, 440) landing before the first read. Layer 1's root 1 and layer
+  (alias, 438) landing before the first read. Layer 1's root 1 and layer
   2's root 14; Bounded aliased at 695, 696 and 793 is layer 2's root 12,
   constant_given at 670 its root 16.
-- **Messages by text:** Lea_message of a string (177, 393), place's Message
-  (236), found with `Hashtbl.find placed t` (2082): layer 4's root 20.
+- **Messages by text:** Lea_message of a string (176, 391), place's Message
+  (235), found with `Hashtbl.find placed t` (2078): layer 4's root 20.
 - **Every routine emitted, found by equality:** the blocks list every
   channel's, trap's and width's routine (1364-1369), and locate finds a
-  callee by `Hashtbl.find starts (Entry callee)` (2080); an array's place
-  is `List.nth array_starts k` (2084). Layer 4's roots 21 and 24.
+  callee by `Hashtbl.find starts (Entry callee)` (2076); an array's place
+  is `List.nth array_starts k` (2080). Layer 4's roots 21 and 24.
 - **Integer and float twins throughout:** the selection's two tables
-  (398-399), Allocation's two (908), reads_forwarded's two arms (999-1019),
+  (396-397), Allocation's two (908), reads_forwarded's two arms (999-1019),
   allocate's two of each (1090-1092) and scanned run twice (1128-1129).
   One structure over a kind would halve them, at some cost in GADTs.
 - **The allocation's lookups** (918-922, the census's two guard arms) can't
   fail: allocate makes it from the very code it is applied to. Typing that
   takes a per-function key; low value.
-- **run and loops are two entry points to one encoding** (2140-2141): kava's
+- **run and loops are two entry points to one encoding** (2136-2137): kava's
   x86 command and its loops command (kava.ml:20, 31) each encode once,
   where one entry returning the image and its loops would do.
 - **Two dead pieces, removed 12-30** (same_bytes held every program): Negate's
   Through_rax arm, which borrowed integer_code's Subtract (every Subtract
   arm gives In_place; subtracted now serves both), and Store_dl_at_rsi,
   which encoded the bytes Store_byte (Rsi, 0, Rdx) does.
-- **Jump_equality's literal 0x02** (1776), the length of the jump it skips,
+- **Jump_equality's literal 0x02** (1772), the length of the jump it skips,
   belongs with root 29's hand-counted offsets.
 - **Each id a fresh int from a mutable counter:** next_virtual and
-  next_label (395-419). Labels are unique per selection, and each block's
-  labels are its own table at encode (2072), so they can't collide.
+  next_label (393-417). Labels are unique per selection, and each block's
+  labels are its own table at encode (2068), so they can't collide.
 
 ### Layer 5's ranking
 
@@ -1001,44 +1012,90 @@ fields. Pascal reads Check's tree, by Steve's design (root 13).
 
 ## Pass 1's ranking, across layers
 
-By the rules q495 sets: a root that causes a real bug first (q515, fixed
-12-30, was root 4's; q516, queued, is root 19's), then roots whose
-failure would be silent, then by what a fix deletes, upstream before
-downstream, byte-identical fixes before behaviour changes.
+A holistic cold review (12-30) read the whole audit and found that most
+of the 35 roots come down to a few facts that one layer works out and
+another trusts without a type. Fixed at their source, those make the
+downstream entries trivial or delete them. Each claim it made was read in
+the code before it went in.
 
-1. **Root 1, the ids** (check, and again in lower as root 14): identity,
-   allocation and a function's number in one int. Upstream of roots 10,
-   11 and 14, of root 12's search, of root 22's frame tables and root
-   31's silent fresh register, and of the inliner's twice-computed slot.
-   The most symptoms in every layer; no byte.
-2. **Root 15, lower's bounds-check scoping by convention:** a missing
-   `nested` would drop a bounds check silently. Now held by a mutation a
-   program kills at every site; the fix is a shape that can't forget.
-3. **Root 32, x86's register roles:** a routine edited to use the pool
-   would corrupt its callers silently.
-4. **Root 3, facts derived from a Range and stored in it:** a stale guard
-   that claimed too much would drop a bounds check silently. Safe today.
-5. **Root 12, Bounded an integer under another name:** deletes lower's
-   proof apparatus and the backends' six aliases; needs nothing else.
-6. **Root 2, the scalar index:** with root 1, deletes lower's `mismatched`
-   arms and the fallbacks that hand back their input.
-7. **Root 17, the VM's verified code not a type:** a tree decoder deletes
-   24 dead arms.
-8. **Roots 25 and 26, x86's flat code and twice-placed positions:** its
-   structural guards and the patch convention.
-9. **Roots 23 and 24, wasm:** a valued function's validity resting on the
-   depth check, and an array's room computed twice.
-10. **Root 4, the two typing walks** (its bug fixed; the walks remain).
-11. **Roots 33 and 27, x86's remade constants and spilled operands:** the
-    census's guard arms in placed.
-12. **Roots 20 and 21, messages by text and the function space as lists,**
-    in wasm and x86 alike.
-13. **Root 19, the VM's escaping Failure** (q516).
-14. **Root 5, a function body's four constructors:** mechanical, many arms.
-15. **Root 6, parse admitting what check refuses.**
-16. **Roots 28, 29 and 30, x86's slots, operands and transfers.**
-17. The rest: roots 8 (the walks, after the roots that reshape them), 9,
-    11, 13, 14, 16, 18, 22, 31, 34 and 35, each small or by design.
+### The facts that cross layers
+
+- **A. Whether a valued function can fall off its end** (roots 5 and 23,
+  part of 3 and of 17). Check finds "returns only at its end" after the
+  fact with a retyping walk, then flattens it into four constructors; the
+  VM turns it into a leaves flag, verifies it in read and guards it again
+  in execute; wasm's validity rests on the depth check by accident, and its
+  `giving` is a 0/1 int. Root 5's `'g tail` (Gives or Falls_off), carried
+  through Lower, is root 23's fix too: wasm puts Unreachable after any
+  body that can't fall off.
+- **B. Which bounds checks are dropped** (roots 3, 12 and 15, and the
+  backends' aliases): check stores the guard and the lengths, lower finds
+  proofs by counter slot and keeps established facts by `nested`, each
+  backend aliases Bounded to the counter. One memory-safety fact passed
+  down as four conventions; designed as one ("a proof is a value, scoped
+  by the code that dominates it"), or each fix is redone.
+- **C. Layout, recomputed in each backend** (roots 20, 21 and 24, and
+  parts of 31): each array's room and width, each message's offset, every
+  routine's index. The home is one table each, made in Lower, read by
+  wasm and x86.
+- **D. The typing walk and the scalar index** (roots 2 and 4): one
+  synthesising walk returns whatever the scalar index is, so building the
+  walk on today's coarse index and then re-indexing does the walk twice.
+
+### Invariants one layer sets and another assumes, with no type
+
+- **Lower defines each value before its uses:** wasm guards it (read,
+  "before it is defined"); x86 trusts it silently (temporary makes a fresh
+  register, x86.ml:422-428).
+- **Arrays keep declaration order** from check through Lower.arrays to
+  `List.nth` in both backends.
+- **Every routine is emitted,** which makes the routine lookups total.
+- **The hoisting is the backend's:** Lower takes it as an argument and
+  each backend declares its own (wasm.ml:1136, x86.ml:2135); the program
+  doesn't record which it was built for.
+- **An id's int changes meaning at each boundary:** a check slot becomes
+  a Lower Slots key, then a Lower temporary, then a wasm table key or an
+  x86 virtual. Root 1's fix stops at Lower unless roots 14, 22 and 31
+  follow.
+
+### Root 1, split by risk
+
+- **1a, the frame allocator:** the inliner's twice-computed result slot
+  and its positional argument lookup. The risky part, and small.
+- **1b, a function's identity apart from its number:** deletes the dense
+  renumbering and the `List.nth` over function numbers. Bytes none only
+  if every function's final number is kept.
+- **1c, typed maps everywhere:** the 97 `index` uses. The bulk of the
+  work, with nearly no risk; roots 10, 11 and 14 then become near
+  trivial.
+
+### The order to fix them in
+
+By q495's rules: a real bug first, then silent failures, then by what a
+fix deletes, upstream first, byte-identical before behaviour changes.
+
+1. **q516 (root 19), on its own:** reachable on any compiler bug, it loses
+   the program's output; cheap and barely a type change.
+2. **1a, the frame allocator.**
+3. **A: root 5 with root 23 falling out of it.**
+4. **B: roots 12, 3 and 15, as one design.**
+5. **1b, a function's identity and number.**
+6. **D: roots 2 and 4, as one design.**
+7. **1c, typed maps,** then roots 10, 11 and 14.
+8. **C: roots 24, 20 and 21, in Lower.**
+9. **Roots 32 and 33, then 27,** which rests on 33. Root 32 can be held
+   today by a one-line gate (the routines use only rax, rcx, rdx, rsi and
+   rdi) if its type fix proves costly. x86's silent fresh register (root
+   31) goes with 1c and 14.
+10. **Roots 25 and 26,** x86's flat code and twice-placed positions.
+11. **Root 17,** the VM's tree decoder; its reference proof is a second,
+    behaviour-changing fix (the .kvm format changes).
+12. **Root 6,** cheap and independent, any time; **root 8** last, after the
+    roots that reshape the walks.
+
+Behaviour changes, each its own commit: root 17's reference proof (.kvm
+bytes), root 30 (possibly x86 bytes, where a cmp sits before a call), and
+q513 (no `sub rsp,0`).
 
 ### Questions for Steve
 
@@ -1049,8 +1106,8 @@ downstream, byte-identical fixes before behaviour changes.
 
 ### What pass 2 should look for
 
-The reviews kept finding the same compounding pattern: a fact computed in
-one place and recomputed, or trusted, in another (the inliner's result
-slot, an array's room, a block's positions, the messages, a loop). Pass 2,
-after the approved fixes land, should audit for that pattern by name:
-each fact a layer receives, and whether it recomputes it.
+Pass 1's main finding is a pattern: a fact one layer computes and another
+recomputes or trusts (the inliner's result slot, an array's room, a
+block's positions, the messages, a loop, a function's tail, a proof).
+Pass 2, after the approved fixes land, audits for it by name: each fact a
+layer receives, and whether it recomputes it.
