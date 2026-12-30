@@ -395,22 +395,73 @@ let step_uses = function Op i -> uses i | Mark _ -> untouched
 let stream_fd = function Stdout -> 1L | Stderr -> 2L
 let stream_of = function Out _ -> Stdout | Diagnostic -> Stderr
 
+type branch = On_condition of condition | On_equality of equality
+type terminator = Falls_into of label | Jumps_to of label | Branches of branch * label | Falls_off
+type ('r, 'x) block = { name : label option; body : ('r, 'x) instr list; ends : terminator }
+type selected_block = (virtual_register, float_virtual) block
+
+let transfer = function
+  | Jump (Always, l) -> Some (Jumps_to l)
+  | Jump ((Overflow | Equal | Not_zero | Not_negative | Greater_or_equal | Greater | Less | Below | Above_or_equal | Less_or_equal | Above | Below_or_equal | Parity) as c, l) ->
+      Some (Branches (On_condition c, l))
+  | Jump_equality (e, l) -> Some (Branches (On_equality e, l))
+  | Mov_imm _ | Mov _ | Load _ | Load_argument _ | Store _ | Load_xmm _ | Store_xmm _ | Movsd _ | Load_global _ | Store_global _ | Lea_array _ | Lea_elements _
+  | Load_memory _ | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _ | Store_f64_element _ | Add _ | Sub _ | Imul _
+  | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _ | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo
+  | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Lea_stack _ | Load_stack _ | Lea_message _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _
+  | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _ | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _
+  | Store_limb _ | Load_byte _ | Store_byte _ | Grow_stack _ | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame | Call _ | Ret | Syscall ->
+      None
+
+let shim_flattened blocks =
+  List.concat_map
+    (fun { name; body; ends } ->
+      (match name with Some l -> [ Mark l ] | None -> [])
+      @ ops body
+      @
+      match ends with
+      | Falls_into _ | Falls_off -> []
+      | Jumps_to l -> [ Op (Jump (Always, l)) ]
+      | Branches (On_condition c, l) -> [ Op (Jump (c, l)) ]
+      | Branches (On_equality e, l) -> [ Op (Jump_equality (e, l)) ])
+    blocks
+
 type selection = {
   mutable next_virtual : int;
   mutable next_label : int;
   integers : (int, virtual_register) Hashtbl.t;
   floats : (int, float_virtual) Hashtbl.t;
   known : (int, known) Hashtbl.t;
-  mutable code : selected_step list;
+  mutable blocks : selected_block list;
+  mutable name : label option;
+  mutable body : selected list;
 }
 
 type _ held_in = In_integer : virtual_register -> Vocabulary.integer_valued held_in | In_float : float_virtual -> Vocabulary.f64_valued held_in
 
-let selection () = { next_virtual = 0; next_label = 0; integers = Hashtbl.create 64; floats = Hashtbl.create 16; known = Hashtbl.create 16; code = [] }
-let put s i = s.code <- Op i :: s.code
+let selection () =
+  { next_virtual = 0; next_label = 0; integers = Hashtbl.create 64; floats = Hashtbl.create 16; known = Hashtbl.create 16; blocks = []; name = None; body = [] }
+
+let finish s ends =
+  s.blocks <- { name = s.name; body = List.rev s.body; ends } :: s.blocks;
+  s.name <- None;
+  s.body <- []
+
+let put s i = match transfer i with Some ends -> finish s ends | None -> s.body <- i :: s.body
 let puts s instrs = List.iter (put s) instrs
-let mark s l = s.code <- Mark l :: s.code
-let steps s list = List.iter (fun step -> s.code <- step :: s.code) list
+
+let mark s l =
+  match (s.name, s.body) with
+  | None, [] -> s.name <- Some l
+  | Some _, [] | (Some _ | None), _ :: _ ->
+      finish s (Falls_into l);
+      s.name <- Some l
+
+let steps s list = List.iter (function Op i -> put s i | Mark l -> mark s l) list
+
+let selected s =
+  finish s Falls_off;
+  List.rev s.blocks
 
 let label s =
   let k = s.next_label in
@@ -882,12 +933,12 @@ let select f =
   (match f with
   | Lower.Valued { id = _; parameters = _; body } -> List.iter (statement s returned_value) body
   | Lower.Void { id = _; parameters = _; body } -> List.iter (statement s returned_nothing) body);
-  List.rev s.code
+  selected s
 
 let select_main main =
   let s = selection () in
   List.iter (top s) main;
-  List.rev s.code
+  selected s
 
 type ('r, 'x) shape =
   | Integer_move of 'r * 'r
@@ -1231,7 +1282,7 @@ let saved_registers allocation code =
   List.filter (fun home -> List.exists (fun v -> Allocation.integer allocation v = In_register home) used) pool
 
 let kava_function f =
-  let code = unread_dropped (reads_forwarded (select f)) in
+  let code = unread_dropped (reads_forwarded (shim_flattened (select f))) in
   let allocation = allocate code in
   let frame = Allocation.frame allocation in
   let saved = List.mapi (fun j home -> (Slot (frame + j), home)) (saved_registers allocation code) in
@@ -1401,7 +1452,7 @@ let outputs =
 let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Vocabulary.signednesses) outputs
 
 let assembled { Lower.functions; main; globals; arrays } =
-  let code = unread_dropped (reads_forwarded (select_main main)) in
+  let code = unread_dropped (reads_forwarded (shim_flattened (select_main main))) in
   let allocation = allocate code in
   {
     blocks =
