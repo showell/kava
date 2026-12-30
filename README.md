@@ -68,7 +68,10 @@ targets: x86-64 executables, wasm, and kava's own VM, with Pascal a fourth
   it builds a base commit's compilers (HEAD's by default) and holds every
   program's bytes on every backend, refusals included, to theirs, leaving a
   stamp of the tree it held (`same_bytes_stamp.shale`) that a diff review's
-  brief (`brief.shale`) carries and refuses without.
+  brief (`brief.shale`) carries and refuses without. And `x86_diff.shale`,
+  which shows how two x86 executables' code differs, addresses and padding
+  aside: one program's base and now after a failing same_bytes, a
+  benchmark's frozen code against the last gate's build, or any two.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.

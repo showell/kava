@@ -1,0 +1,114 @@
+-- budget: steps=60000000 arena_bytes=268435456
+-- quality_assurance/x86_diff.shale: how two x86 executables' code differs,
+-- read as objdump lists it, from the repository's root:
+--
+--   shale quality_assurance/x86_diff.shale program=playground__bubble_sort
+--       same_bytes' base against now, after a run that failed on x86 (the
+--       names are its DIFFERS lines', under _build/same_bytes/{base,now}/x86)
+--   shale quality_assurance/x86_diff.shale benchmark=rocco
+--       a benchmark's frozen .x86.code against the race-sized build the last
+--       gate made (_build/gate/<name>.race.x86)
+--   shale quality_assurance/x86_diff.shale a=<executable> b=<executable>
+--   ... lines=200   how much of the diff to print (80 by default)
+--   ... padding=kept  keep the padding nops (nop, xchg ax,ax), which are
+--       dropped by default and counted apart: they move with any change
+--       before a loop, and say nothing while speed is suspended
+--
+-- Each side is listed by benchmark_tools/contestants.shale's x86_text, the
+-- function that writes the frozen code, so a listing here is one the gate
+-- would compare. Addresses are made one symbol before the diff (each
+-- instruction's own, jump and call targets, rip-relative displacements and
+-- objdump's # notes), so code that only moved does not show as changed. It
+-- prints each side's instruction count and its moves of an immediate, then
+-- diff -u of the two listings.
+
+use("repos:kava/benchmark_tools/contestants.shale")
+
+const WHO = "x86_diff.shale"
+const OUT = "_build/x86_diff"
+
+function x86_diff_fail(what)
+  fail(WHO .. ": " .. what)
+end
+
+const PROGRAM = arg("program", "")
+const BENCHMARK = arg("benchmark", "")
+const A = arg("a", "")
+const B = arg("b", "")
+const SHOWN = arg("lines", "80")
+const PADDING = arg("padding", "dropped")
+if PADDING ~= "dropped" and PADDING ~= "kept" then x86_diff_fail("padding=" .. PADDING .. ": dropped, the default, or kept") end
+
+function listing_of(path)
+  if not exists(path) then x86_diff_fail(path .. " does not exist") end
+  return x86_text(path)
+end
+
+function padding_line(s)
+  return re_find(s, "^nop\\b") ~= nil or re_find(s, "^xchg\\s+ax,ax$") ~= nil
+end
+
+function normalized(text)
+  local kept = {}
+  for line in lines(text) do
+    if re_find(line, "^\\s*[0-9a-f]+:") ~= nil then
+      local s = re_replace(line, "^\\s*[0-9a-f]+:\\s*", "")
+      s = re_replace(s, "\\s*#.*$", "")
+      s = re_replace(s, "rip\\+0x[0-9a-f]+", "rip+@")
+      s = re_replace(s, "0x4[0-9a-f]{5}\\b", "@")
+      if PADDING == "kept" or not padding_line(s) then push(kept, s) end
+    end
+  end
+  return kept
+end
+
+local left = ""
+local right = ""
+local left_name = ""
+local right_name = ""
+if PROGRAM ~= "" then
+  left_name = "_build/same_bytes/base/x86/" .. PROGRAM
+  right_name = "_build/same_bytes/now/x86/" .. PROGRAM
+  left = listing_of(left_name)
+  right = listing_of(right_name)
+elseif BENCHMARK ~= "" then
+  left_name = "kava_programs/benchmarks/" .. BENCHMARK .. ".x86.code"
+  right_name = "_build/gate/" .. BENCHMARK .. ".race.x86"
+  if not exists(left_name) then x86_diff_fail(left_name .. " does not exist: benchmark= names one of kava_programs/benchmarks/") end
+  left = read(left_name)
+  right = listing_of(right_name)
+elseif A ~= "" and B ~= "" then
+  left_name = A
+  right_name = B
+  left = listing_of(A)
+  right = listing_of(B)
+else
+  x86_diff_fail("give program=<name>, benchmark=<name>, or a=<executable> b=<executable>")
+end
+
+local l = normalized(left)
+local r = normalized(right)
+function padding_count(text)
+  local n = 0
+  for line in lines(text) do
+    if re_find(line, "^\\s*[0-9a-f]+:") ~= nil and padding_line(re_replace(re_replace(line, "^\\s*[0-9a-f]+:\\s*", ""), "\\s*#.*$", "")) then n = n + 1 end
+  end
+  return n
+end
+
+function immediates(listed)
+  local n = 0
+  for s in listed do
+    if re_find(s, "^mov\\s+\\w+,0x") ~= nil then n = n + 1 end
+  end
+  return n
+end
+print(left_name .. ": " .. #l .. " instructions, " .. immediates(l) .. " moves of an immediate, " .. padding_count(left) .. " padding")
+print(right_name .. ": " .. #r .. " instructions, " .. immediates(r) .. " moves of an immediate, " .. padding_count(right) .. " padding")
+if exists(OUT) then remove_tree(OUT) end
+mkdir(OUT)
+replace(OUT .. "/a.txt", join(l, "\n") .. "\n")
+replace(OUT .. "/b.txt", join(r, "\n") .. "\n")
+local d = run({"diff", "-u", OUT .. "/a.txt", OUT .. "/b.txt"}, {timeout_ms = 30000, head = tonumber(SHOWN), want = "nonzero:x86_diff: the listings differ"})
+if d.code == 0 then print("the same code, addresses aside") else print(d.out) end
+remove_tree(OUT)
