@@ -1079,10 +1079,11 @@ the code before it went in.
 
 ### The order to fix them in
 
-Steve 12-30 agreed to this order and these tactics ("I agree with the
-essay"). It replaces pass 1's first ranking (a real bug first, then by
-risk and by what a fix deletes), which put a fact before the
-foundation it is written in: 1a then had to leave a same_scalar guard.
+Steve 12-30 agreed to the end state and the cascade gating below ("I
+agree with the essay"). Pass 1's first ranking (a real bug first, then
+by risk and by what a fix deletes) is gone: it put a fact before the
+foundation it is written in, and 1a then had to leave a same_scalar
+guard.
 
 **The end state.** Each fact is decided once, in the highest layer that
 knows it, and lives in a type there. Lower carries the facts through and
@@ -1092,25 +1093,13 @@ below) and x86's registers and transfers. Done means no guard arm,
 `invalid_arg` or `List.nth` below check defends a fact decided above it,
 and an id's number is read only where a backend emits it.
 
-**The order, by what each root is written in:**
-
-1. **Root 19 (q516) and 1a, the frame allocator:** done 12-30. 1a left
-   the inliner's same_scalar (deleted by 1b) and two invalid_arg arms in
-   its array lookup (deleted by D and 1b).
-2. **D: roots 2 and 4, as one design.** Every later type is written in
-   `'k scalar`.
-3. **1b, a function's identity and number.** A's witness and the
-   inliner's callees are keyed by it.
-4. **A: root 5, carried through Lower,** with root 23 falling out of it.
-5. **1c, typed maps,** then roots 10, 11 and 14; x86's silent fresh
-   register (root 31) goes with them.
-6. **B: roots 12, 3 and 15, as one design,** a proof finding its loop by
-   a typed Local.
-7. **The backends' own roots:** 32 and 33, then 27 (root 32 can be held
-   by a one-line gate if its type proves costly); 25 and 26; root 17, the
-   VM's tree decoder; and each backend's layout, C (roots 24, 20 and 21),
-   computed once in that backend, after talking with Steve.
-8. **Root 6, then root 8,** after the roots that reshape the walks.
+**The order is being re-sorted by demand** (Steve 12-30: a
+demand-driven approach; "yes, do the re-sort starting with Lower").
+Each consumer's guards and recomputations, read from the symptom census
+(cookbook:ocaml/survey_symptoms.shale) and the code, name the root that
+would remove them; a root no consumer asks for is precision for later.
+Lower is sorted; the backends, the VM and check's own analyses are next.
+Done before the re-sort: root 19 (q516) and 1a, the frame allocator.
 
 Behaviour changes, each its own commit: root 17's reference proof (.kvm
 bytes), root 30 (possibly x86 bytes), q513 and q518.
@@ -1123,8 +1112,42 @@ holds half a cascade. A mechanical cascade is committed whole where it
 fits one sitting. One that doesn't gets a named shim at the next layer
 boundary, with its queue item in the same turn, moved down a layer per
 commit and deleted at the bottom. One differential seed, and
-mutations_killed on the layers touched, run after each foundation root
-(D, 1b, A, 1c, B), not per commit.
+mutations_killed on the layers touched, run after each root that crosses
+layers, not per commit.
+
+### Demand, by consumer
+
+**Lower** (census 12-30: 1 guard helper, 10 guard arms, 7 id_index,
+5 bare_field, 1 int_key). Its algorithms (numbering, constant folding,
+reusing a bounds check, hoisting) ask for three things:
+
+- **A typed environment from check's ids to Lower's bindings** (9 of the
+  10 guard arms). `env.locals` and `env.arrays` are `Slots` maps keyed
+  by a frame slot's int, so a lookup loses `'k` and gets it back with
+  `same_scalar`: read (2), header, hoisted_elements and assignment, all
+  through `mismatched`. The other four are a lookup finding nothing: a
+  local, an array or an assignment's let read before it is bound. Demand:
+  maps keyed by check's typed ids, whose find gives back the `'k` it was
+  given (1c). The five scalar guards go; "not bound yet" stays, as one
+  boundary per map: it is def-before-use, a fact a type would cost more
+  than it saves.
+- **A let kept apart from a const.** Check already types it:
+  `Assign` holds a `'k Let_local.t`. Lower's env erases it into one map
+  of `Bound_value | Bound_var`, so assignment matches "an assignment to a
+  const" back out. Demand: lets in their own map, keyed by Let_local, and
+  assignment taking one. It goes with 1c.
+- **A proof that leads to its range** (1 guard arm). proved_at finds its
+  range's record by `counter_slot = slot`, an int compare, failing with
+  "a proof outside its range". Demand: B (roots 12, 3 and 15), the proof
+  carrying what finds its range by type.
+
+Not asked for by Lower: root 2's integer witness (Lower's only scalar
+guards are the env's, which typed keys remove at any precision), 1b
+(Lower only copies a function's number into its own Func, func_of), and A (Lower lowers
+each of the four bodies its own way; to weigh again when wasm is
+sorted, since root 23 is wasm's). Lower's id_index and bare_field signs
+are its own numbering (temporaries, variables, constant folding's
+keys): internal, and asked for by nothing below it.
 
 ### Steve's answers (12-30)
 
