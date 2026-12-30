@@ -34,11 +34,20 @@ type body = { arguments : int; leaves : leaves; slots : int; ops : op list }
 type code = { functions : body list; main : body; globals : int; arrays : int }
 type undecodable = { at_byte : int }
 type piece = Printed of string | Drew of { x1 : Int64.t; y1 : Int64.t; x2 : Int64.t; y2 : Int64.t }
-type outcome = Finished of piece list | Trapped of piece list * Vocabulary.trap | Failed of piece list * string | Broken of piece list * string
+type outcome = Finished | Trapped of Vocabulary.trap | Failed of string | Broken of string
 
 let piece_text = function
   | Printed text -> text
   | Drew { x1; y1; x2; y2 } -> Vocabulary.line_start ^ String.concat Vocabulary.line_between (List.map Vocabulary.f64_text [ x1; y1; x2; y2 ]) ^ "\n"
+
+let merged pieces =
+  List.rev
+    (List.fold_left
+       (fun found piece ->
+         match (piece, found) with
+         | Printed text, Printed earlier :: rest -> Printed (earlier ^ text) :: rest
+         | (Printed _ | Drew _), _ -> piece :: found)
+       [] pieces)
 
 let slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
 
@@ -803,21 +812,10 @@ let to_f64 integer value =
       Int64.bits_of_float (2.0 *. Int64.to_float halved)
   | Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64 -> Int64.bits_of_float (Int64.to_float value)
 
-let execute { functions; main; globals; arrays } =
+let execute ~emit { functions; main; globals; arrays } =
   let functions = Array.of_list functions in
   let globals = Array.make globals 0L in
   let heap = Array.make arrays None in
-  let printed = Buffer.create 64 in
-  let drawn = ref [] in
-  let flushed () =
-    if Buffer.length printed > 0 then (
-      drawn := Printed (Buffer.contents printed) :: !drawn;
-      Buffer.clear printed)
-  in
-  let pieces () =
-    flushed ();
-    List.rev !drawn
-  in
   let stuck () = failwith "kava_vm: an op found too few values on the stack" in
   let entry reference =
     let made =
@@ -897,15 +895,13 @@ let execute { functions; main; globals; arrays } =
     | Print { number; ending } -> (
         match stack with
         | value :: stack ->
-            Buffer.add_string printed (shown number value);
-            (match ending with Vocabulary.Newline -> Buffer.add_char printed '\n' | Vocabulary.Same_line -> ());
+            emit (Printed (shown number value ^ match ending with Vocabulary.Newline -> "\n" | Vocabulary.Same_line -> ""));
             stack
         | [] -> stuck ())
     | Line -> (
         match stack with
         | y2 :: x2 :: y1 :: x1 :: stack ->
-            flushed ();
-            drawn := Drew { x1; y1; x2; y2 } :: !drawn;
+            emit (Drew { x1; y1; x2; y2 });
             stack
         | [ _; _; _ ] | [ _; _ ] | [ _ ] | [] -> stuck ())
     | Call f -> (
@@ -954,7 +950,7 @@ let execute { functions; main; globals; arrays } =
     match stack with b :: a :: stack -> operation a b :: stack | [ _ ] | [] -> stuck ()
   in
   match run 0 (Array.make main.slots 0L) [] main.ops with
-  | _ -> Finished (pieces ())
-  | exception Trap trap -> Trapped (pieces (), trap)
-  | exception Expect_failure message -> Failed (pieces (), message)
-  | exception Claim_broken message -> Broken (pieces (), message)
+  | _ -> Finished
+  | exception Trap trap -> Trapped trap
+  | exception Expect_failure message -> Failed message
+  | exception Claim_broken message -> Broken message

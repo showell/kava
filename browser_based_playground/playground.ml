@@ -1,11 +1,17 @@
 open Js_of_ocaml
 
-type run = Refused of string | Undecodable of int | Ran of Vm.outcome
+type run = Refused of string | Undecodable of int | Ran of Vm.piece list * Vm.outcome
 
 let run source =
   match Driver.checked source with
   | Error text -> Refused text
-  | Ok checked -> ( match Vm.read (Vm.run checked) with Error { Vm.at_byte } -> Undecodable at_byte | Ok code -> Ran (Vm.execute code))
+  | Ok checked -> (
+      match Vm.read (Vm.run checked) with
+      | Error { Vm.at_byte } -> Undecodable at_byte
+      | Ok code ->
+          let pieces = ref [] in
+          let outcome = Vm.execute ~emit:(fun piece -> pieces := piece :: !pieces) code in
+          Ran (Vm.merged (List.rev !pieces), outcome))
 
 let text_piece text = Js.Unsafe.obj [| ("text", Js.Unsafe.inject (Js.string text)) |]
 
@@ -22,8 +28,8 @@ let shown = function
   | Refused text -> ([ text_piece text ], Driver.refused_status)
   | Undecodable at_byte ->
       ([ text_piece (Printf.sprintf "kava: the compiled program is not VM code (byte %d)\n" at_byte) ], Driver.undecodable_status)
-  | Ran outcome ->
-      let { Driver.pieces; diagnostic; status } = Driver.shown outcome in
+  | Ran (pieces, outcome) ->
+      let { Driver.diagnostic; status } = Driver.shown outcome in
       (diagnosed pieces diagnostic, status)
 
 let answer source =

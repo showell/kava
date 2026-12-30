@@ -20,8 +20,9 @@ let () =
       Printf.printf "broken_claim_test: the VM's verifier refuses the code at byte %d\n" at_byte;
       exit 1
   | Ok verified -> (
-      let { Driver.pieces; diagnostic; status } = Driver.shown (Vm.execute verified) in
-      let printed = String.concat "" (List.map Vm.piece_text pieces) in
+      let pieces = ref [] in
+      let { Driver.diagnostic; status } = Driver.shown (Vm.execute ~emit:(fun piece -> pieces := piece :: !pieces) verified) in
+      let printed = String.concat "" (List.map Vm.piece_text (Vm.merged (List.rev !pieces))) in
       if not (String.equal printed "7\n" && status = Driver.broken_status && String.starts_with ~prefix:"kava_vm: a range loop's fixed-lengths claim is broken" diagnostic) then (
         Printf.printf "broken_claim_test: printed %S, status %d, diagnostic %S; wanted 7 printed, Driver.broken_status and the broken claim\n" printed status diagnostic;
         exit 1))

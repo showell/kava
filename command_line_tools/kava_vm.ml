@@ -8,9 +8,11 @@ let decoded path =
 let () =
   match Array.to_list Sys.argv with
   | [ _; path ] ->
-      let { Driver.pieces; diagnostic; status } = Driver.shown (Vm.execute (decoded path)) in
-      List.iter (fun piece -> print_string (Vm.piece_text piece)) pieces;
-      flush stdout;
+      let emit piece =
+        print_string (Vm.piece_text piece);
+        flush stdout
+      in
+      let { Driver.diagnostic; status } = Driver.shown (Vm.execute ~emit (decoded path)) in
       prerr_string diagnostic;
       exit status
   | _ :: "opcodes" :: (_ :: _ as paths) ->
