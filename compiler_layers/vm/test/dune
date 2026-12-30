@@ -1,0 +1,3 @@
+(test
+ (name broken_claim_test)
+ (libraries vm vocabulary driver))

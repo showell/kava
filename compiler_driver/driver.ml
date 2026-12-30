@@ -1,6 +1,7 @@
 let refused_status = 1
 let undecodable_status = 2
 let usage_status = 2
+let broken_status = 3
 
 let parsed source =
   match Lex.run source with
@@ -27,3 +28,4 @@ let shown = function
   | Vm.Finished pieces -> { pieces; diagnostic = ""; status = 0 }
   | Vm.Trapped (pieces, trap) -> { pieces; diagnostic = Vocabulary.trap_text trap; status = Vocabulary.trap_status trap }
   | Vm.Failed (pieces, message) -> { pieces; diagnostic = message; status = Vocabulary.failure_status }
+  | Vm.Broken (pieces, message) -> { pieces; diagnostic = message; status = broken_status }

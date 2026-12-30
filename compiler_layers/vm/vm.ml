@@ -34,7 +34,7 @@ type body = { arguments : int; leaves : leaves; slots : int; ops : op list }
 type code = { functions : body list; main : body; globals : int; arrays : int }
 type undecodable = { at_byte : int }
 type piece = Printed of string | Drew of { x1 : Int64.t; y1 : Int64.t; x2 : Int64.t; y2 : Int64.t }
-type outcome = Finished of piece list | Trapped of piece list * Vocabulary.trap | Failed of piece list * string
+type outcome = Finished of piece list | Trapped of piece list * Vocabulary.trap | Failed of piece list * string | Broken of piece list * string
 
 let piece_text = function
   | Printed text -> text
@@ -729,6 +729,7 @@ let holds number relation a b =
   match number with Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer) -> integer_holds integer relation a b | Vocabulary.Some_scalar Vocabulary.F64_scalar -> f64_holds relation a b
 
 exception Expect_failure of string
+exception Claim_broken of string
 
 let add integer a b =
   let sum = Int64.add a b in
@@ -877,7 +878,7 @@ let execute { functions; main; globals; arrays } =
         match stack with
         | recorded :: now :: stack ->
             if Int64.equal now recorded then stack
-            else failwith "kava_vm: a range loop's fixed-lengths claim is broken: a listed array's length changed inside the loop"
+            else raise (Claim_broken "kava_vm: a range loop's fixed-lengths claim is broken, which is a bug in kava: a listed array's length changed inside the loop\n")
         | [ _ ] | [] -> stuck ())
     | Add (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (add integer)
     | Subtract (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (subtract integer)
@@ -956,3 +957,4 @@ let execute { functions; main; globals; arrays } =
   | _ -> Finished (pieces ())
   | exception Trap trap -> Trapped (pieces (), trap)
   | exception Expect_failure message -> Failed (pieces (), message)
+  | exception Claim_broken message -> Broken (pieces (), message)

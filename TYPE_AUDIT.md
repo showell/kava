@@ -503,7 +503,14 @@ Nearly all of them are one root. A cold review (12-30) confirmed it, use
 by use, and found root 19; each claim was read in the code before it
 went in.
 
-### 19. A broken claim escapes the VM's outcome as an OCaml exception (q516)
+### 19. A broken claim escaped the VM's outcome as an OCaml exception (fixed 12-30, q516)
+
+Fixed: Fail_unless_same_length raises Claim_broken, execute gives Broken
+with the printed pieces, and Driver gives it broken_status (3); the unit
+test broken_claim_test runs code that prints and then breaks the claim
+through read's verifier. stuck and entry still call failwith; they are
+dead after read, and root 17 deletes them. The entry as found:
+
 
 - **Where:** vm.ml:955-958. execute's handler turns Trap into Trapped and
   Expect_failure into Failed, and nothing else. `stuck` (820), entry
