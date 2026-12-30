@@ -1,15 +1,11 @@
 let code =
   {
-    Vm.functions = [];
+    Vm.valued = [];
+    void = [];
+    main_slots = 0;
     main =
-      {
-        Vm.arguments = 0;
-        leaves = Vm.Leaves_nothing;
-        slots = 0;
-        ops =
-          [ Vm.Constant 7L; Vm.Print { number = Vocabulary.Some_scalar Vocabulary.i64_scalar; ending = Vocabulary.Newline };
-            Vm.Constant 1L; Vm.Constant 2L; Vm.Fail_unless_same_length ];
-      };
+      [ Vm.Print { number = Vocabulary.Some_scalar Vocabulary.i64_scalar; ending = Vocabulary.Newline; value = Vm.Constant 7L };
+        Vm.Fail_unless_same_length { now = Vm.Constant 1L; recorded = Vm.Constant 2L } ];
     globals = 0;
     arrays = 0;
   }

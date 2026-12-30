@@ -1,37 +1,54 @@
+type operation = Add of Vocabulary.some_scalar | Subtract of Vocabulary.some_scalar | Multiply of Vocabulary.some_scalar | Divide of Vocabulary.some_scalar | Remainder of Vocabulary.integer
 
-type op =
+type test = { number : Vocabulary.some_scalar; relation : Vocabulary.relation; left : number; right : number }
+
+and number =
   | Constant of Int64.t
   | Load of int
-  | Store of int
   | Load_global of int
-  | Store_global of int
-  | New_array of { index : int; count : int }
-  | Index_array
-  | Store_index
-  | Array_length
-  | Push_array
-  | Fail_unless_same_length
-  | Add of Vocabulary.some_scalar
-  | Subtract of Vocabulary.some_scalar
-  | Multiply of Vocabulary.some_scalar
-  | Divide of Vocabulary.some_scalar
-  | Remainder of Vocabulary.integer
-  | Sqrt
-  | To_f64 of Vocabulary.integer
-  | Round_to_i64 of Vocabulary.rounding
-  | Negate of Vocabulary.some_scalar
-  | Print of { number : Vocabulary.some_scalar; ending : Vocabulary.ending }
-  | Line
-  | Call of int
-  | Return
-  | Leave
-  | Choose of { number : Vocabulary.some_scalar; relation : Vocabulary.relation; chosen : op list; otherwise : op list }
-  | While of { number : Vocabulary.some_scalar; relation : Vocabulary.relation; test : op list; body : op list }
-  | Expect of { number : Vocabulary.some_scalar; relation : Vocabulary.relation; at : Vocabulary.position }
+  | Index of { array : held; index : number }
+  | Length of held
+  | Binary of { operation : operation; left : number; right : number }
+  | Sqrt of number
+  | To_f64 of { integer : Vocabulary.integer; argument : number }
+  | Round_to_i64 of { rounding : Vocabulary.rounding; argument : number }
+  | Negate of { number : Vocabulary.some_scalar; argument : number }
+  | Call of { func : int; arguments : argument list }
+  | Chosen of { test : test; chosen : number; otherwise : number }
 
-type leaves = Leaves_value | Leaves_nothing
-type body = { arguments : int; leaves : leaves; slots : int; ops : op list }
-type code = { functions : body list; main : body; globals : int; arrays : int }
+and held = Parameter of int | Global_array of int | Chosen_array of { test : test; chosen : held; otherwise : held }
+and argument = Number_argument of number | Array_argument of held
+
+type 'r statement =
+  | Store of { slot : int; value : number }
+  | Store_global of { global : int; value : number }
+  | New_array of { index : int; elements : number list }
+  | Store_index of { array : held; index : number; value : number }
+  | Push of { array : held; value : number }
+  | Fail_unless_same_length of { now : number; recorded : number }
+  | Print of { number : Vocabulary.some_scalar; ending : Vocabulary.ending; value : number }
+  | Line of { x1 : number; y1 : number; x2 : number; y2 : number }
+  | Run of { func : int; arguments : argument list }
+  | Expect of { number : Vocabulary.some_scalar; relation : Vocabulary.relation; at : Vocabulary.position; actual : number; expected : number }
+  | If of { test : test; chosen : 'r statement list; otherwise : 'r statement list }
+  | While of { checks : 'r statement list; test : test; body : 'r statement list }
+  | Return of 'r
+
+type ending = Returns of number | Branches of { test : test; chosen : valued_block; otherwise : valued_block }
+and valued_block = { statements : number statement list; ending : ending }
+
+type kind = Number_parameter | Array_parameter
+type valued_function = Valued_function of { parameters : kind list; slots : int; block : valued_block }
+type void_function = Void_function of { parameters : kind list; slots : int; statements : unit statement list }
+
+type code = {
+  valued : valued_function list;
+  void : void_function list;
+  main_slots : int;
+  main : Vocabulary.nothing statement list;
+  globals : int;
+  arrays : int;
+}
 type undecodable = { at_byte : int }
 type piece = Printed of string | Drew of { x1 : Int64.t; y1 : Int64.t; x2 : Int64.t; y2 : Int64.t }
 type outcome = Finished | Trapped of Vocabulary.trap | Failed of string | Broken of string
@@ -78,7 +95,15 @@ let byte_ending byte = List.find_opt (fun ending -> ending_byte ending = byte) V
 let rounding_byte = function Vocabulary.Ties_to_even -> '\000' | Vocabulary.Toward_zero -> '\001'
 let byte_rounding byte = List.find_opt (fun rounding -> rounding_byte rounding = byte) Vocabulary.roundings
 
-let op_of : type k. k Vocabulary.operator -> k Vocabulary.scalar -> op =
+
+
+let rec each f = function
+  | [] -> []
+  | item :: rest ->
+      let found = f item in
+      found :: each f rest
+
+let operation_of : type k. k Vocabulary.operator -> k Vocabulary.scalar -> operation =
  fun operator scalar ->
   match operator with
   | Vocabulary.Add -> Add (Vocabulary.Some_scalar scalar)
@@ -87,153 +112,161 @@ let op_of : type k. k Vocabulary.operator -> k Vocabulary.scalar -> op =
   | Vocabulary.Divide -> Divide (Vocabulary.Some_scalar scalar)
   | Vocabulary.Remainder -> ( match scalar with Vocabulary.Integer_scalar integer -> Remainder integer)
 
-let reference = function
-  | Check.Local_held local -> [ Load (Check.Frame_slot.index (Check.Array_local.frame_slot local)) ]
-  | Check.Global_held global -> [ Constant (Int64.of_int (Check.Array_global.index global)) ]
+let kind = function Check.Scalar_parameter _ -> Number_parameter | Check.Array_parameter _ -> Array_parameter
 
-let rec operand : type k. k Check.operand -> op list = function
-  | Check.Constant value -> [ Constant (Vocabulary.value_bits value) ]
-  | Check.F64_constant f -> [ Constant (Vocabulary.F64.bits f) ]
-  | Check.To_f64 argument -> (
-      expr argument @ match Check.expr_scalar argument with Vocabulary.Integer_scalar integer -> [ To_f64 integer ])
-  | Check.Widened { argument; wider = _ } -> expr argument
-  | Check.Rounded_to_i64 { argument; rounding } -> expr argument @ [ Round_to_i64 rounding ]
-  | Check.Negate negated -> arithmetic negated @ [ Negate (Vocabulary.Some_scalar (Check.arithmetic_scalar negated)) ]
-  | Check.Sqrt argument -> expr argument @ [ Sqrt ]
-  | Check.Read local -> [ Load (slot local) ]
-  | Check.Read_global global -> [ Load_global (Check.Global.index global) ]
-  | Check.Call { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
-  | Check.Index { held; index } -> reference held @ arithmetic index @ [ Index_array ]
-  | Check.Index_proved proof -> reference (Check.Proof.held proof) @ [ Load (slot (Check.Proof.counter proof)); Index_array ]
-  | Check.Length held -> reference held @ [ Array_length ]
-  | Check.Chosen { condition; chosen; otherwise } -> expr (Check.Choose { condition; chosen; otherwise })
+let lower ({ Check.functions; main } as checked) : code =
+  let _, _, place =
+    List.fold_left
+      (fun (valued, void, place) f ->
+        match f with
+        | Check.Valued _ -> (valued + 1, void, place @ [ valued ])
+        | Check.Void _ -> (valued, void + 1, place @ [ void ]))
+      (0, 0, []) functions
+  in
+  let place = Array.of_list place in
+  let reference = function
+    | Check.Local_held local -> Parameter (Check.Frame_slot.index (Check.Array_local.frame_slot local))
+    | Check.Global_held global -> Global_array (Check.Array_global.index global)
+   in
 
-and argument = function
-  | Check.Scalar_argument { parameter = _; value } -> expr value
-  | Check.Array_argument { parameter = _; array } -> array_expr array
+  let rec operand : type k. k Check.operand -> number = function
+    | Check.Constant value -> Constant (Vocabulary.value_bits value)
+    | Check.F64_constant f -> Constant (Vocabulary.F64.bits f)
+    | Check.To_f64 argument -> ( match Check.expr_scalar argument with Vocabulary.Integer_scalar integer -> To_f64 { integer; argument = expr argument })
+    | Check.Widened { argument; wider = _ } -> expr argument
+    | Check.Rounded_to_i64 { argument; rounding } -> Round_to_i64 { rounding; argument = expr argument }
+    | Check.Negate negated -> Negate { number = Vocabulary.Some_scalar (Check.arithmetic_scalar negated); argument = arithmetic negated }
+    | Check.Sqrt argument -> Sqrt (expr argument)
+    | Check.Read local -> Load (slot local)
+    | Check.Read_global global -> Load_global (Check.Global.index global)
+    | Check.Call { func; arguments } -> Call { func = place.(Check.Func.index func); arguments = List.map argument arguments }
+    | Check.Index { held; index } -> Index { array = reference held; index = arithmetic index }
+    | Check.Index_proved proof -> Index { array = reference (Check.Proof.held proof); index = Load (slot (Check.Proof.counter proof)) }
+    | Check.Length held -> Length (reference held)
+    | Check.Chosen { condition; chosen; otherwise } -> Chosen { test = test condition; chosen = expr chosen; otherwise = expr otherwise }
+  
+  and argument = function
+    | Check.Scalar_argument { parameter = _; value } -> Number_argument (expr value)
+    | Check.Array_argument { parameter = _; array } -> Array_argument (array_expr array)
+  
+  and array_expr : type k. k Check.array_expr -> held = function
+    | Check.Held held -> reference held
+    | Check.Choose_held { condition; chosen; otherwise } -> Chosen_array { test = test condition; chosen = array_expr chosen; otherwise = array_expr otherwise }
+  
+  and arithmetic : type k. k Check.arithmetic -> number = function
+    | Check.Operand o -> operand o
+    | Check.Binary (operator, left, right) -> Binary { operation = operation_of operator (Check.arithmetic_scalar left); left = arithmetic left; right = arithmetic right }
+  
+  and expr : type k. k Check.expr -> number = function
+    | Check.Arithmetic s -> arithmetic s
+    | Check.Choose { condition; chosen; otherwise } -> Chosen { test = test condition; chosen = expr chosen; otherwise = expr otherwise }
+  
+  and test = function
+    | Check.Compare (relation, left, right) -> { number = Vocabulary.Some_scalar (Check.arithmetic_scalar left); relation; left = arithmetic left; right = arithmetic right }
+   in
 
-and array_expr : type k. k Check.array_expr -> op list = function
-  | Check.Held held -> reference held
-  | Check.Choose_held { condition; chosen; otherwise } ->
-      let number, relation, test = comparison condition in
-      test @ [ Choose { number; relation; chosen = array_expr chosen; otherwise = array_expr otherwise } ]
+  let store local value = Store { slot = slot local; value = expr value } in
 
-and arithmetic : type k. k Check.arithmetic -> op list = function
-  | Check.Operand o -> operand o
-  | Check.Binary (operator, left, right) -> arithmetic left @ arithmetic right @ [ op_of operator (Check.arithmetic_scalar left) ]
+  let initialized (Check.Store { local; init }) = store local init
+   in
 
-and expr : type k. k Check.expr -> op list = function
-  | Check.Arithmetic s -> arithmetic s
-  | Check.Choose { condition; chosen; otherwise } ->
-      let number, relation, test = comparison condition in
-      test @ [ Choose { number; relation; chosen = expr chosen; otherwise = expr otherwise } ]
+  let rec step base enclosing returning = function
+    | Check.If { condition; chosen; otherwise } ->
+        [ If { test = test condition; chosen = List.concat_map (statement base enclosing returning) chosen; otherwise = List.concat_map (statement base enclosing returning) otherwise } ]
+    | Check.Print { ending; value } -> [ Print { number = Vocabulary.Some_scalar (Check.expr_scalar value); ending; value = expr value } ]
+    | Check.Draw_line { x1; y1; x2; y2 } -> [ Line { x1 = expr x1; y1 = expr y1; x2 = expr x2; y2 = expr y2 } ]
+    | Check.Assign { local; value } -> [ store (Check.Let_local.local local) value ]
+    | Check.Assign_index { held; index; value } -> [ Store_index { array = reference held; index = arithmetic index; value = expr value } ]
+    | Check.Assign_proved { proof; value } ->
+        [ Store_index { array = reference (Check.Proof.held proof); index = Load (slot (Check.Proof.counter proof)); value = expr value } ]
+    | Check.Push { held; value } -> [ Push { array = reference held; value = expr value } ]
+    | Check.Expect { at; relation; actual; expected } ->
+        [ Expect { number = Vocabulary.Some_scalar (Check.arithmetic_scalar actual); relation; at; actual = arithmetic actual; expected = arithmetic expected } ]
+    | Check.Run { func; arguments } -> [ Run { func = place.(Check.Func.index func); arguments = List.map argument arguments } ]
+    | Check.Return r -> [ returning r ]
+    | Check.Loop found -> loop base enclosing returning found
+  
+  and looped base enclosing returning = function
+    | Check.Bind_each found -> [ initialized found ]
+    | Check.Each s -> step base enclosing returning s
+  
+  and while_loop base enclosing returning checks condition body stepped =
+    [ While { checks; test = test condition; body = List.concat_map (looped base enclosing returning) body @ stepped } ]
+  
+  and loop base enclosing returning = function
+    | Check.While { condition; body } -> while_loop base enclosing returning [] condition body []
+    | Check.Range { counter; limit; lo; hi; body; lengths; guard } -> (
+        let recording, fixed =
+          match lengths with
+          | Check.Lengths_of_its_body Check.Some_length_may_change -> ([], [])
+          | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) -> (indexed, indexed)
+          | Check.Lengths_fixed_outside -> ([], enclosing)
+        in
+        let recorded = List.mapi (fun k (Check.Some_held held) -> Store { slot = base + k; value = Length (reference held) }) recording in
+        let checks = List.mapi (fun k (Check.Some_held held) -> Fail_unless_same_length { now = Length (reference held); recorded = Load (base + k) }) fixed in
+        let range body = Check.range_loop ~counter ~limit ~lo ~hi body in
+        let lowered { Check.set_counter = _; set_limit = _; condition; body; step } =
+          let stepped = match step with Some { Check.counter; next } -> [ store counter next ] | None -> [] in
+          while_loop base fixed returning checks condition body stepped
+        in
+        let checked = range body in
+        [ initialized checked.Check.set_counter; initialized checked.Check.set_limit ]
+        @ recorded
+        @
+        match guard with
+        | Check.Unguarded -> lowered checked
+        | Check.Guarded_by guard ->
+            let holds, fast = Check.guarded_loop ~limit guard body in
+            [ If { test = test holds; chosen = lowered (range fast); otherwise = lowered checked } ])
+  
+  and statement base enclosing returning = function
+    | Check.Bind found -> [ initialized found ]
+    | Check.Step s -> step base enclosing returning s
+   in
 
-and comparison = function
-  | Check.Compare (relation, left, right) -> (Vocabulary.Some_scalar (Check.arithmetic_scalar left), relation, arithmetic left @ arithmetic right)
+  let returned value = Return (expr value)
+   in
 
-let store local value = expr value @ [ Store (slot local) ]
-let initialized (Check.Store { local; init }) = store local init
+  let rec valued_block base statements =
+    let lowered earlier = List.concat_map (statement base [] returned) (List.rev earlier) in
+    match List.rev statements with
+    | Check.Step (Check.Return value) :: earlier -> { statements = lowered earlier; ending = Returns (expr value) }
+    | Check.Step (Check.If { condition; chosen; otherwise }) :: earlier ->
+        { statements = lowered earlier; ending = Branches { test = test condition; chosen = valued_block base chosen; otherwise = valued_block base otherwise } }
+    | Check.Step (Check.Print _ | Check.Draw_line _ | Check.Assign _ | Check.Assign_index _ | Check.Assign_proved _ | Check.Push _ | Check.Expect _ | Check.Run _ | Check.Loop _) :: _
+    | Check.Bind _ :: _ | [] ->
+        invalid_arg "Vm: a valued body check says returns on every path ends otherwise"
+   in
 
-let rec step base enclosing returning = function
-  | Check.If { condition; chosen; otherwise } ->
-      let number, relation, test = comparison condition in
-      test
-      @ [ Choose
-            {
-              number;
-              relation;
-              chosen = List.concat_map (statement base enclosing returning) chosen;
-              otherwise = List.concat_map (statement base enclosing returning) otherwise;
-            } ]
-  | Check.Print { ending; value } -> (
-      expr value @ [ Print { number = Vocabulary.Some_scalar (Check.expr_scalar value); ending } ])
-  | Check.Draw_line { x1; y1; x2; y2 } -> expr x1 @ expr y1 @ expr x2 @ expr y2 @ [ Line ]
-  | Check.Assign { local; value } -> store (Check.Let_local.local local) value
-  | Check.Assign_index { held; index; value } -> reference held @ arithmetic index @ expr value @ [ Store_index ]
-  | Check.Assign_proved { proof; value } ->
-      reference (Check.Proof.held proof) @ [ Load (slot (Check.Proof.counter proof)) ] @ expr value @ [ Store_index ]
-  | Check.Push { held; value } -> reference held @ expr value @ [ Push_array ]
-  | Check.Expect { at; relation; actual; expected } ->
-      arithmetic actual @ arithmetic expected
-      @ [ Expect { number = Vocabulary.Some_scalar (Check.arithmetic_scalar actual); relation; at } ]
-  | Check.Run { func; arguments } -> List.concat_map argument arguments @ [ Call (Check.Func.index func) ]
-  | Check.Return r -> returning r
-  | Check.Loop found -> loop base enclosing returning found
-
-and looped base enclosing returning = function
-  | Check.Bind_each found -> initialized found
-  | Check.Each s -> step base enclosing returning s
-
-and while_loop base enclosing returning lengths_checked condition body stepped =
-  let number, relation, test = comparison condition in
-  [ While { number; relation; test = lengths_checked @ test; body = List.concat_map (looped base enclosing returning) body @ stepped } ]
-
-and loop base enclosing returning = function
-  | Check.While { condition; body } -> while_loop base enclosing returning [] condition body []
-  | Check.Range { counter; limit; lo; hi; body; lengths; guard } -> (
-      let recording, fixed =
-        match lengths with
-        | Check.Lengths_of_its_body Check.Some_length_may_change -> ([], [])
-        | Check.Lengths_of_its_body (Check.Every_length_fixed indexed) -> (indexed, indexed)
-        | Check.Lengths_fixed_outside -> ([], enclosing)
-      in
-      let lengths_at arrays ops =
-        List.concat (List.mapi (fun k found -> match found with Check.Some_held held -> reference held @ [ Array_length ] @ ops (base + k)) arrays)
-      in
-      let recorded = lengths_at recording (fun s -> [ Store s ]) in
-      let lengths_checked = lengths_at fixed (fun s -> [ Load s; Fail_unless_same_length ]) in
-      let range body = Check.range_loop ~counter ~limit ~lo ~hi body in
-      let lowered { Check.set_counter = _; set_limit = _; condition; body; step } =
-        let stepped = match step with Some { Check.counter; next } -> store counter next | None -> [] in
-        while_loop base fixed returning lengths_checked condition body stepped
-      in
-      let checked = range body in
-      initialized checked.Check.set_counter
-      @ initialized checked.Check.set_limit
-      @ recorded
-      @
-      match guard with
-      | Check.Unguarded -> lowered checked
-      | Check.Guarded_by guard ->
-          let holds, fast = Check.guarded_loop ~limit guard body in
-          let number, relation, test = comparison holds in
-          test @ [ Choose { number; relation; chosen = lowered (range fast); otherwise = lowered checked } ])
-
-and statement base enclosing returning = function
-  | Check.Bind found -> initialized found
-  | Check.Step s -> step base enclosing returning s
-
-let returned value = expr value @ [ Return ]
-let left () = [ Leave ]
-let top base = function
-  | Check.Set_global { global; init } -> expr init @ [ Store_global (Check.Global.index global) ]
-  | Check.Set_array_global { global; elements } ->
-      List.concat_map expr elements @ [ New_array { index = Check.Array_global.index global; count = List.length elements } ]
-  | Check.Statement s -> statement base [] Vocabulary.never s
-
-let lower ({ Check.functions; main } as checked) =
-  let frame f leaves ops =
-    { arguments = List.length (Check.function_parameters f); leaves; slots = Check.function_locals f + Check.function_most_indexed f; ops }
+  let top base = function
+    | Check.Set_global { global; init } -> [ Store_global { global = Check.Global.index global; value = expr init } ]
+    | Check.Set_array_global { global; elements } -> [ New_array { index = Check.Array_global.index global; elements = List.map expr elements } ]
+    | Check.Statement s -> statement base [] Vocabulary.never s in
+  let header f =
+    let parameters = List.map kind (Check.function_parameters f) in
+    let base = Check.function_locals f in
+    (parameters, base, base + Check.function_most_indexed f)
+  in
+  let valued_of f =
+    let parameters, base, slots = header f in
+    match f with
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> [ Valued_function { parameters; slots; block = valued_block base body } ]
+    | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements; gives } } ->
+        [ Valued_function { parameters; slots; block = { statements = List.concat_map (statement base [] Vocabulary.never) statements; ending = Returns (expr gives) } } ]
+    | Check.Void _ -> []
+  in
+  let void_of f =
+    let parameters, base, slots = header f in
+    match f with
+    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> [ Void_function { parameters; slots; statements = List.concat_map (statement base [] (fun () -> Return ())) body } ]
+    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> [ Void_function { parameters; slots; statements = List.concat_map (statement base [] Vocabulary.never) body } ]
+    | Check.Valued _ -> []
   in
   {
-    functions =
-      List.map
-        (fun f ->
-          match f with
-          | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } ->
-              frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] returned) body)
-          | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] left) body)
-          | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
-              frame f Leaves_value (List.concat_map (statement (Check.function_locals f) [] Vocabulary.never) body @ returned gives)
-          | Check.Void { id = _; body = Check.Void_returns_at_end body } -> frame f Leaves_nothing (List.concat_map (statement (Check.function_locals f) [] Vocabulary.never) body))
-        functions;
-    main =
-      {
-        arguments = 0;
-        leaves = Leaves_nothing;
-        slots = Check.main_locals checked + Check.main_most_indexed checked;
-        ops = List.concat_map (top (Check.main_locals checked)) main;
-      };
+    valued = List.concat_map valued_of functions;
+    void = List.concat_map void_of functions;
+    main_slots = Check.main_locals checked + Check.main_most_indexed checked;
+    main = List.concat_map (top (Check.main_locals checked)) main;
     globals = Check.main_globals checked;
     arrays = List.length (Check.main_arrays checked);
   }
@@ -241,15 +274,9 @@ let lower ({ Check.functions; main } as checked) =
 type opcode =
   | Op_constant
   | Op_load
-  | Op_store
   | Op_load_global
-  | Op_store_global
-  | Op_new_array
-  | Op_index_array
-  | Op_store_index
-  | Op_array_length
-  | Op_push_array
-  | Op_fail_unless_same_length
+  | Op_index
+  | Op_length
   | Op_add
   | Op_subtract
   | Op_multiply
@@ -259,87 +286,69 @@ type opcode =
   | Op_to_f64
   | Op_round_to_i64
   | Op_negate
+  | Op_call
+  | Op_chosen
+  | Op_parameter
+  | Op_global_array
+  | Op_chosen_array
+  | Op_store
+  | Op_store_global
+  | Op_new_array
+  | Op_store_index
+  | Op_push
+  | Op_fail_unless_same_length
   | Op_print
   | Op_line
-  | Op_call
-  | Op_return
-  | Op_leave
-  | Op_choose
-  | Op_while
+  | Op_run
   | Op_expect
-
-let opcode = function
-  | Constant _ -> Op_constant
-  | Load _ -> Op_load
-  | Store _ -> Op_store
-  | Load_global _ -> Op_load_global
-  | Store_global _ -> Op_store_global
-  | New_array _ -> Op_new_array
-  | Index_array -> Op_index_array
-  | Store_index -> Op_store_index
-  | Array_length -> Op_array_length
-  | Push_array -> Op_push_array
-  | Fail_unless_same_length -> Op_fail_unless_same_length
-  | Add _ -> Op_add
-  | Subtract _ -> Op_subtract
-  | Multiply _ -> Op_multiply
-  | Divide _ -> Op_divide
-  | Remainder _ -> Op_remainder
-  | Sqrt -> Op_sqrt
-  | To_f64 _ -> Op_to_f64
-  | Round_to_i64 _ -> Op_round_to_i64
-  | Negate _ -> Op_negate
-  | Print _ -> Op_print
-  | Line -> Op_line
-  | Call _ -> Op_call
-  | Return -> Op_return
-  | Leave -> Op_leave
-  | Choose _ -> Op_choose
-  | While _ -> Op_while
-  | Expect _ -> Op_expect
+  | Op_if
+  | Op_while
+  | Op_return
+  | Op_returns
+  | Op_branches
 
 let opcode_byte = function
   | Op_constant -> '\001'
   | Op_load -> '\002'
-  | Op_store -> '\003'
-  | Op_load_global -> '\016'
-  | Op_store_global -> '\017'
-  | Op_new_array -> '\018'
-  | Op_index_array -> '\019'
-  | Op_store_index -> '\020'
-  | Op_array_length -> '\021'
-  | Op_push_array -> '\022'
-  | Op_fail_unless_same_length -> '\028'
-  | Op_add -> '\004'
-  | Op_subtract -> '\006'
-  | Op_multiply -> '\010'
-  | Op_divide -> '\011'
-  | Op_remainder -> '\012'
-  | Op_sqrt -> '\023'
-  | Op_to_f64 -> '\024'
-  | Op_round_to_i64 -> '\025'
-  | Op_negate -> '\026'
-  | Op_print -> '\005'
+  | Op_load_global -> '\003'
+  | Op_index -> '\004'
+  | Op_length -> '\005'
+  | Op_add -> '\006'
+  | Op_subtract -> '\007'
+  | Op_multiply -> '\008'
+  | Op_divide -> '\009'
+  | Op_remainder -> '\010'
+  | Op_sqrt -> '\011'
+  | Op_to_f64 -> '\012'
+  | Op_round_to_i64 -> '\013'
+  | Op_negate -> '\014'
+  | Op_call -> '\015'
+  | Op_chosen -> '\016'
+  | Op_parameter -> '\017'
+  | Op_global_array -> '\018'
+  | Op_chosen_array -> '\019'
+  | Op_store -> '\020'
+  | Op_store_global -> '\021'
+  | Op_new_array -> '\022'
+  | Op_store_index -> '\023'
+  | Op_push -> '\024'
+  | Op_fail_unless_same_length -> '\025'
+  | Op_print -> '\026'
   | Op_line -> '\027'
-  | Op_call -> '\007'
-  | Op_return -> '\014'
-  | Op_leave -> '\015'
-  | Op_choose -> '\008'
-  | Op_while -> '\009'
-  | Op_expect -> '\013'
+  | Op_run -> '\028'
+  | Op_expect -> '\029'
+  | Op_if -> '\030'
+  | Op_while -> '\031'
+  | Op_return -> '\032'
+  | Op_returns -> '\033'
+  | Op_branches -> '\034'
 
 let opcode_after = function
   | Op_constant -> Some Op_load
-  | Op_load -> Some Op_store
-  | Op_store -> Some Op_load_global
-  | Op_load_global -> Some Op_store_global
-  | Op_store_global -> Some Op_new_array
-  | Op_new_array -> Some Op_index_array
-  | Op_index_array -> Some Op_store_index
-  | Op_store_index -> Some Op_array_length
-  | Op_array_length -> Some Op_push_array
-  | Op_push_array -> Some Op_fail_unless_same_length
-  | Op_fail_unless_same_length -> Some Op_add
+  | Op_load -> Some Op_load_global
+  | Op_load_global -> Some Op_index
+  | Op_index -> Some Op_length
+  | Op_length -> Some Op_add
   | Op_add -> Some Op_subtract
   | Op_subtract -> Some Op_multiply
   | Op_multiply -> Some Op_divide
@@ -348,98 +357,207 @@ let opcode_after = function
   | Op_sqrt -> Some Op_to_f64
   | Op_to_f64 -> Some Op_round_to_i64
   | Op_round_to_i64 -> Some Op_negate
-  | Op_negate -> Some Op_print
+  | Op_negate -> Some Op_call
+  | Op_call -> Some Op_chosen
+  | Op_chosen -> Some Op_parameter
+  | Op_parameter -> Some Op_global_array
+  | Op_global_array -> Some Op_chosen_array
+  | Op_chosen_array -> Some Op_store
+  | Op_store -> Some Op_store_global
+  | Op_store_global -> Some Op_new_array
+  | Op_new_array -> Some Op_store_index
+  | Op_store_index -> Some Op_push
+  | Op_push -> Some Op_fail_unless_same_length
+  | Op_fail_unless_same_length -> Some Op_print
   | Op_print -> Some Op_line
-  | Op_line -> Some Op_call
-  | Op_call -> Some Op_return
-  | Op_return -> Some Op_leave
-  | Op_leave -> Some Op_choose
-  | Op_choose -> Some Op_while
-  | Op_while -> Some Op_expect
-  | Op_expect -> None
+  | Op_line -> Some Op_run
+  | Op_run -> Some Op_expect
+  | Op_expect -> Some Op_if
+  | Op_if -> Some Op_while
+  | Op_while -> Some Op_return
+  | Op_return -> Some Op_returns
+  | Op_returns -> Some Op_branches
+  | Op_branches -> None
 
 let opcodes = Vocabulary.listed opcode_after Op_constant
 let byte_opcode byte = List.find_opt (fun o -> opcode_byte o = byte) opcodes
 
-let rec held_opcodes ops =
-  List.concat_map
-    (fun op ->
-      opcode op
-      ::
-      (match op with
-      | Choose { number = _; relation = _; chosen; otherwise } -> held_opcodes chosen @ held_opcodes otherwise
-      | While { number = _; relation = _; test; body } -> held_opcodes test @ held_opcodes body
-      | Constant _ | Load _ | Store _ | Load_global _ | Store_global _ | New_array _ | Index_array | Store_index | Array_length
-      | Push_array | Fail_unless_same_length | Add _ | Subtract _ | Multiply _ | Divide _ | Remainder _ | Sqrt | To_f64 _ | Round_to_i64 _ | Negate _
-      | Print _ | Line | Call _ | Return | Leave | Expect _ ->
-          []))
-    ops
-
-let code_opcodes { functions; main; globals = _; arrays = _ } =
-  List.concat_map (fun { arguments = _; leaves = _; slots = _; ops } -> held_opcodes ops) (functions @ [ main ])
-
 let u32 bytes n = Buffer.add_int32_le bytes (Int32.of_int n)
+let tag bytes o = Buffer.add_char bytes (opcode_byte o)
+let counted bytes encode items =
+  u32 bytes (List.length items);
+  List.iter (encode bytes) items
 
-let rec encode_ops bytes ops =
-  List.iter
-    (fun op ->
-      Buffer.add_char bytes (opcode_byte (opcode op));
-      match op with
-      | Constant n -> Buffer.add_int64_le bytes n
-      | Load slot | Store slot -> u32 bytes slot
-      | Load_global g | Store_global g -> u32 bytes g
-      | New_array { index; count } ->
-          u32 bytes index;
-          u32 bytes count
-      | Index_array | Store_index | Array_length | Push_array | Fail_unless_same_length | Line | Return | Leave -> ()
-      | Add n | Subtract n | Multiply n | Divide n | Negate n -> Buffer.add_char bytes (number_byte n)
-      | Remainder w | To_f64 w -> Buffer.add_char bytes (type_byte w)
-      | Round_to_i64 rounding -> Buffer.add_char bytes (rounding_byte rounding)
-      | Sqrt -> ()
-      | Print { number; ending } ->
-          Buffer.add_char bytes (number_byte number);
-          Buffer.add_char bytes (ending_byte ending)
-      | Call f -> u32 bytes f
-      | Expect { number; relation; at = { Vocabulary.line; column } } ->
-          Buffer.add_char bytes (number_byte number);
-          Buffer.add_char bytes (relation_byte relation);
-          u32 bytes line;
-          u32 bytes column
-      | Choose { number; relation; chosen; otherwise } ->
-          Buffer.add_char bytes (number_byte number);
-          Buffer.add_char bytes (relation_byte relation);
-          counted bytes chosen;
-          counted bytes otherwise
-      | While { number; relation; test; body } ->
-          Buffer.add_char bytes (number_byte number);
-          Buffer.add_char bytes (relation_byte relation);
-          counted bytes test;
-          counted bytes body)
-    ops
+let operation_opcode = function
+  | Add _ -> Op_add
+  | Subtract _ -> Op_subtract
+  | Multiply _ -> Op_multiply
+  | Divide _ -> Op_divide
+  | Remainder _ -> Op_remainder
 
-and counted bytes ops =
-  let inner = Buffer.create 64 in
-  encode_ops inner ops;
-  u32 bytes (Buffer.length inner);
-  Buffer.add_buffer bytes inner
+let rec encode_number bytes = function
+  | Constant n ->
+      tag bytes Op_constant;
+      Buffer.add_int64_le bytes n
+  | Load s ->
+      tag bytes Op_load;
+      u32 bytes s
+  | Load_global g ->
+      tag bytes Op_load_global;
+      u32 bytes g
+  | Index { array; index } ->
+      tag bytes Op_index;
+      encode_array bytes array;
+      encode_number bytes index
+  | Length array ->
+      tag bytes Op_length;
+      encode_array bytes array
+  | Binary { operation; left; right } ->
+      tag bytes (operation_opcode operation);
+      (match operation with
+      | Add n | Subtract n | Multiply n | Divide n -> Buffer.add_char bytes (number_byte n)
+      | Remainder integer -> Buffer.add_char bytes (type_byte integer));
+      encode_number bytes left;
+      encode_number bytes right
+  | Sqrt argument ->
+      tag bytes Op_sqrt;
+      encode_number bytes argument
+  | To_f64 { integer; argument } ->
+      tag bytes Op_to_f64;
+      Buffer.add_char bytes (type_byte integer);
+      encode_number bytes argument
+  | Round_to_i64 { rounding; argument } ->
+      tag bytes Op_round_to_i64;
+      Buffer.add_char bytes (rounding_byte rounding);
+      encode_number bytes argument
+  | Negate { number; argument } ->
+      tag bytes Op_negate;
+      Buffer.add_char bytes (number_byte number);
+      encode_number bytes argument
+  | Call { func; arguments } ->
+      tag bytes Op_call;
+      u32 bytes func;
+      List.iter (encode_argument bytes) arguments
+  | Chosen { test; chosen; otherwise } ->
+      tag bytes Op_chosen;
+      encode_test bytes test;
+      encode_number bytes chosen;
+      encode_number bytes otherwise
 
-let encode_body bytes { arguments; leaves; slots; ops } =
-  u32 bytes arguments;
-  u32 bytes (match leaves with Leaves_value -> 1 | Leaves_nothing -> 0);
-  u32 bytes slots;
-  counted bytes ops
+and encode_array bytes = function
+  | Parameter s ->
+      tag bytes Op_parameter;
+      u32 bytes s
+  | Global_array index ->
+      tag bytes Op_global_array;
+      u32 bytes index
+  | Chosen_array { test; chosen; otherwise } ->
+      tag bytes Op_chosen_array;
+      encode_test bytes test;
+      encode_array bytes chosen;
+      encode_array bytes otherwise
 
-let encode { functions; main; globals; arrays } =
+and encode_argument bytes = function Number_argument value -> encode_number bytes value | Array_argument array -> encode_array bytes array
+
+and encode_test bytes { number; relation; left; right } =
+  Buffer.add_char bytes (number_byte number);
+  Buffer.add_char bytes (relation_byte relation);
+  encode_number bytes left;
+  encode_number bytes right
+
+let rec encode_statement : type r. (Buffer.t -> r -> unit) -> Buffer.t -> r statement -> unit =
+ fun encode_returned bytes -> function
+  | Store { slot; value } ->
+      tag bytes Op_store;
+      u32 bytes slot;
+      encode_number bytes value
+  | Store_global { global; value } ->
+      tag bytes Op_store_global;
+      u32 bytes global;
+      encode_number bytes value
+  | New_array { index; elements } ->
+      tag bytes Op_new_array;
+      u32 bytes index;
+      counted bytes encode_number elements
+  | Store_index { array; index; value } ->
+      tag bytes Op_store_index;
+      encode_array bytes array;
+      encode_number bytes index;
+      encode_number bytes value
+  | Push { array; value } ->
+      tag bytes Op_push;
+      encode_array bytes array;
+      encode_number bytes value
+  | Fail_unless_same_length { now; recorded } ->
+      tag bytes Op_fail_unless_same_length;
+      encode_number bytes now;
+      encode_number bytes recorded
+  | Print { number; ending; value } ->
+      tag bytes Op_print;
+      Buffer.add_char bytes (number_byte number);
+      Buffer.add_char bytes (ending_byte ending);
+      encode_number bytes value
+  | Line { x1; y1; x2; y2 } ->
+      tag bytes Op_line;
+      List.iter (encode_number bytes) [ x1; y1; x2; y2 ]
+  | Run { func; arguments } ->
+      tag bytes Op_run;
+      u32 bytes func;
+      List.iter (encode_argument bytes) arguments
+  | Expect { number; relation; at = { Vocabulary.line; column }; actual; expected } ->
+      tag bytes Op_expect;
+      Buffer.add_char bytes (number_byte number);
+      Buffer.add_char bytes (relation_byte relation);
+      u32 bytes line;
+      u32 bytes column;
+      encode_number bytes actual;
+      encode_number bytes expected
+  | If { test; chosen; otherwise } ->
+      tag bytes Op_if;
+      encode_test bytes test;
+      counted bytes (encode_statement encode_returned) chosen;
+      counted bytes (encode_statement encode_returned) otherwise
+  | While { checks; test; body } ->
+      tag bytes Op_while;
+      counted bytes (encode_statement encode_returned) checks;
+      encode_test bytes test;
+      counted bytes (encode_statement encode_returned) body
+  | Return r ->
+      tag bytes Op_return;
+      encode_returned bytes r
+
+let rec encode_block bytes { statements; ending } =
+  counted bytes (encode_statement encode_number) statements;
+  match ending with
+  | Returns value ->
+      tag bytes Op_returns;
+      encode_number bytes value
+  | Branches { test; chosen; otherwise } ->
+      tag bytes Op_branches;
+      encode_test bytes test;
+      encode_block bytes chosen;
+      encode_block bytes otherwise
+
+let kind_byte = function Number_parameter -> '\000' | Array_parameter -> '\001'
+
+let encode_header bytes parameters slots =
+  counted bytes (fun bytes k -> Buffer.add_char bytes (kind_byte k)) parameters;
+  u32 bytes slots
+
+let encode { valued; void; main_slots; main; globals; arrays } =
   let bytes = Buffer.create 256 in
   u32 bytes globals;
   u32 bytes arrays;
-  u32 bytes (List.length functions);
-  List.iter (encode_body bytes) functions;
-  encode_body bytes main;
+  counted bytes (fun bytes (Valued_function { parameters; slots; block = _ }) -> encode_header bytes parameters slots) valued;
+  counted bytes (fun bytes (Void_function { parameters; slots; statements = _ }) -> encode_header bytes parameters slots) void;
+  u32 bytes main_slots;
+  List.iter (fun (Valued_function { parameters = _; slots = _; block }) -> encode_block bytes block) valued;
+  List.iter (fun (Void_function { parameters = _; slots = _; statements }) -> counted bytes (encode_statement (fun _ () -> ())) statements) void;
+  counted bytes (encode_statement (fun _ n -> Vocabulary.never n)) main;
   Buffer.contents bytes
 
 let run checked = encode (lower checked)
-let ( let* ) = Result.bind
+
 
 exception Trap of Vocabulary.trap
 
@@ -485,220 +603,238 @@ end = struct
     grown.length <- grown.length + 1
 end
 
-type reach = Falls of int | Ends
-type role = In_main | In_valued | In_void
 
-let rec depth_after ~slots ~globals ~arrays ~arities ~results ~role depth ops =
-  match ops with
-  | [] -> Some (Falls depth)
-  | op :: rest -> (
-      let next =
-        match op with
-        | Constant _ -> Some (Falls (depth + 1))
-        | Load s -> if s < slots then Some (Falls (depth + 1)) else None
-        | Store s -> if s < slots && depth >= 1 then Some (Falls (depth - 1)) else None
-        | Load_global g -> if g < globals then Some (Falls (depth + 1)) else None
-        | Store_global g -> if g < globals && depth >= 1 then Some (Falls (depth - 1)) else None
-        | New_array { index; count } ->
-            if index < arrays && depth >= count then Some (Falls (depth - count)) else None
-        | Index_array -> if depth >= 2 then Some (Falls (depth - 1)) else None
-        | Store_index -> if depth >= 3 then Some (Falls (depth - 3)) else None
-        | Array_length -> if depth >= 1 then Some (Falls depth) else None
-        | Push_array -> if depth >= 2 then Some (Falls (depth - 2)) else None
-        | Fail_unless_same_length -> if depth >= 2 then Some (Falls (depth - 2)) else None
-        | Add (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar)
-        | Subtract (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar)
-        | Multiply (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar)
-        | Divide (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar)
-        | Remainder (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64) ->
-            if depth >= 2 then Some (Falls (depth - 1)) else None
-        | Sqrt | Round_to_i64 (Vocabulary.Ties_to_even | Vocabulary.Toward_zero) | To_f64 (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)
-        | Negate (Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar) ->
-            if depth >= 1 then Some (Falls depth) else None
-        | Print
-            {
-              number = Vocabulary.Some_scalar (Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64)) | Vocabulary.Some_scalar Vocabulary.F64_scalar;
-              ending = Vocabulary.Newline | Vocabulary.Same_line;
-            } ->
-            if depth >= 1 then Some (Falls (depth - 1)) else None
-        | Line -> if depth >= 4 then Some (Falls (depth - 4)) else None
-        | Call f ->
-            if f < Array.length arities && depth >= arities.(f) then Some (Falls (depth - arities.(f) + results.(f)))
-            else None
-        | Return -> if role = In_valued && depth >= 1 then Some Ends else None
-        | Leave -> if role = In_void then Some Ends else None
-        | Expect { number = _; relation = _; at = _ } -> if depth >= 2 then Some (Falls (depth - 2)) else None
-        | Choose { number = _; relation = _; chosen; otherwise } -> (
-            if depth < 2 then None
-            else
-              match
-                ( depth_after ~slots ~globals ~arrays ~arities ~results ~role (depth - 2) chosen,
-                  depth_after ~slots ~globals ~arrays ~arities ~results ~role (depth - 2) otherwise )
-              with
-              | Some (Falls a), Some (Falls b) -> if a = b then Some (Falls a) else None
-              | Some Ends, Some (Falls b) -> Some (Falls b)
-              | Some (Falls a), Some Ends -> Some (Falls a)
-              | Some Ends, Some Ends -> Some Ends
-              | Some _, None | None, Some _ | None, None -> None)
-        | While { number = _; relation = _; test; body } -> (
-            match (depth_after ~slots ~globals ~arrays ~arities ~results ~role depth test, depth_after ~slots ~globals ~arrays ~arities ~results ~role depth body) with
-            | Some (Falls t), Some (Falls b) -> if t = depth + 2 && b = depth then Some (Falls depth) else None
-            | Some (Falls t), Some Ends -> if t = depth + 2 then Some (Falls depth) else None
-            | Some Ends, Some _ | Some _, None | None, Some _ | None, None -> None)
-      in
-      match (next, rest) with
-      | Some (Falls depth), _ -> depth_after ~slots ~globals ~arrays ~arities ~results ~role depth rest
-      | Some Ends, [] -> Some Ends
-      | Some Ends, _ :: _ | None, _ -> None)
+exception Undecodable_at of int
 
-let read bytes =
+type header = { parameters : kind list; slots : int }
+type scope = { held : kind array; room : int }
+
+let byte_kind = function '\000' -> Some Number_parameter | '\001' -> Some Array_parameter | _ -> None
+
+let decode bytes =
   let length = String.length bytes in
-  let u32_at i =
-    if i < 0 || i + 4 > length then Error { at_byte = i }
+  let at = ref 0 in
+  let seen = ref [] in
+  let fail_at i = raise (Undecodable_at i) in
+  let byte () =
+    if !at >= length then fail_at !at
     else
-      let n = Int32.to_int (String.get_int32_le bytes i) in
-      if n < 0 then Error { at_byte = i } else Ok n
+      let found = bytes.[!at] in
+      incr at;
+      found
   in
-  let rec ops i stop acc =
-    if i = stop then Ok (List.rev acc)
-    else if i > stop then Error { at_byte = i }
+  let read_as of_byte =
+    let start = !at in
+    match of_byte (byte ()) with Some found -> found | None -> fail_at start
+  in
+  let u32 () =
+    let start = !at in
+    if start + 4 > length then fail_at start
     else
-      let typed_at j = if j >= stop then None else byte_type bytes.[j] in
-      let numbered_at j = if j >= stop then None else byte_number bytes.[j] in
-      let related_at j = if j >= stop then None else byte_relation bytes.[j] in
-      let ended_at j = if j >= stop then None else byte_ending bytes.[j] in
-      let rounded_at j = if j >= stop then None else byte_rounding bytes.[j] in
-      let sized make =
-        match typed_at (i + 1) with
-        | Some integer -> ops (i + 2) stop (make integer :: acc)
-        | None -> Error { at_byte = i + 1 }
-      in
-      let numbered make =
-        match numbered_at (i + 1) with
-        | Some number -> ops (i + 2) stop (make number :: acc)
-        | None -> Error { at_byte = i + 1 }
-      in
-      let indexed make =
-        let* n = u32_at (i + 1) in
-        ops (i + 5) stop (make n :: acc)
-      in
-      match byte_opcode bytes.[i] with
-      | Some Op_constant ->
-          if i + 9 > stop then Error { at_byte = i }
-          else ops (i + 9) stop (Constant (String.get_int64_le bytes (i + 1)) :: acc)
-      | Some Op_load -> indexed (fun n -> Load n)
-      | Some Op_store -> indexed (fun n -> Store n)
-      | Some Op_load_global -> indexed (fun n -> Load_global n)
-      | Some Op_store_global -> indexed (fun n -> Store_global n)
-      | Some Op_new_array ->
-          let* index = u32_at (i + 1) in
-          let* count = u32_at (i + 5) in
-          if i + 9 > stop then Error { at_byte = i } else ops (i + 9) stop (New_array { index; count } :: acc)
-      | Some Op_index_array -> ops (i + 1) stop (Index_array :: acc)
-      | Some Op_store_index -> ops (i + 1) stop (Store_index :: acc)
-      | Some Op_array_length -> ops (i + 1) stop (Array_length :: acc)
-      | Some Op_push_array -> ops (i + 1) stop (Push_array :: acc)
-      | Some Op_fail_unless_same_length -> ops (i + 1) stop (Fail_unless_same_length :: acc)
-      | Some Op_add -> numbered (fun n -> Add n)
-      | Some Op_print -> (
-          match (numbered_at (i + 1), ended_at (i + 2)) with
-          | Some number, Some ending -> ops (i + 3) stop (Print { number; ending } :: acc)
-          | None, _ -> Error { at_byte = i + 1 }
-          | Some _, None -> Error { at_byte = i + 2 })
-      | Some Op_subtract -> numbered (fun n -> Subtract n)
-      | Some Op_multiply -> numbered (fun n -> Multiply n)
-      | Some Op_divide -> numbered (fun n -> Divide n)
-      | Some Op_remainder -> sized (fun w -> Remainder w)
-      | Some Op_sqrt -> ops (i + 1) stop (Sqrt :: acc)
-      | Some Op_line -> ops (i + 1) stop (Line :: acc)
-      | Some Op_round_to_i64 -> (
-          match rounded_at (i + 1) with Some rounding -> ops (i + 2) stop (Round_to_i64 rounding :: acc) | None -> Error { at_byte = i + 1 })
-      | Some Op_negate -> numbered (fun n -> Negate n)
-      | Some Op_to_f64 -> sized (fun w -> To_f64 w)
-      | Some Op_call -> indexed (fun n -> Call n)
-      | Some Op_return -> ops (i + 1) stop (Return :: acc)
-      | Some Op_leave -> ops (i + 1) stop (Leave :: acc)
-      | Some Op_choose -> (
-          match (numbered_at (i + 1), related_at (i + 2)) with
-          | Some number, Some relation ->
-              let* chosen, after = block (i + 3) stop in
-              let* otherwise, after = block after stop in
-              ops after stop (Choose { number; relation; chosen; otherwise } :: acc)
-          | None, _ -> Error { at_byte = i + 1 }
-          | Some _, None -> Error { at_byte = i + 2 })
-      | Some Op_while -> (
-          match (numbered_at (i + 1), related_at (i + 2)) with
-          | Some number, Some relation ->
-              let* test, after = block (i + 3) stop in
-              let* body, after = block after stop in
-              ops after stop (While { number; relation; test; body } :: acc)
-          | None, _ -> Error { at_byte = i + 1 }
-          | Some _, None -> Error { at_byte = i + 2 })
-      | Some Op_expect -> (
-          match (numbered_at (i + 1), related_at (i + 2)) with
-          | Some number, Some relation ->
-              let* line = u32_at (i + 3) in
-              let* column = u32_at (i + 7) in
-              if i + 11 > stop then Error { at_byte = i }
-              else ops (i + 11) stop (Expect { number; relation; at = { Vocabulary.line; column } } :: acc)
-          | None, _ -> Error { at_byte = i + 1 }
-          | Some _, None -> Error { at_byte = i + 2 })
-      | None -> Error { at_byte = i }
-  and block i stop =
-    let* size = u32_at i in
-    if i + 4 + size > stop then Error { at_byte = i }
-    else
-      let* found = ops (i + 4) (i + 4 + size) [] in
-      Ok (found, i + 4 + size)
+      let n = Int32.to_int (String.get_int32_le bytes start) in
+      if n < 0 then fail_at start
+      else (
+        at := start + 4;
+        n)
   in
-  let* globals = u32_at 0 in
-  let* arrays = u32_at 4 in
-  let* count = u32_at 8 in
-  let body i =
-    let* arguments = u32_at i in
-    let* flag = u32_at (i + 4) in
-    let* slots = u32_at (i + 8) in
-    let* ops, after = block (i + 12) length in
-    let* leaves = match flag with 1 -> Ok Leaves_value | 0 -> Ok Leaves_nothing | _ -> Error { at_byte = i + 4 } in
-    if slots >= arguments then Ok ((i, { arguments; leaves; slots; ops }), after) else Error { at_byte = i }
+  let i64 () =
+    let start = !at in
+    if start + 8 > length then fail_at start
+    else (
+      at := start + 8;
+      String.get_int64_le bytes start)
   in
-  let rec functions i left acc =
-    if left = 0 then Ok (List.rev acc, i)
-    else
-      let* found, after = body i in
-      functions after (left - 1) (found :: acc)
+  let below limit =
+    let start = !at in
+    let n = u32 () in
+    if n < limit then n else fail_at start
   in
-  let* functions, after = functions 12 count [] in
-  let* (main_at, main), after = body after in
-  if after <> length then Error { at_byte = after }
-  else if main.arguments <> 0 || main.leaves <> Leaves_nothing then Error { at_byte = main_at }
-  else
-    let arities = Array.of_list (List.map (fun (_, { arguments; leaves = _; slots = _; ops = _ }) -> arguments) functions) in
-    let results =
-      Array.of_list
-        (List.map
-           (fun (_, { arguments = _; leaves; slots = _; ops = _ }) ->
-             match leaves with Leaves_value -> 1 | Leaves_nothing -> 0)
-           functions)
-    in
-    let fits ~role ~endings (at, { arguments = _; leaves = _; slots; ops }) =
-      match depth_after ~slots ~globals ~arrays ~arities ~results ~role 0 ops with
-      | Some reach when List.mem reach endings -> Ok ()
-      | Some _ | None -> Error { at_byte = at }
-    in
-    let rec all = function
-      | [] -> Ok ()
-      | ((_, { arguments = _; leaves; slots = _; ops = _ }) as found) :: rest ->
-          let* () =
-            match leaves with
-            | Leaves_value -> fits ~role:In_valued ~endings:[ Ends ] found
-            | Leaves_nothing -> fits ~role:In_void ~endings:[ Ends; Falls 0 ] found
-          in
-          all rest
-    in
-    let* () = all functions in
-    let* () = fits ~role:In_main ~endings:[ Falls 0 ] (main_at, main) in
-    Ok { functions = List.map snd functions; main; globals; arrays }
+  let counted read =
+    let rec go left = if left = 0 then [] else let found = read () in found :: go (left - 1) in
+    go (u32 ())
+  in
+  let globals = u32 () in
+  let arrays = u32 () in
+  let header () =
+    let start = !at in
+    let parameters = counted (fun () -> read_as byte_kind) in
+    let slots = u32 () in
+    if slots < List.length parameters then fail_at start else { parameters; slots }
+  in
+  let valued_headers = Array.of_list (counted header) in
+  let void_headers = Array.of_list (counted header) in
+  let main_slots = u32 () in
+  let opcode () =
+    let start = !at in
+    let o = read_as byte_opcode in
+    seen := o :: !seen;
+    (o, start)
+  in
+  let number_slot scope =
+    let start = !at in
+    let s = below scope.room in
+    if s < Array.length scope.held && scope.held.(s) = Array_parameter then fail_at start else s
+  in
+  let rec number scope =
+    match opcode () with
+    | Op_constant, _ -> Constant (i64 ())
+    | Op_load, _ -> Load (number_slot scope)
+    | Op_load_global, _ -> Load_global (below globals)
+    | Op_index, _ ->
+        let array = array_of scope in
+        let index = number scope in
+        Index { array; index }
+    | Op_length, _ -> Length (array_of scope)
+    | Op_add, _ -> binary scope (Add (read_as byte_number))
+    | Op_subtract, _ -> binary scope (Subtract (read_as byte_number))
+    | Op_multiply, _ -> binary scope (Multiply (read_as byte_number))
+    | Op_divide, _ -> binary scope (Divide (read_as byte_number))
+    | Op_remainder, _ ->
+        let integer = read_as byte_type in
+        binary scope (Remainder integer)
+    | Op_sqrt, _ -> Sqrt (number scope)
+    | Op_to_f64, _ ->
+        let integer = read_as byte_type in
+        To_f64 { integer; argument = number scope }
+    | Op_round_to_i64, _ ->
+        let rounding = read_as byte_rounding in
+        Round_to_i64 { rounding; argument = number scope }
+    | Op_negate, _ ->
+        let n = read_as byte_number in
+        Negate { number = n; argument = number scope }
+    | Op_call, _ ->
+        let func = below (Array.length valued_headers) in
+        Call { func; arguments = arguments scope valued_headers.(func) }
+    | Op_chosen, _ ->
+        let test = test_of scope in
+        let chosen = number scope in
+        let otherwise = number scope in
+        Chosen { test; chosen; otherwise }
+    | ( ( Op_parameter | Op_global_array | Op_chosen_array | Op_store | Op_store_global | Op_new_array | Op_store_index | Op_push
+        | Op_fail_unless_same_length | Op_print | Op_line | Op_run | Op_expect | Op_if | Op_while | Op_return | Op_returns | Op_branches ),
+        start ) ->
+        fail_at start
+  and binary scope operation =
+    let left = number scope in
+    let right = number scope in
+    Binary { operation; left; right }
+  and array_of scope =
+    match opcode () with
+    | Op_parameter, _ ->
+        let start = !at in
+        let s = u32 () in
+        if s < Array.length scope.held && scope.held.(s) = Array_parameter then Parameter s else fail_at start
+    | Op_global_array, _ -> Global_array (below arrays)
+    | Op_chosen_array, _ ->
+        let test = test_of scope in
+        let chosen = array_of scope in
+        let otherwise = array_of scope in
+        Chosen_array { test; chosen; otherwise }
+    | ( ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
+        | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_store | Op_store_global | Op_new_array
+        | Op_store_index | Op_push | Op_fail_unless_same_length | Op_print | Op_line | Op_run | Op_expect | Op_if | Op_while
+        | Op_return | Op_returns | Op_branches ),
+        start ) ->
+        fail_at start
+  and arguments scope { parameters; slots = _ } =
+    each (function Number_parameter -> Number_argument (number scope) | Array_parameter -> Array_argument (array_of scope)) parameters
+  and test_of scope =
+    let n = read_as byte_number in
+    let relation = read_as byte_relation in
+    let left = number scope in
+    let right = number scope in
+    { number = n; relation; left; right }
+  in
+  let rec statement : type r. scope -> (int -> r) -> r statement =
+   fun scope returned ->
+    match opcode () with
+    | Op_store, _ ->
+        let slot = number_slot scope in
+        Store { slot; value = number scope }
+    | Op_store_global, _ ->
+        let global = below globals in
+        Store_global { global; value = number scope }
+    | Op_new_array, _ ->
+        let index = below arrays in
+        New_array { index; elements = counted (fun () -> number scope) }
+    | Op_store_index, _ ->
+        let array = array_of scope in
+        let index = number scope in
+        let value = number scope in
+        Store_index { array; index; value }
+    | Op_push, _ ->
+        let array = array_of scope in
+        Push { array; value = number scope }
+    | Op_fail_unless_same_length, _ ->
+        let now = number scope in
+        let recorded = number scope in
+        Fail_unless_same_length { now; recorded }
+    | Op_print, _ ->
+        let n = read_as byte_number in
+        let ending = read_as byte_ending in
+        Print { number = n; ending; value = number scope }
+    | Op_line, _ ->
+        let x1 = number scope in
+        let y1 = number scope in
+        let x2 = number scope in
+        let y2 = number scope in
+        Line { x1; y1; x2; y2 }
+    | Op_run, _ ->
+        let func = below (Array.length void_headers) in
+        Run { func; arguments = arguments scope void_headers.(func) }
+    | Op_expect, _ ->
+        let n = read_as byte_number in
+        let relation = read_as byte_relation in
+        let line = u32 () in
+        let column = u32 () in
+        let actual = number scope in
+        let expected = number scope in
+        Expect { number = n; relation; at = { Vocabulary.line; column }; actual; expected }
+    | Op_if, _ ->
+        let test = test_of scope in
+        let chosen = counted (fun () -> statement scope returned) in
+        let otherwise = counted (fun () -> statement scope returned) in
+        If { test; chosen; otherwise }
+    | Op_while, _ ->
+        let checks = counted (fun () -> statement scope returned) in
+        let test = test_of scope in
+        let body = counted (fun () -> statement scope returned) in
+        While { checks; test; body }
+    | Op_return, start -> Return (returned start)
+    | ( ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
+        | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_parameter | Op_global_array | Op_chosen_array
+        | Op_returns | Op_branches ),
+        start ) ->
+        fail_at start
+  in
+  let rec block scope =
+    let statements = counted (fun () -> statement scope (fun _ -> number scope)) in
+    match opcode () with
+    | Op_returns, _ -> { statements; ending = Returns (number scope) }
+    | Op_branches, _ ->
+        let test = test_of scope in
+        let chosen = block scope in
+        let otherwise = block scope in
+        { statements; ending = Branches { test; chosen; otherwise } }
+    | ( ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
+        | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_parameter | Op_global_array | Op_chosen_array
+        | Op_store | Op_store_global | Op_new_array | Op_store_index | Op_push | Op_fail_unless_same_length | Op_print | Op_line | Op_run
+        | Op_expect | Op_if | Op_while | Op_return ),
+        start ) ->
+        fail_at start
+  in
+  let scope_of { parameters; slots } = { held = Array.of_list parameters; room = slots } in
+  let valued = each (fun ({ parameters; slots } as found) -> Valued_function { parameters; slots; block = block (scope_of found) }) (Array.to_list valued_headers) in
+  let void =
+    each (fun ({ parameters; slots } as found) -> Void_function { parameters; slots; statements = counted (fun () -> statement (scope_of found) (fun _ -> ())) }) (Array.to_list void_headers)
+  in
+  let main_scope = { held = [||]; room = main_slots } in
+  let statements = counted (fun () -> statement main_scope fail_at) in
+  if !at <> length then fail_at !at
+  else ({ valued; void; main_slots; main = statements; globals; arrays }, List.rev !seen)
+
+let read bytes = match decode bytes with found, _ -> Ok found | exception Undecodable_at at_byte -> Error { at_byte }
+let opcodes_in bytes = match decode bytes with _, seen -> Ok seen | exception Undecodable_at at_byte -> Error { at_byte }
 
 exception Returned of Int64.t
 exception Left
@@ -812,145 +948,128 @@ let to_f64 integer value =
       Int64.bits_of_float (2.0 *. Int64.to_float halved)
   | Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64 -> Int64.bits_of_float (Int64.to_float value)
 
-let execute ~emit { functions; main; globals; arrays } =
-  let functions = Array.of_list functions in
+let operate operation a b =
+  match operation with
+  | Add (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> add integer a b
+  | Subtract (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> subtract integer a b
+  | Multiply (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> multiply integer a b
+  | Divide (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> quotient integer a b
+  | Add (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> f64 ( +. ) a b
+  | Subtract (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> f64 ( -. ) a b
+  | Multiply (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> f64 ( *. ) a b
+  | Divide (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> f64 ( /. ) a b
+  | Remainder integer -> remainder integer a b
+
+let negated number value =
+  match number with
+  | Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer) -> subtract integer 0L value
+  | Vocabulary.Some_scalar Vocabulary.F64_scalar -> Int64.logxor value Int64.min_int
+
+let execute ~emit { valued; void; main_slots; main; globals; arrays } =
+  let valued = Array.of_list valued in
+  let void = Array.of_list void in
   let globals = Array.make globals 0L in
   let heap = Array.make arrays None in
-  let stuck () = failwith "kava_vm: an op found too few values on the stack" in
-  let entry reference =
-    let made =
-      if Int64.compare reference 0L >= 0 && Int64.compare reference (Int64.of_int arrays) < 0 then heap.(Int64.to_int reference)
-      else None
-    in
-    match made with Some elements -> elements | None -> failwith "kava_vm: a reference to no array"
+  let made index = match heap.(index) with Some elements -> elements | None -> failwith "kava_vm: an array read before it is made" in
+  let rec number depth frame = function
+    | Constant n -> n
+    | Load s -> frame.(s)
+    | Load_global g -> globals.(g)
+    | Index { array; index } ->
+        let held = reference depth frame array in
+        let at = number depth frame index in
+        Growable.get (made held) at
+    | Length array -> Int64.of_int (Growable.length (made (reference depth frame array)))
+    | Binary { operation; left; right } ->
+        let a = number depth frame left in
+        let b = number depth frame right in
+        operate operation a b
+    | Sqrt argument -> Int64.bits_of_float (Float.sqrt (Int64.float_of_bits (number depth frame argument)))
+    | To_f64 { integer; argument } -> to_f64 integer (number depth frame argument)
+    | Round_to_i64 { rounding; argument } -> rounded_i64 rounding (number depth frame argument)
+    | Negate { number = n; argument } -> negated n (number depth frame argument)
+    | Call { func; arguments } -> (
+        let values = passed depth frame arguments in
+        let (Valued_function { parameters = _; slots; block }) = valued.(func) in
+        let callee = entered depth slots values in
+        match given (depth + 1) callee block with value -> value | exception Returned value -> value)
+    | Chosen { test; chosen; otherwise } -> if holds_test depth frame test then number depth frame chosen else number depth frame otherwise
+  and reference depth frame = function
+    | Parameter s -> Int64.to_int frame.(s)
+    | Global_array index -> index
+    | Chosen_array { test; chosen; otherwise } -> if holds_test depth frame test then reference depth frame chosen else reference depth frame otherwise
+  and passed depth frame arguments =
+    each
+      (function
+        | Number_argument value -> number depth frame value
+        | Array_argument array -> Int64.of_int (reference depth frame array))
+      arguments
+  and entered depth slots values =
+    if depth >= Vocabulary.depth_limit then raise (Trap Vocabulary.Call_too_deep)
+    else
+      let callee = Array.make slots 0L in
+      List.iteri (fun k value -> callee.(k) <- value) values;
+      callee
+  and holds_test depth frame { number = n; relation; left; right } =
+    let a = number depth frame left in
+    let b = number depth frame right in
+    holds n relation a b
+  and given depth frame { statements; ending } =
+    run depth frame (fun value -> raise (Returned (number depth frame value))) statements;
+    match ending with
+    | Returns value -> number depth frame value
+    | Branches { test; chosen; otherwise } -> given depth frame (if holds_test depth frame test then chosen else otherwise)
+  and run : type r. int -> Int64.t array -> (r -> unit) -> r statement list -> unit =
+   fun depth frame returned statements -> List.iter (statement depth frame returned) statements
+  and statement : type r. int -> Int64.t array -> (r -> unit) -> r statement -> unit =
+   fun depth frame returned -> function
+    | Store { slot; value } -> frame.(slot) <- number depth frame value
+    | Store_global { global; value } -> globals.(global) <- number depth frame value
+    | New_array { index; elements } -> heap.(index) <- Some (Growable.make (each (number depth frame) elements))
+    | Store_index { array; index; value } ->
+        let held = reference depth frame array in
+        let at = number depth frame index in
+        let v = number depth frame value in
+        Growable.set (made held) at v
+    | Push { array; value } ->
+        let held = reference depth frame array in
+        let v = number depth frame value in
+        Growable.push (made held) v
+    | Fail_unless_same_length { now; recorded } ->
+        let n = number depth frame now in
+        let r = number depth frame recorded in
+        if not (Int64.equal n r) then
+          raise (Claim_broken "kava_vm: a range loop's fixed-lengths claim is broken, which is a bug in kava: a listed array's length changed inside the loop\n")
+    | Print { number = n; ending; value } ->
+        let v = number depth frame value in
+        emit (Printed (shown n v ^ match ending with Vocabulary.Newline -> "\n" | Vocabulary.Same_line -> ""))
+    | Line { x1; y1; x2; y2 } ->
+        let x1 = number depth frame x1 in
+        let y1 = number depth frame y1 in
+        let x2 = number depth frame x2 in
+        let y2 = number depth frame y2 in
+        emit (Drew { x1; y1; x2; y2 })
+    | Run { func; arguments } -> (
+        let values = passed depth frame arguments in
+        let (Void_function { parameters = _; slots; statements }) = void.(func) in
+        let callee = entered depth slots values in
+        match run (depth + 1) callee (fun () -> raise Left) statements with () -> () | exception Left -> ())
+    | Expect { number = n; relation; at; actual; expected } ->
+        let a = number depth frame actual in
+        let e = number depth frame expected in
+        if not (holds n relation a e) then
+          let piece = function Vocabulary.Text text -> text | Vocabulary.Got -> shown n a | Vocabulary.Expected -> shown n e in
+          raise (Expect_failure (String.concat "" (List.map piece (Vocabulary.expect_message at relation))))
+    | If { test; chosen; otherwise } -> run depth frame returned (if holds_test depth frame test then chosen else otherwise)
+    | While { checks; test; body } as loop ->
+        run depth frame returned checks;
+        if holds_test depth frame test then (
+          run depth frame returned body;
+          statement depth frame returned loop)
+    | Return r -> returned r
   in
-  let rec run depth frame stack = function
-    | [] -> stack
-    | op :: ops -> run depth frame (step depth frame stack op) ops
-  and step depth frame stack = function
-    | Constant n -> n :: stack
-    | Load slot -> frame.(slot) :: stack
-    | Load_global g -> globals.(g) :: stack
-    | Store_global g -> (
-        match stack with
-        | value :: stack ->
-            globals.(g) <- value;
-            stack
-        | [] -> stuck ())
-    | Store slot -> (
-        match stack with
-        | value :: stack ->
-            frame.(slot) <- value;
-            stack
-        | [] -> stuck ())
-    | New_array { index; count } -> (
-        let rec take left items stack =
-          if left = 0 then (items, stack)
-          else match stack with value :: stack -> take (left - 1) (value :: items) stack | [] -> stuck ()
-        in
-        let items, stack = take count [] stack in
-        heap.(index) <- Some (Growable.make items);
-        stack)
-    | Index_array -> (
-        match stack with
-        | index :: reference :: stack ->
-            Growable.get (entry reference) index :: stack
-        | [ _ ] | [] -> stuck ())
-    | Store_index -> (
-        match stack with
-        | value :: index :: reference :: stack ->
-            Growable.set (entry reference) index value;
-            stack
-        | [ _; _ ] | [ _ ] | [] -> stuck ())
-    | Array_length -> (
-        match stack with
-        | reference :: stack -> Int64.of_int (Growable.length (entry reference)) :: stack
-        | [] -> stuck ())
-    | Push_array -> (
-        match stack with
-        | value :: reference :: stack ->
-            Growable.push (entry reference) value;
-            stack
-        | [ _ ] | [] -> stuck ())
-    | Fail_unless_same_length -> (
-        match stack with
-        | recorded :: now :: stack ->
-            if Int64.equal now recorded then stack
-            else raise (Claim_broken "kava_vm: a range loop's fixed-lengths claim is broken, which is a bug in kava: a listed array's length changed inside the loop\n")
-        | [ _ ] | [] -> stuck ())
-    | Add (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (add integer)
-    | Subtract (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (subtract integer)
-    | Multiply (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (multiply integer)
-    | Divide (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> binary stack (quotient integer)
-    | Add (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> binary stack (f64 ( +. ))
-    | Subtract (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> binary stack (f64 ( -. ))
-    | Multiply (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> binary stack (f64 ( *. ))
-    | Divide (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> binary stack (f64 ( /. ))
-    | Remainder integer -> binary stack (remainder integer)
-    | Sqrt -> ( match stack with value :: stack -> Int64.bits_of_float (Float.sqrt (Int64.float_of_bits value)) :: stack | [] -> stuck ())
-    | To_f64 integer -> ( match stack with value :: stack -> to_f64 integer value :: stack | [] -> stuck ())
-    | Round_to_i64 rounding -> ( match stack with value :: stack -> rounded_i64 rounding value :: stack | [] -> stuck ())
-    | Negate (Vocabulary.Some_scalar (Vocabulary.Integer_scalar integer)) -> ( match stack with value :: stack -> subtract integer 0L value :: stack | [] -> stuck ())
-    | Negate (Vocabulary.Some_scalar Vocabulary.F64_scalar) -> ( match stack with value :: stack -> Int64.logxor value Int64.min_int :: stack | [] -> stuck ())
-    | Print { number; ending } -> (
-        match stack with
-        | value :: stack ->
-            emit (Printed (shown number value ^ match ending with Vocabulary.Newline -> "\n" | Vocabulary.Same_line -> ""));
-            stack
-        | [] -> stuck ())
-    | Line -> (
-        match stack with
-        | y2 :: x2 :: y1 :: x1 :: stack ->
-            emit (Drew { x1; y1; x2; y2 });
-            stack
-        | [ _; _; _ ] | [ _; _ ] | [ _ ] | [] -> stuck ())
-    | Call f -> (
-        if depth >= Vocabulary.depth_limit then raise (Trap Vocabulary.Call_too_deep)
-        else
-          let { arguments; leaves; slots; ops } = functions.(f) in
-          let callee = Array.make slots 0L in
-          let rec take left stack =
-            if left = 0 then stack
-            else
-              match stack with
-              | value :: stack ->
-                  callee.(left - 1) <- value;
-                  take (left - 1) stack
-              | [] -> stuck ()
-          in
-          let stack = take arguments stack in
-          match run (depth + 1) callee [] ops with
-          | exception Returned value -> ( match leaves with Leaves_value -> value :: stack | Leaves_nothing -> stuck ())
-          | exception Left -> ( match leaves with Leaves_nothing -> stack | Leaves_value -> stuck ())
-          | _ -> ( match leaves with Leaves_nothing -> stack | Leaves_value -> stuck ()))
-    | Choose { number; relation; chosen; otherwise } -> (
-        match stack with
-        | b :: a :: stack -> run depth frame stack (if holds number relation a b then chosen else otherwise)
-        | [ _ ] | [] -> stuck ())
-    | While { number; relation; test; body } as loop -> (
-        match run depth frame stack test with
-        | b :: a :: stack ->
-            if holds number relation a b then step depth frame (run depth frame stack body) loop else stack
-        | [ _ ] | [] -> stuck ())
-    | Return -> ( match stack with value :: _ -> raise (Returned value) | [] -> stuck ())
-    | Leave -> raise Left
-    | Expect { number; relation; at } -> (
-        match stack with
-        | expected :: actual :: stack ->
-            if holds number relation actual expected then stack
-            else
-              let piece = function
-                | Vocabulary.Text text -> text
-                | Vocabulary.Got -> shown number actual
-                | Vocabulary.Expected -> shown number expected
-              in
-              raise (Expect_failure (String.concat "" (List.map piece (Vocabulary.expect_message at relation))))
-        | [ _ ] | [] -> stuck ())
-  and binary stack operation =
-    match stack with b :: a :: stack -> operation a b :: stack | [ _ ] | [] -> stuck ()
-  in
-  match run 0 (Array.make main.slots 0L) [] main.ops with
-  | _ -> Finished
+  match run 0 (Array.make main_slots 0L) Vocabulary.never main with
+  | () -> Finished
   | exception Trap trap -> Trapped trap
   | exception Expect_failure message -> Failed message
   | exception Claim_broken message -> Broken message
