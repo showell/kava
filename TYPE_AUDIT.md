@@ -1225,10 +1225,11 @@ Across the spine, by what each root removes:
 6. **Def-before-use** (Lower 4, wasm 2) stays a boundary by design; an
    IR verifier in the gate (q501's list) would hold it.
 
-Inside a backend, by size: the VM's decoder (root 17, 25 arms); x86's
-placement and encoding (roots 27, 33, 25 and 26, about 30 signs);
-wasm's module space (root 21, 5). Asked for by nobody: root 2's
-integer witness.
+Inside a backend, by size: the VM's decoder (root 17, done 12-30: .kvm
+is a serialized typed tree, read by recursive descent; the VM's census
+26 signs to 2, the reference proof with it); x86's placement and
+encoding (roots 27, 33, 25 and 26, about 30 signs); wasm's module space
+(root 21, 5). Asked for by nobody: root 2's integer witness.
 
 ### Steve's answers (12-30)
 
