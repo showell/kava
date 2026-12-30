@@ -823,6 +823,16 @@ went in.
 
 ### 33. A remade constant is a virtual register
 
+- **Done 12-30 (seed 1239; bytes change, as Steve allowed: "Bytes may
+  change"):** a constant or a fixed array's elements is never a register.
+  Selection keeps what it knows of a value (`known`, by Lower's index) and
+  makes it into a register at each use that needs one, or uses it as an
+  immediate or a static address where it can. Integer_remade, the Remade
+  location and placed's and stored's two refusals are gone; the census's
+  guard arms 8 to 6. Rematerialization moved from the allocator's spill
+  policy into selection, so a constant a loop reads is remade on each read
+  rather than held in a free register; the races wait for q497.
+
 - **Where:** `Integer_remade of int * remade` is an integer_virtual (210), so a
   virtual_register, so the types let it be a destination.
 - **Symptoms:** placed's "a move into a remade value" (1162), stored's "a
@@ -881,12 +891,11 @@ went in.
 - **Where:** placed (1148-1201). `spilled` is a List.filter with a bool match
   on each operand's location (1171), and the float twin (1172). Each one is
   then matched again: reloaded (1178-1183) and stored (1184-1189) refuse
-  In_register ("placed: not spilled"), stored refuses Remade ("a write to a
-  remade value"), float_slot_of (1190) refuses In_xmm, and register and
+  In_register ("placed: not spilled"), float_slot_of (1190) refuses In_xmm, and register and
   xmm_of find a spilled one's scratch with List.assoc (1193, 1195, census
   partials).
-- **Should be:** a filter_map that keeps each spilled operand with its slot
-  or its remaking, paired with its scratch register as it is chosen. The
+- **Should be:** a filter_map that keeps each spilled operand with its slot,
+  paired with its scratch register as it is chosen. The
   second match has nothing left to refuse.
 - **The fix deletes:** the census's three guard arms over
   Allocation.integer and the one over float_location, the two List.assoc,
@@ -1228,7 +1237,7 @@ Across the spine, by what each root removes:
 Inside a backend, by size: the VM's decoder (root 17, done 12-30: .kvm
 is a serialized typed tree, read by recursive descent; the VM's census
 26 signs to 2, the reference proof with it); x86's placement and
-encoding (roots 27, 33, 25 and 26, about 30 signs); wasm's module space
+encoding (roots 27, 25 and 26, about 30 signs; 33 done 12-30); wasm's module space
 (root 21, 5). Asked for by nobody: root 2's integer witness.
 
 ### Steve's answers (12-30)

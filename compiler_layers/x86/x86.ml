@@ -206,8 +206,8 @@ type ('r, 'x) instr =
   | Ret
   | Syscall
 
-type remade = Constant of Int64.t | Inline_elements of int
-type integer_virtual = Integer_temporary of int | Integer_variable of int | Integer_remade of int * remade
+type known = Constant of Int64.t | Inline_elements of int
+type integer_virtual = Integer_temporary of int | Integer_variable of int
 type float_virtual = Float_temporary of int | Float_variable of int
 type virtual_register = Fixed of reg | Virtual of integer_virtual
 type selected = (virtual_register, float_virtual) instr
@@ -220,7 +220,6 @@ let marking label instrs = Mark label :: ops instrs
 type selected_step = (virtual_register, float_virtual) step
 type machine_step = (reg, xmm) step
 
-let remake r = function Constant bits -> Mov_imm (r, bits) | Inline_elements k -> Lea_elements (r, k)
 let index_mapped f = function By_register r -> By_register (f r) | By_constant k -> By_constant k
 let index_reads = function By_register r -> [ r ] | By_constant _ -> []
 
@@ -395,12 +394,13 @@ type selection = {
   mutable next_label : int;
   integers : (int, virtual_register) Hashtbl.t;
   floats : (int, float_virtual) Hashtbl.t;
+  known : (int, known) Hashtbl.t;
   mutable code : selected_step list;
 }
 
 type _ held_in = In_integer : virtual_register -> Vocabulary.integer_valued held_in | In_float : float_virtual -> Vocabulary.f64_valued held_in
 
-let selection () = { next_virtual = 0; next_label = 0; integers = Hashtbl.create 64; floats = Hashtbl.create 16; code = [] }
+let selection () = { next_virtual = 0; next_label = 0; integers = Hashtbl.create 64; floats = Hashtbl.create 16; known = Hashtbl.create 16; code = [] }
 let put s i = s.code <- Op i :: s.code
 let puts s instrs = List.iter (put s) instrs
 let mark s l = s.code <- Mark l :: s.code
@@ -436,6 +436,18 @@ let float_temporary s index =
       x
 
 let alias s index r = Hashtbl.replace s.integers index r
+let made_into r = function Constant bits -> Mov_imm (r, bits) | Inline_elements k -> Lea_elements (r, k)
+
+let held_integer s index =
+  match Hashtbl.find_opt s.known index with
+  | Some made ->
+      let r = fresh_integer s in
+      put s (made_into r made);
+      r
+  | None -> temporary s index
+
+let loaded s into index = match Hashtbl.find_opt s.known index with Some made -> put s (made_into into made) | None -> put s (Mov (into, temporary s index))
+let same_as s index from = match Hashtbl.find_opt s.known from with Some made -> Hashtbl.replace s.known index made | None -> alias s index (temporary s from)
 let rax = Fixed Rax
 let rcx = Fixed Rcx
 let rdx = Fixed Rdx
@@ -444,7 +456,7 @@ let integer_of : Vocabulary.integer_valued Vocabulary.scalar -> Vocabulary.integ
 let held_in : type k. selection -> k Lower.Value.t -> k held_in =
  fun s v ->
   match Lower.Value.scalar v with
-  | Vocabulary.Integer_scalar _ -> In_integer (temporary s (Lower.Value.index v))
+  | Vocabulary.Integer_scalar _ -> In_integer (held_integer s (Lower.Value.index v))
   | Vocabulary.F64_scalar -> In_float (float_temporary s (Lower.Value.index v))
 
 let var_in : type k. k Lower.Var.t -> k held_in =
@@ -456,14 +468,20 @@ let var_in : type k. k Lower.Var.t -> k held_in =
 let integer s (v : Vocabulary.integer_valued Lower.Value.t) = match held_in s v with In_integer r -> r
 let float s (v : Vocabulary.f64_valued Lower.Value.t) = match held_in s v with In_float x -> x
 let header s h = temporary s (Lower.Header.index h)
-let elements s e = temporary s (Lower.Elements.index e)
-let bounded s b = temporary s (Lower.Bounded.index b)
+let elements s e = held_integer s (Lower.Elements.index e)
+let bounded s b = held_integer s (Lower.Bounded.index b)
 
 let moved_into : type k. selection -> k held_in -> k held_in -> unit =
  fun s into from -> match (into, from) with In_integer d, In_integer f -> put s (Mov (d, f)) | In_float d, In_float f -> put s (Movsd (d, f))
 
-let into_rax : type k. selection -> k held_in -> unit =
- fun s found -> match found with In_integer r -> put s (Mov (rax, r)) | In_float x -> put s (Movq_from_xmm (rax, x))
+let moved_from : type k. selection -> k held_in -> k Lower.Value.t -> unit =
+ fun s into from -> match into with In_integer d -> loaded s d (Lower.Value.index from) | In_float d -> put s (Movsd (d, float s from))
+
+let into_rax : type k. selection -> k Lower.Value.t -> unit =
+ fun s v ->
+  match Lower.Value.scalar v with
+  | Vocabulary.Integer_scalar _ -> loaded s rax (Lower.Value.index v)
+  | Vocabulary.F64_scalar -> put s (Movq_from_xmm (rax, float s v))
 
 let from_rax : type k. selection -> k held_in -> unit =
  fun s found -> match found with In_integer r -> put s (Mov (r, rax)) | In_float x -> put s (Movq_to_xmm (x, rax))
@@ -489,16 +507,17 @@ let holding integer relation =
   | Vocabulary.Signed, Vocabulary.Greater_equal -> Greater_or_equal
   | Vocabulary.Unsigned, Vocabulary.Greater_equal -> Above_or_equal
 
-let constant_bits = function Virtual (Integer_remade (_, Constant bits)) -> Some bits | Virtual (Integer_temporary _ | Integer_variable _ | Integer_remade (_, Inline_elements _)) | Fixed _ -> None
-let immediate s v = Option.bind (constant_bits (integer s v)) Imm32.of_bits
+let constant_bits s index = match Hashtbl.find_opt s.known index with Some (Constant bits) -> Some bits | Some (Inline_elements _) | None -> None
+let immediate s v = Option.bind (constant_bits s (Lower.Value.index v)) Imm32.of_bits
 
-let element_index_of r = match Option.bind (constant_bits r) Element_constant.of_bits with Some k -> By_constant k | None -> By_register r
+let element_index s at =
+  match Option.bind (constant_bits s (Lower.Bounded.index at)) Element_constant.of_bits with Some k -> By_constant k | None -> By_register (bounded s at)
 
-let element_address e bounded_at =
-  match e with
-  | Virtual (Integer_remade (_, Inline_elements array)) -> (
-      match element_index_of bounded_at with By_constant at -> Static { array; at } | By_register _ as index -> Indexed { elements = e; index })
-  | Virtual (Integer_temporary _ | Integer_variable _ | Integer_remade (_, Constant _)) | Fixed _ -> Indexed { elements = e; index = element_index_of bounded_at }
+let element_address s found at =
+  let index = element_index s at in
+  match (Hashtbl.find_opt s.known (Lower.Elements.index found), index) with
+  | Some (Inline_elements array), By_constant at -> Static { array; at }
+  | (Some (Inline_elements _ | Constant _) | None), (By_constant _ | By_register _) -> Indexed { elements = elements s found; index }
 
 let compared s left right =
   let l = integer s left in
@@ -514,17 +533,17 @@ let f64_jump s relation l r target =
   | Vocabulary.Not_equal -> puts s [ Ucomisd (l, r); Jump_equality (Unordered_or_unequal, target) ]
 
 let unless s (Lower.Compare (relation, left, right)) target =
-  match (held_in s left, held_in s right) with
-  | In_integer _, In_integer _ ->
+  match Lower.Value.scalar left with
+  | Vocabulary.Integer_scalar integer ->
       compared s left right;
-      put s (Jump (holding (integer_of (Lower.Value.scalar left)) (negated relation), target))
-  | In_float l, In_float r ->
+      put s (Jump (holding integer (negated relation), target))
+  | Vocabulary.F64_scalar ->
       let j = label s in
-      f64_jump s relation l r (Held_true j);
+      f64_jump s relation (float s left) (float s right) (Held_true j);
       put s (Jump (Always, target));
       mark s (Held_true j)
 
-type integer_code = In_place of selected list | Through_rax of selected_step list
+type integer_code = In_place of (virtual_register -> selected list) | Through_rax of selected_step list
 
 let narrowed integer on =
   let overflow = Vocabulary.Overflow integer in
@@ -542,7 +561,7 @@ let subtracted integer t r =
   | Vocabulary.U32 -> [ Sub32 (t, r); Trap_if (Below, overflow) ]
   | Vocabulary.U64 -> [ Sub (t, r); Trap_if (Below, overflow) ]
 
-let integer_code k integer operator t r =
+let integer_code k integer operator t =
   let overflow = Vocabulary.Overflow integer in
   let nonzero = [ Test (rcx, rcx); Trap_if (Equal, Vocabulary.Division_by_zero) ] in
   let signed_divide by_minus_one machine =
@@ -551,15 +570,15 @@ let integer_code k integer operator t r =
     @ [ Mark (Divided k) ]
   in
   match (integer, operator) with
-  | Vocabulary.I64, Vocabulary.Add -> In_place [ Add (t, r); Trap_if (Overflow, overflow) ]
-  | Vocabulary.I64, Vocabulary.Multiply -> In_place [ Imul (t, r); Trap_if (Overflow, overflow) ]
-  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64), Vocabulary.Subtract -> In_place (subtracted integer t r)
-  | Vocabulary.I32, Vocabulary.Add -> In_place (Add (t, r) :: narrowed integer t)
-  | Vocabulary.I32, Vocabulary.Multiply -> In_place (Imul (t, r) :: narrowed integer t)
-  | Vocabulary.U8, Vocabulary.Add -> In_place (Add (t, r) :: u8_checked t)
-  | Vocabulary.U8, Vocabulary.Multiply -> In_place (Imul (t, r) :: u8_checked t)
-  | Vocabulary.U32, Vocabulary.Add -> In_place [ Add32 (t, r); Trap_if (Below, overflow) ]
-  | Vocabulary.U64, Vocabulary.Add -> In_place [ Add (t, r); Trap_if (Below, overflow) ]
+  | Vocabulary.I64, Vocabulary.Add -> In_place (fun r -> [ Add (t, r); Trap_if (Overflow, overflow) ])
+  | Vocabulary.I64, Vocabulary.Multiply -> In_place (fun r -> [ Imul (t, r); Trap_if (Overflow, overflow) ])
+  | (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.U64 | Vocabulary.I64), Vocabulary.Subtract -> In_place (subtracted integer t)
+  | Vocabulary.I32, Vocabulary.Add -> In_place (fun r -> Add (t, r) :: narrowed integer t)
+  | Vocabulary.I32, Vocabulary.Multiply -> In_place (fun r -> Imul (t, r) :: narrowed integer t)
+  | Vocabulary.U8, Vocabulary.Add -> In_place (fun r -> Add (t, r) :: u8_checked t)
+  | Vocabulary.U8, Vocabulary.Multiply -> In_place (fun r -> Imul (t, r) :: u8_checked t)
+  | Vocabulary.U32, Vocabulary.Add -> In_place (fun r -> [ Add32 (t, r); Trap_if (Below, overflow) ])
+  | Vocabulary.U64, Vocabulary.Add -> In_place (fun r -> [ Add (t, r); Trap_if (Below, overflow) ])
   | Vocabulary.U32, Vocabulary.Multiply -> Through_rax (ops [ Mul32 rcx; Trap_if (Overflow, overflow) ])
   | Vocabulary.U64, Vocabulary.Multiply -> Through_rax (ops [ Mul rcx; Trap_if (Overflow, overflow) ])
   | Vocabulary.I64, Vocabulary.Divide -> Through_rax (signed_divide [ Neg rax; Trap_if (Overflow, overflow) ] [])
@@ -579,16 +598,19 @@ let immediate_in_place integer operator t n =
       None
 
 let integer_arithmetic s kind operator t left right =
-  let l = integer s left in
-  let r = integer s right in
   match Option.bind (immediate s right) (fun n -> immediate_in_place kind operator t n) with
-  | Some code -> puts s (Mov (t, l) :: code)
+  | Some code ->
+      loaded s t (Lower.Value.index left);
+      puts s code
   | None -> (
-      match integer_code (label s) kind operator t r with
-      | In_place code -> puts s (Mov (t, l) :: code)
+      match integer_code (label s) kind operator t with
+      | In_place code ->
+          let r = integer s right in
+          loaded s t (Lower.Value.index left);
+          puts s (code r)
       | Through_rax code ->
-          put s (Mov (rax, l));
-          put s (match constant_bits r with Some bits -> Mov_imm (rcx, bits) | None -> Mov (rcx, r));
+          loaded s rax (Lower.Value.index left);
+          loaded s rcx (Lower.Value.index right);
           steps s code;
           put s (Mov (t, rax)))
 
@@ -605,17 +627,14 @@ let printer : type k. k Vocabulary.scalar -> channel -> routine =
   | Vocabulary.Integer_scalar integer -> Digits (Vocabulary.signedness integer, channel)
   | Vocabulary.F64_scalar -> Print_f64 channel
 
-let define_remade s index made =
-  let r = Virtual (Integer_remade (fresh s, made)) in
-  alias s index r;
-  put s (remake r made)
+let define_known s index made = Hashtbl.replace s.known index made
 
 let rec definition s (Lower.Define (defined, operation)) = define s defined operation
 
 and define : type t. selection -> t -> t Lower.operation -> unit =
  fun s defined operation ->
   match operation with
-  | Lower.Constant value -> define_remade s (Lower.Value.index defined) (Constant (Vocabulary.value_bits value))
+  | Lower.Constant value -> define_known s (Lower.Value.index defined) (Constant (Vocabulary.value_bits value))
   | Lower.F64_constant f -> puts s [ Mov_imm (rax, Vocabulary.F64.bits f); Movq_to_xmm (float s defined, rax) ]
   | Lower.Get var -> moved_into s (held_in s defined) (var_in var)
   | Lower.Read_global global -> (
@@ -650,7 +669,7 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
           put s (Cvtsi2sd (t, rax));
           mark s (Converted k)
       | Vocabulary.Integer_scalar (Vocabulary.U8 | Vocabulary.U32 | Vocabulary.I32 | Vocabulary.I64) -> put s (Cvtsi2sd (t, a)))
-  | Lower.Widened { argument; wider = _ } -> alias s (Lower.Value.index defined) (integer s argument)
+  | Lower.Widened { argument; wider = _ } -> same_as s (Lower.Value.index defined) (Lower.Value.index argument)
   | Lower.Rounded_to_i64 { argument; rounding } ->
       let a = float s argument in
       let r =
@@ -669,11 +688,11 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
       let into = held_in s defined in
       match (into, condition, Lower.constant_given chosen, Lower.constant_given otherwise) with
       | In_integer t, Lower.Compare (relation, left, right), Some chosen_bits, Some otherwise_bits -> (
-          match held_in s left with
-          | In_integer _ ->
+          match Lower.Value.scalar left with
+          | Vocabulary.Integer_scalar integer ->
               compared s left right;
-              puts s [ Mov_imm (t, otherwise_bits); Mov_imm (rdx, chosen_bits); Cmov (holding (integer_of (Lower.Value.scalar left)) relation, t, rdx) ]
-          | In_float _ -> branches s into condition chosen otherwise)
+              puts s [ Mov_imm (t, otherwise_bits); Mov_imm (rdx, chosen_bits); Cmov (holding integer relation, t, rdx) ]
+          | Vocabulary.F64_scalar -> branches s into condition chosen otherwise)
       | (In_integer _ | In_float _), Lower.Compare _, (Some _ | None), (Some _ | None) -> branches s into condition chosen otherwise)
   | Lower.Global_header global -> put s (Lea_array (header s defined, Lower.Array_global.index global))
   | Lower.Choose_header { condition; chosen; otherwise } ->
@@ -688,31 +707,32 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
       mark s (Joined k)
   | Lower.Length found -> put s (Load_memory (integer s defined, Length_at (header s found)))
   | Lower.Elements_pointer found -> put s (Load_memory (elements s defined, Elements_at (header s found)))
-  | Lower.Fixed_elements global -> define_remade s (Lower.Elements.index defined) (Inline_elements (Lower.Array_global.index global))
+  | Lower.Fixed_elements global -> define_known s (Lower.Elements.index defined) (Inline_elements (Lower.Array_global.index global))
   | Lower.Bounds_checked { index; header = found } ->
       let i = integer s index in
       puts s [ Cmp_memory (i, Length_at (header s found)); Trap_if (Above_or_equal, Vocabulary.Index_out_of_bounds) ];
-      alias s (Lower.Bounded.index defined) i
-  | Lower.Known_in_bounds index -> alias s (Lower.Bounded.index defined) (integer s index)
+      same_as s (Lower.Bounded.index defined) (Lower.Value.index index)
+  | Lower.Known_in_bounds index -> same_as s (Lower.Bounded.index defined) (Lower.Value.index index)
   | Lower.Element_at { elements = found; at } -> (
-      let address = element_address (elements s found) (bounded s at) in
+      let address = element_address s found at in
       match held_in s defined with
       | In_integer into -> put s (Load_element { into; address; load = scalar_load (Lower.Elements.scalar found) })
       | In_float into -> put s (Load_f64_element { into; address }))
   | Lower.Offset { index; by } ->
       let t = integer s defined in
-      puts s [ Mov (t, bounded s index); Add_imm (t, imm (Lower.Small.int by)) ]
+      loaded s t (Lower.Bounded.index index);
+      put s (Add_imm (t, imm (Lower.Small.int by)))
 
 and branches : type k. selection -> k held_in -> Lower.comparison -> k Lower.Value.t Lower.giving -> k Lower.Value.t Lower.giving -> unit =
  fun s into condition chosen otherwise ->
   let k = label s in
   unless s condition (Otherwise k);
   List.iter (definition s) chosen.computed;
-  moved_into s into (held_in s chosen.gives);
+  moved_from s into chosen.gives;
   put s (Jump (Always, Joined k));
   mark s (Otherwise k);
   List.iter (definition s) otherwise.computed;
-  moved_into s into (held_in s otherwise.gives);
+  moved_from s into otherwise.gives;
   mark s (Joined k)
 
 and invoke s index arguments =
@@ -729,17 +749,17 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
  fun s returned found ->
   match found with
   | Lower.Compute d -> definition s d
-  | Lower.Set (var, value) -> moved_into s (var_in var) (held_in s value)
+  | Lower.Set (var, value) -> moved_from s (var_in var) value
   | Lower.Set_element { elements = found; at; value } -> (
-      let address = element_address (elements s found) (bounded s at) in
+      let address = element_address s found at in
       match held_in s value with
       | In_integer from -> put s (Store_element { address; from; width = scalar_width (Lower.Elements.scalar found) })
       | In_float from -> put s (Store_f64_element { address; from }))
   | Lower.Push { header = found; value } ->
-      into_rax s (held_in s value);
+      into_rax s value;
       puts s [ Mov (rdx, header s found); Call (Routine (Array_push (scalar_width (Lower.Header.scalar found)))) ]
   | Lower.Print { ending; value } ->
-      into_rax s (held_in s value);
+      into_rax s value;
       put s (Call (Routine (printer (Lower.Value.scalar value) (Out ending))))
   | Lower.Draw_line { x1; y1; x2; y2 } ->
       List.iter (fun v -> puts s [ Movq_from_xmm (rax, float s v); Push rax ]) [ x1; y1; x2; y2 ];
@@ -789,7 +809,7 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
   | Lower.Range { counter; lo; hi; proved; body } ->
       let k = label s in
       let c = integer s counter in
-      put s (Mov (c, integer s lo));
+      loaded s c (Lower.Value.index lo);
       List.iter (fun at -> alias s (Lower.Bounded.index at) c) proved;
       mark s (Loop_top k);
       compared s counter hi;
@@ -835,7 +855,7 @@ let top s = function
 
 let returned_value : type k. selection -> k Lower.Value.t -> unit =
  fun s value ->
-  into_rax s (held_in s value);
+  into_rax s value;
   put s (Jump (Always, Epilogue))
 
 let returned_nothing s () = put s (Jump (Always, Epilogue))
@@ -894,7 +914,7 @@ let loop_bound = function
   | Printed _ | Epilogue ->
       Not_a_loop_bound
 
-type integer_location = In_register of reg | Integer_spilled of slot | Remade of remade
+type integer_location = In_register of reg | Integer_spilled of slot
 type float_location = In_xmm of xmm | Float_spilled of slot
 
 module Allocation : sig
@@ -959,8 +979,8 @@ type forward = Integer_forward of int * integer_virtual | Float_forward of int *
 let forwardable = function
   | Integer_move (Virtual (Integer_temporary t), Virtual (Integer_variable v)) -> Some (Integer_forward (t, Integer_variable v))
   | Float_move (Float_temporary t, Float_variable v) -> Some (Float_forward (t, Float_variable v))
-  | Integer_move ((Virtual (Integer_temporary _ | Integer_variable _ | Integer_remade _) | Fixed _), (Virtual (Integer_temporary _ | Integer_remade _) | Fixed _))
-  | Integer_move ((Virtual (Integer_variable _ | Integer_remade _) | Fixed _), Virtual (Integer_variable _))
+  | Integer_move ((Virtual (Integer_temporary _ | Integer_variable _) | Fixed _), (Virtual (Integer_temporary _) | Fixed _))
+  | Integer_move ((Virtual (Integer_variable _) | Fixed _), Virtual (Integer_variable _))
   | Float_move (Float_temporary _, Float_temporary _)
   | Float_move (Float_variable _, (Float_temporary _ | Float_variable _))
   | Defines_only _ | Argument_loaded _ | Calls_defined | Other ->
@@ -1003,7 +1023,7 @@ let reads_forwarded code =
           dropped.(p) <- true;
           let renamed = function
             | Virtual (Integer_temporary u) -> if u = t then Virtual variable else Virtual (Integer_temporary u)
-            | (Virtual (Integer_variable _ | Integer_remade _) | Fixed _) as r -> r
+            | (Virtual (Integer_variable _) | Fixed _) as r -> r
           in
           for k = p + 1 to q do
             code.(k) <- step_mapped renamed Fun.id code.(k)
@@ -1124,14 +1144,11 @@ let allocate code =
   stretched !loops integers;
   stretched !loops floats;
   let crosses_call { start; finish } = List.exists (fun p -> start < p && p < finish) !calls in
-  let integer_weight v = match v with Integer_remade _ -> 0 | Integer_temporary _ | Integer_variable _ -> weight (Integer_virtual v) in
+  let integer_weight v = weight (Integer_virtual v) in
   let integer_homes, integer_spilled = scanned pool (fun _ -> false) integer_weight (Hashtbl.find_opt integer_hints) (by_start integers) in
   let float_homes, float_spilled = scanned [ Xmm2; Xmm3; Xmm4; Xmm5; Xmm6; Xmm7 ] crosses_call (fun x -> weight (Float_virtual x)) (Hashtbl.find_opt float_hints) (by_start floats) in
   let slotless v =
-    match v with
-    | Integer_remade (_, made) -> Some (Remade made)
-    | Integer_temporary _ | Integer_variable _ ->
-        if Hashtbl.find_opt written v = Some 1 then Option.map (fun k -> Integer_spilled (argument_slot k)) (Hashtbl.find_opt arguments v) else None
+    if Hashtbl.find_opt written v = Some 1 then Option.map (fun k -> Integer_spilled (argument_slot k)) (Hashtbl.find_opt arguments v) else None
   in
   let own = List.filter (fun v -> Option.is_none (slotless v)) integer_spilled in
   let slots = List.length own in
@@ -1149,17 +1166,13 @@ let placed allocation i =
   let location = function Fixed r -> In_register r | Virtual v -> Allocation.integer allocation v in
   let float_location = Allocation.float allocation in
   match shape i with
-  | Defines_only r when (match location r with Remade _ -> true | In_register _ | Integer_spilled _ -> false) -> []
   | Argument_loaded (r, k) when location r = Integer_spilled (argument_slot k) -> []
   | Integer_move (d, s) -> (
       match (location d, location s) with
       | In_register d, In_register s -> if d = s then [] else [ Mov (d, s) ]
       | Integer_spilled slot, In_register s -> [ Store (slot, s) ]
       | In_register d, Integer_spilled slot -> [ Load (d, slot) ]
-      | Integer_spilled d, Integer_spilled s -> [ Load (R11, s); Store (d, R11) ]
-      | In_register d, Remade made -> [ remake d made ]
-      | Integer_spilled d, Remade made -> [ remake R11 made; Store (d, R11) ]
-      | Remade _, (In_register _ | Integer_spilled _ | Remade _) -> invalid_arg "placed: a move into a remade value")
+      | Integer_spilled d, Integer_spilled s -> [ Load (R11, s); Store (d, R11) ])
   | Float_move (d, s) -> (
       match (float_location d, float_location s) with
       | In_xmm d, In_xmm s -> if d = s then [] else [ Movsd (d, s) ]
@@ -1168,7 +1181,7 @@ let placed allocation i =
       | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
   | Defines_only _ | Argument_loaded _ | Calls_defined | Other ->
       let { reads; writes; float_reads; float_writes } = uses i in
-      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ | Remade _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
+      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
       let float_spilled = List.filter (fun x -> match float_location x with Float_spilled _ -> true | In_xmm _ -> false) (distinct (float_reads @ float_writes)) in
       let fixed = List.filter_map (function Fixed r -> Some r | Virtual _ -> None) (reads @ writes) in
       if spilled <> [] && List.exists (fun r -> List.mem r integer_scratch) fixed then invalid_arg "placed: a spilled operand beside a fixed scratch register";
@@ -1178,19 +1191,17 @@ let placed allocation i =
       let reloaded v r =
         match Allocation.integer allocation v with
         | Integer_spilled s -> Load (r, s)
-        | Remade made -> remake r made
         | In_register _ -> invalid_arg "placed: not spilled"
       in
       let stored v r =
         match Allocation.integer allocation v with
         | Integer_spilled s -> Store (s, r)
-        | Remade _ -> invalid_arg "placed: a write to a remade value"
         | In_register _ -> invalid_arg "placed: not spilled"
       in
       let float_slot_of x = match float_location x with Float_spilled s -> s | In_xmm _ -> invalid_arg "placed: not spilled" in
       let register = function
         | Fixed r -> r
-        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ | Remade _ -> List.assoc v scratch)
+        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ -> List.assoc v scratch)
       in
       let xmm_of x = match float_location x with In_xmm x -> x | Float_spilled _ -> List.assoc x float_scratch_of in
       let read_virtuals = virtuals_of reads and written_virtuals = virtuals_of writes in
