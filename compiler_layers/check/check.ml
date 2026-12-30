@@ -851,15 +851,12 @@ and paired scope left right =
     let* right = arithmetic scope want right in
     Ok (Paired (want, left, right))
   in
-  match arithmetic_type scope left with
+  match either_typing (arithmetic_type scope left) (arithmetic_type scope right) with
   | Typed (Some_scalar want) -> typed want
   | Literal | Not_scalar -> (
-      match arithmetic_type scope right with
-      | Typed (Some_scalar want) -> typed want
-      | Literal | Not_scalar -> (
-          match arithmetic_literal left with
-          | Some at -> untyped (typed i64_scalar) (Some at)
-          | None -> untyped (typed i64_scalar) (arithmetic_literal right)))
+      match arithmetic_literal left with
+      | Some at -> untyped (typed i64_scalar) (Some at)
+      | None -> untyped (typed i64_scalar) (arithmetic_literal right))
 
 and declared : type k. (string * bound) list -> k scalar -> Parse.expr -> (k expr, refusal) result =
  fun scope want e ->
@@ -1638,7 +1635,7 @@ and loop scope returning local = function
   | Parse.Range { counter = named; lo = low; hi = high; body } -> (
       if Option.is_some (lookup scope named) then Error (Bound_twice named)
       else
-        match (match arithmetic_type scope low with Typed found -> Typed found | Literal | Not_scalar -> arithmetic_type scope high) with
+        match either_typing (arithmetic_type scope low) (arithmetic_type scope high) with
         | Typed (Some_scalar F64_scalar) -> Error (Range_f64_bounds (arithmetic_at low))
         | Typed (Some_scalar (Integer_scalar _)) | Literal | Not_scalar -> (
             let* found = paired scope low high in
