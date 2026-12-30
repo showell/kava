@@ -946,8 +946,6 @@ end
 
 let virtuals_of registers = List.filter_map (function Virtual v -> Some v | Fixed _ -> None) registers
 
-let distinct items = List.rev (List.fold_left (fun seen item -> if List.mem item seen then seen else item :: seen) [] items)
-
 let read_anywhere code =
   let integers = Hashtbl.create 64 and floats = Hashtbl.create 16 in
   List.iter
@@ -1181,35 +1179,34 @@ let placed allocation i =
       | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
   | Defines_only _ | Argument_loaded _ | Calls_defined | Other ->
       let { reads; writes; float_reads; float_writes } = uses i in
-      let spilled = List.filter (fun v -> match Allocation.integer allocation v with Integer_spilled _ -> true | In_register _ -> false) (distinct (virtuals_of (reads @ writes))) in
-      let float_spilled = List.filter (fun x -> match float_location x with Float_spilled _ -> true | In_xmm _ -> false) (distinct (float_reads @ float_writes)) in
-      let fixed = List.filter_map (function Fixed r -> Some r | Virtual _ -> None) (reads @ writes) in
-      if spilled <> [] && List.exists (fun r -> List.mem r integer_scratch) fixed then invalid_arg "placed: a spilled operand beside a fixed scratch register";
-      if List.length spilled > List.length integer_scratch || List.length float_spilled > List.length float_scratch then invalid_arg "placed: more spilled operands than scratch";
-      let scratch = List.mapi (fun k v -> (v, List.nth integer_scratch k)) spilled in
-      let float_scratch_of = List.mapi (fun k x -> (x, List.nth float_scratch k)) float_spilled in
-      let reloaded v r =
-        match Allocation.integer allocation v with
-        | Integer_spilled s -> Load (r, s)
-        | In_register _ -> invalid_arg "placed: not spilled"
+      let in_scratch spills free v slot =
+        match List.find_opt (fun (u, _, _) -> u = v) !spills with
+        | Some (_, _, r) -> r
+        | None -> (
+            match !free with
+            | r :: rest ->
+                free := rest;
+                spills := (v, slot, r) :: !spills;
+                r
+            | [] -> invalid_arg "placed: more spilled operands than scratch")
       in
-      let stored v r =
-        match Allocation.integer allocation v with
-        | Integer_spilled s -> Store (s, r)
-        | In_register _ -> invalid_arg "placed: not spilled"
-      in
-      let float_slot_of x = match float_location x with Float_spilled s -> s | In_xmm _ -> invalid_arg "placed: not spilled" in
+      let spills = ref [] and free = ref integer_scratch in
+      let float_spills = ref [] and float_free = ref float_scratch in
       let register = function
         | Fixed r -> r
-        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled _ -> List.assoc v scratch)
+        | Virtual v -> ( match Allocation.integer allocation v with In_register r -> r | Integer_spilled slot -> in_scratch spills free v slot)
       in
-      let xmm_of x = match float_location x with In_xmm x -> x | Float_spilled _ -> List.assoc x float_scratch_of in
+      let xmm_of x = match float_location x with In_xmm x -> x | Float_spilled slot -> in_scratch float_spills float_free x slot in
+      let machine = mapped register xmm_of i in
+      let spills = List.rev !spills and float_spills = List.rev !float_spills in
+      let fixed = List.filter_map (function Fixed r -> Some r | Virtual _ -> None) (reads @ writes) in
+      if spills <> [] && List.exists (fun r -> List.mem r integer_scratch) fixed then invalid_arg "placed: a spilled operand beside a fixed scratch register";
       let read_virtuals = virtuals_of reads and written_virtuals = virtuals_of writes in
-      List.filter_map (fun (v, r) -> if List.mem v read_virtuals then Some (reloaded v r) else None) scratch
-      @ List.filter_map (fun (x, r) -> if List.mem x float_reads then Some (Load_xmm (r, float_slot_of x)) else None) float_scratch_of
-      @ [ mapped register xmm_of i ]
-      @ List.filter_map (fun (v, r) -> if List.mem v written_virtuals then Some (stored v r) else None) scratch
-      @ List.filter_map (fun (x, r) -> if List.mem x float_writes then Some (Store_xmm (float_slot_of x, r)) else None) float_scratch_of
+      List.filter_map (fun (v, slot, r) -> if List.mem v read_virtuals then Some (Load (r, slot)) else None) spills
+      @ List.filter_map (fun (x, slot, r) -> if List.mem x float_reads then Some (Load_xmm (r, slot)) else None) float_spills
+      @ [ machine ]
+      @ List.filter_map (fun (v, slot, r) -> if List.mem v written_virtuals then Some (Store (slot, r)) else None) spills
+      @ List.filter_map (fun (x, slot, r) -> if List.mem x float_writes then Some (Store_xmm (slot, r)) else None) float_spills
 
 let assigned allocation code = List.concat_map (function Op i -> ops (placed allocation i) | Mark l -> [ Mark l ]) code
 

@@ -888,6 +888,16 @@ went in.
 
 ### 27. Spilled operands are found twice, the second time with guard arms
 
+- **Done 12-30 (seed 1240):** placed matches each operand's location once,
+  as the instruction is mapped: a spilled one takes the next scratch
+  register then and there, kept with its slot, and its reload and store
+  read that triple. The "not spilled" arms, the length check and List.nth,
+  the two List.assoc and the bool matches are gone (census: guards 4 to 3,
+  guard arms 6 to 4, bool matches 4 to 2, partials 15 to 11). Scratch is
+  handed out in the order mapped meets the operands, so 11 programs' x86
+  differ. Running out of scratch is now the one arm on an empty list.
+  Root 33's `known` table is a third int_key beside selection's two.
+
 - **Where:** placed (1148-1201). `spilled` is a List.filter with a bool match
   on each operand's location (1171), and the float twin (1172). Each one is
   then matched again: reloaded (1178-1183) and stored (1184-1189) refuse
