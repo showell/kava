@@ -192,10 +192,12 @@ function ocaml_file(path)
   return {path = path, nodes = f.nodes, items = top_items(f.nodes)}
 end
 
--- A trap no program can be the test of, and why. Steve 12-28, on
--- Out_of_memory: "keep the exemption. The honesty principle is good here."
+-- A trap no program can be the test of, and why (Steve 12-28: "keep the
+-- exemption. The honesty principle is good here."). Out_of_memory left this
+-- list when kava had a heap budget of its own, the same on every backend
+-- (Steve 12-30); trap_out_of_memory_past_the_heap_budget is its test.
 const UNTESTED_TRAPS = {
-  Out_of_memory = "a program reaches it only by filling the machine's memory (wasm's 4 GiB, x86's brk, the VM's OCaml heap), which no fast gate can do and which differs by machine",
+  Machine_out_of_memory = "a program reaches it only when its host refuses memory before kava's heap budget is spent (wasm's memory.grow, x86's brk, the VM's or Pascal's heap), which no fast gate can do and which differs by machine and by load",
 }
 
 -- check.ml's file, once its refusals (and vocabulary.ml's traps) are found in the oracles.

@@ -36,24 +36,29 @@
 --                       targets compiled differently, with each one's output
 --   timed_out_<k>.kava  a program every target ran past 10 s: a generator bug,
 --                       since every loop it writes is bounded
---   ran_out_partly_<k>.kava  a program some targets ran out on (past 10 s or
---                       out of memory) while the rest finished alike, each
+--   ran_out_partly_<k>.kava  a program some targets ran out on (past 10 s,
+--                       killed at the limit, or the machine's memory refused)
+--                       while the rest finished alike, each
 --                       stopped one's text a prefix of theirs (its last line
 --                       aside, which may be cut or be the trap's): the same
 --                       "different backends fail at different times", but
 --                       with a backend that did not fail, so counted apart
 --   ran_out_<k>.kava     a program every target ran out on, each in its own
---                       way: kava's out of memory trap (its text read from
---                       vocabulary.ml's trap_text), past 10 s, killed at the
+--                       way: Machine_out_of_memory (its host refused memory
+--                       before kava's heap budget), past 10 s, killed at the
 --                       512 MiB limit, or past what is kept (lines left out,
 --                       or a last line past 64 KiB, whose end Shale's run
 --                       never reads; CUT_LINE_END). When and how
 --                       a runaway program fails depends on each backend's
 --                       speed and layout, so what they printed is not
---                       compared (the gate exempts the out of memory trap for
---                       the same reason; Steve 12-28: "The honesty principle
---                       is good here."; 12-29: "It's to be expected that
+--                       compared (Steve 12-29: "It's to be expected that
 --                       different backends will fail at different times.").
+--                       kava's out of memory trap is no longer one of these:
+--                       it comes at kava's own heap budget, at the same push
+--                       on every backend (Steve 12-30), so it is compared like
+--                       any trap, and 512 MiB holds the budget's worst
+--                       footprint (Vocabulary's heap_budget_bytes, about 4
+--                       times over as x86 and wasm abandon a doubled block).
 -- The summary gives the counts, the lines compared, each disagreement's
 -- reduced program, each trap's message and each kind of refusal.
 
@@ -67,6 +72,16 @@ const WHO = "differential_programs.shale"
 const REFUSED_EXIT = ocaml_status(WHO, "compiler_driver/driver.ml", "refused_status")
 const KAVA_VM = "_build/default/command_line_tools/kava_vm.exe"
 const OUT = "_build/differential_programs/" .. SEED
+
+-- Machine_out_of_memory's text, read from vocabulary.ml's trap_text: a host
+-- refusing memory before kava's heap budget, which runs out its own way.
+function machine_out_of_memory_text()
+  local m = re_find(read("compiler_layers/vocabulary/vocabulary.ml"), "\\| Machine_out_of_memory -> \"([^\"]*)\\\\n\"")
+  if m == nil then fail(WHO .. ": vocabulary.ml's trap_text has no Machine_out_of_memory case this script can read") end
+  return m.groups[1] .. "\n"
+end
+
+const MACHINE_OUT_OF_MEMORY = machine_out_of_memory_text()
 const COMPILERS = OUT .. "/compilers"
 const RUN_KAVA = COMPILERS .. "/kava.exe"
 const RUN_VM = COMPILERS .. "/kava_vm.exe"
@@ -689,13 +704,6 @@ function case_compile(source, dir)
   return found
 end
 
-function out_of_memory_text()
-  local m = re_find(read("compiler_layers/vocabulary/vocabulary.ml"), "\\| Out_of_memory -> \"([^\"]*)\\\\n\"")
-  if m == nil then fail(WHO .. ": vocabulary.ml's trap_text has no Out_of_memory case this script can read") end
-  return m.groups[1] .. "\n"
-end
-
-const OUT_OF_MEMORY = out_of_memory_text()
 
 -- How Shale's run keeps a line past 64 KiB (KEEP_LINE_MAX, the shale repo's
 -- c/host/keep.c): its first bytes and the cut mark, its end never read, so
@@ -760,7 +768,7 @@ function case_run(dir)
     if outcomes[pair[1]] ~= outcomes.vm then outcomes.agree = false end
     if r.ended == "exit" or r.ended ~= vm.ended then outcomes.all_stopped = false end
     local past_what_is_kept = find(r.out, " lines left out ") ~= nil or ends_with(r.out, CUT_LINE_END)
-    local ran_out = r.ended ~= "exit" or ends_with(r.out, OUT_OF_MEMORY) or find(r.out, " lines left out ") ~= nil or (r.code ~= 0 and ends_with(r.out, CUT_LINE_END))
+    local ran_out = r.ended ~= "exit" or ends_with(r.out, MACHINE_OUT_OF_MEMORY) or find(r.out, " lines left out ") ~= nil or (r.code ~= 0 and ends_with(r.out, CUT_LINE_END))
     if not ran_out then outcomes.ran_out = false end
     if ran_out then push(stopped_out, r.out) else
       push(finished, outcomes[pair[1]])

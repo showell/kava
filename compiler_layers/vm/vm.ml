@@ -22,7 +22,7 @@ and argument = Number_argument of number | Array_argument of held
 type 'r statement =
   | Store of { slot : int; value : number }
   | Store_global of { global : int; value : number }
-  | New_array of { index : int; elements : number list }
+  | New_array of { index : int; number : Vocabulary.some_scalar; elements : number list }
   | Store_index of { array : held; index : number; value : number }
   | Push of { array : held; value : number }
   | Fail_unless_same_length of { now : number; recorded : number }
@@ -233,7 +233,7 @@ let lower ({ Check.functions; main } as checked) : code =
 
   let top base = function
     | Check.Set_global { global; init } -> [ Store_global { global = Check.Global.index global; value = expr init } ]
-    | Check.Set_array_global { global; elements } -> [ New_array { index = Check.Array_global.index global; elements = List.map expr elements } ]
+    | Check.Set_array_global { global; elements } -> [ New_array { index = Check.Array_global.index global; number = Vocabulary.Some_scalar (Check.held_scalar (Check.Global_held global)); elements = List.map expr elements } ]
     | Check.Statement s -> statement base [] Vocabulary.never s in
   let header f =
     let parameters = List.map kind (Check.function_parameters f) in
@@ -468,9 +468,10 @@ let rec encode_statement : type r. (Buffer.t -> r -> unit) -> Buffer.t -> r stat
       tag bytes Op_store_global;
       u32 bytes global;
       encode_number bytes value
-  | New_array { index; elements } ->
+  | New_array { index; number; elements } ->
       tag bytes Op_new_array;
       u32 bytes index;
+      Buffer.add_char bytes (number_byte number);
       counted bytes encode_number elements
   | Store_index { array; index; value } ->
       tag bytes Op_store_index;
@@ -557,19 +558,35 @@ exception Trap of Vocabulary.trap
 module Growable : sig
   type t
 
-  val make : Int64.t list -> t
+  val make : Vocabulary.some_scalar -> Int64.t list -> t
+  val width : t -> int
   val length : t -> int
   val get : t -> Int64.t -> Int64.t
   val set : t -> Int64.t -> Int64.t -> unit
   val push : t -> Int64.t -> unit
 end = struct
-  type t = { mutable length : int; mutable elements : Int64.t array }
+  type t = { number : Vocabulary.some_scalar; mutable length : int; mutable elements : Bytes.t }
 
-  let make items =
+  let width grown = Vocabulary.element_bytes grown.number
+
+  let loaded (Vocabulary.Some_scalar scalar) elements at =
+    match scalar with
+    | Vocabulary.Integer_scalar Vocabulary.U8 -> Int64.of_int (Bytes.get_uint8 elements at)
+    | Vocabulary.Integer_scalar Vocabulary.U32 -> Int64.logand (Int64.of_int32 (Bytes.get_int32_le elements (4 * at))) 0xFFFFFFFFL
+    | Vocabulary.Integer_scalar Vocabulary.I32 -> Int64.of_int32 (Bytes.get_int32_le elements (4 * at))
+    | Vocabulary.Integer_scalar (Vocabulary.U64 | Vocabulary.I64) | Vocabulary.F64_scalar -> Bytes.get_int64_le elements (8 * at)
+
+  let stored (Vocabulary.Some_scalar scalar) elements at value =
+    match scalar with
+    | Vocabulary.Integer_scalar Vocabulary.U8 -> Bytes.set_uint8 elements at (Int64.to_int value land 0xff)
+    | Vocabulary.Integer_scalar (Vocabulary.U32 | Vocabulary.I32) -> Bytes.set_int32_le elements (4 * at) (Int64.to_int32 value)
+    | Vocabulary.Integer_scalar (Vocabulary.U64 | Vocabulary.I64) | Vocabulary.F64_scalar -> Bytes.set_int64_le elements (8 * at) value
+
+  let make number items =
     let length = List.length items in
-    let elements = Array.make (max 1 length) 0L in
-    List.iteri (fun k item -> elements.(k) <- item) items;
-    { length; elements }
+    let elements = Bytes.make (Vocabulary.element_bytes number * max 1 length) '\000' in
+    List.iteri (fun k item -> stored number elements k item) items;
+    { number; length; elements }
 
   let length grown = grown.length
 
@@ -577,22 +594,20 @@ end = struct
     if Int64.unsigned_compare index (Int64.of_int grown.length) >= 0 then raise (Trap Vocabulary.Index_out_of_bounds)
     else Int64.to_int index
 
-  let get grown index = grown.elements.(within grown index)
-  let set grown index value = grown.elements.(within grown index) <- value
+  let get grown index = loaded grown.number grown.elements (within grown index)
+  let set grown index value = stored grown.number grown.elements (within grown index) value
 
-  let larger elements =
-    let capacity = Array.length elements in
-    if capacity > Sys.max_array_length / 2 then raise (Trap Vocabulary.Out_of_memory)
-    else
-      match Array.make (2 * capacity) 0L with
-      | exception Out_of_memory -> raise (Trap Vocabulary.Out_of_memory)
-      | block ->
-          Array.blit elements 0 block 0 capacity;
-          block
+  let larger grown =
+    let bytes = Bytes.length grown.elements in
+    match Bytes.make (2 * bytes) '\000' with
+    | exception (Out_of_memory | Invalid_argument _) -> raise (Trap Vocabulary.Machine_out_of_memory)
+    | block ->
+        Bytes.blit grown.elements 0 block 0 bytes;
+        block
 
   let push grown value =
-    if grown.length = Array.length grown.elements then grown.elements <- larger grown.elements;
-    grown.elements.(grown.length) <- value;
+    if grown.length * width grown = Bytes.length grown.elements then grown.elements <- larger grown;
+    stored grown.number grown.elements grown.length value;
     grown.length <- grown.length + 1
 end
 
@@ -749,7 +764,8 @@ let decode bytes =
         Store_global { global; value = number scope }
     | Op_new_array, _ ->
         let index = below arrays in
-        New_array { index; elements = counted (fun () -> number scope) }
+        let n = read_as byte_number in
+        New_array { index; number = n; elements = counted (fun () -> number scope) }
     | Op_store_index, _ ->
         let array = array_of scope in
         let index = number scope in
@@ -963,6 +979,8 @@ let execute ~emit { valued; void; main_slots; main; globals; arrays } =
   let void = Array.of_list void in
   let globals = Array.make globals 0L in
   let heap = Array.make arrays None in
+  let used = ref 0 in
+  let charged bytes = if !used + bytes > Vocabulary.heap_budget_bytes then raise (Trap Vocabulary.Out_of_memory) else used := !used + bytes in
   let made index = match heap.(index) with Some elements -> elements | None -> failwith "kava_vm: an array read before it is made" in
   let rec number depth frame = function
     | Constant n -> n
@@ -1018,7 +1036,10 @@ let execute ~emit { valued; void; main_slots; main; globals; arrays } =
    fun depth frame returned -> function
     | Store { slot; value } -> frame.(slot) <- number depth frame value
     | Store_global { global; value } -> globals.(global) <- number depth frame value
-    | New_array { index; elements } -> heap.(index) <- Some (Growable.make (each (number depth frame) elements))
+    | New_array { index; number = n; elements } ->
+        let items = each (number depth frame) elements in
+        charged (Vocabulary.element_bytes n * List.length items);
+        heap.(index) <- Some (Growable.make n items)
     | Store_index { array; index; value } ->
         let held = reference depth frame array in
         let at = number depth frame index in
@@ -1027,7 +1048,9 @@ let execute ~emit { valued; void; main_slots; main; globals; arrays } =
     | Push { array; value } ->
         let held = reference depth frame array in
         let v = number depth frame value in
-        Growable.push (made held) v
+        let grown = made held in
+        charged (Growable.width grown);
+        Growable.push grown v
     | Fail_unless_same_length { now; recorded } ->
         let n = number depth frame now in
         let r = number depth frame recorded in

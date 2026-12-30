@@ -239,7 +239,7 @@ let endings = listed (function Newline -> Some Same_line | Same_line -> None) Ne
 
 type piece = Text of string | Got | Expected
 
-type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_i64
+type trap = Overflow of integer | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_i64 | Machine_out_of_memory
 
 let trap_after = function
   | Overflow integer -> Some (match integer_after integer with Some next -> Overflow next | None -> Division_by_zero)
@@ -247,7 +247,8 @@ let trap_after = function
   | Call_too_deep -> Some Index_out_of_bounds
   | Index_out_of_bounds -> Some Out_of_memory
   | Out_of_memory -> Some No_i64
-  | No_i64 -> None
+  | No_i64 -> Some Machine_out_of_memory
+  | Machine_out_of_memory -> None
 
 let traps = listed trap_after (Overflow U8)
 
@@ -258,10 +259,11 @@ let trap_text = function
   | Index_out_of_bounds -> "kava: index out of bounds\n"
   | Out_of_memory -> "kava: out of memory\n"
   | No_i64 -> "kava: no i64 for nan, an infinity or a value past i64\n"
+  | Machine_out_of_memory -> "kava: the machine ran out of memory before kava's heap budget\n"
 
 let failure_status = 1
 let trap_status = function
-  | Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_i64 -> failure_status
+  | Overflow (U8 | U32 | I32 | U64 | I64) | Division_by_zero | Call_too_deep | Index_out_of_bounds | Out_of_memory | No_i64 | Machine_out_of_memory -> failure_status
 let position_text { line; column } = Parse.line_column_text ~line ~column
 
 let relations =
@@ -298,6 +300,13 @@ let relation_of = function
 let position_of at = { line = Parse.line_of at; column = Parse.column_of at }
 
 let depth_limit = 1000
+let heap_budget_bytes = 64 * 1024 * 1024
+
+let element_bytes (Some_scalar scalar) =
+  match scalar with
+  | Integer_scalar U8 -> 1
+  | Integer_scalar (U32 | I32) -> 4
+  | Integer_scalar (U64 | I64) | F64_scalar -> 8
 
 let value_integer = function
   | U8_value _ -> U8

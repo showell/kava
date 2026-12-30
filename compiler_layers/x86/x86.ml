@@ -139,7 +139,7 @@ let integer_at = function Spill k -> Slot k | Argument k -> argument_at k
 let float_at frame k = Slot (frame.spills + k)
 let saved_at frame j = Slot (frame.spills + frame.float_spills + j)
 let frame_bytes frame = 8 * (frame.spills + frame.float_spills + frame.saved)
-type global_slot = Global of int
+type global_slot = Global of int | Heap_used
 type 'r memory = Length_at of 'r | Capacity_at of 'r | Elements_at of 'r
 type 'r element_index = By_register of 'r | By_constant of Element_constant.t
 type 'r element_address = Indexed of { elements : 'r; index : 'r element_index } | Static of { array : int; at : Element_constant.t }
@@ -927,6 +927,10 @@ let top s = function
       let length = List.length items in
       let h = fresh_integer s in
       let e = fresh_integer s in
+      let bytes = Vocabulary.element_bytes (Vocabulary.Some_scalar (Lower.Array_global.scalar global)) * length in
+      puts s
+        [ Load_global (rax, Heap_used); Add_imm (rax, imm bytes); Store_global (Heap_used, rax);
+          Cmp_imm (rax, imm Vocabulary.heap_budget_bytes); Trap_if (Above, Vocabulary.Out_of_memory) ];
       puts s
         [ Lea_array (h, k); Mov_imm (rax, Int64.of_int length); Store_memory (Length_at h, rax); Mov_imm (rax, Int64.of_int slots);
           Store_memory (Capacity_at h, rax); Lea_elements (e, k); Store_memory (Elements_at h, e) ];
@@ -1532,10 +1536,12 @@ let print_f64 channel =
 
 let push_routine w =
   ops
-  [ Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);
+  [ Load_global (Rcx, Heap_used); Add_imm (Rcx, imm (width_bytes w)); Store_global (Heap_used, Rcx);
+    Cmp_imm (Rcx, imm Vocabulary.heap_budget_bytes); Trap_if (Above, Vocabulary.Out_of_memory);
+    Push Rax; Load_memory (Rax, Length_at Rdx); Cmp_memory (Rax, Capacity_at Rdx); Jump (Below, Push_room);
     Mov_imm (Rax, brk); Zero Rdi; Syscall; Mov (Rsi, Rax);
     Load_memory (Rdi, Capacity_at Rdx); Mov_imm (Rcx, Int64.of_int (2 * width_bytes w)); Imul (Rdi, Rcx); Add_imm (Rdi, imm 7); And_imm (Rdi, imm (-8)); Add (Rdi, Rsi);
-    Mov_imm (Rax, brk); Syscall; Cmp (Rax, Rdi); Trap_if (Below, Vocabulary.Out_of_memory);
+    Mov_imm (Rax, brk); Syscall; Cmp (Rax, Rdi); Trap_if (Below, Vocabulary.Machine_out_of_memory);
     Load_memory (Rdi, Elements_at Rdx); Zero Rcx ]
   @ marking Copying_elements
     [ Load_element { into = Rax; address = Indexed { elements = Rdi; index = By_register Rcx }; load = width_load w };
@@ -2339,7 +2345,7 @@ let encode { blocks; globals; arrays } =
       (fun at (k, { width = w; slots }) ->
         Hashtbl.replace array_starts k at;
         (at + header_bytes + (width_bytes w * slots) + 7) / 8 * 8)
-      (8 * globals) arrays
+      (8 * (globals + 1)) arrays
   in
   let segments = if memory = 0 then 1 else 2 in
   let headers = 64 + (56 * segments) in
@@ -2368,7 +2374,8 @@ let encode { blocks; globals; arrays } =
   let rec locate = function
     | Callee callee -> Hashtbl.find starts (Entry callee)
     | Message t -> Hashtbl.find placed t
-    | Global_slot (Global k) -> globals_at - headers + (8 * k)
+    | Global_slot Heap_used -> globals_at - headers
+    | Global_slot (Global k) -> globals_at - headers + (8 * (k + 1))
     | Array_place k -> globals_at - headers + Hashtbl.find array_starts k
     | Element_place { array; displacement } -> locate (Array_place array) + header_bytes + displacement
   in

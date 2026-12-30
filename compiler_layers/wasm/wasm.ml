@@ -6,7 +6,7 @@ type width = One | Four | Eight
 type room = { width : width; slots : int }
 type routine = Digits of (Vocabulary.signedness * channel) | Trap of Vocabulary.trap | Array_push of width | F64_text | Print_f64 of channel
 type func = Host of import | Own of routine | Kava of int
-type global = Depth | Global of int
+type global = Depth | Heap_used | Global of int
 
 type read = Local of int | Bits of Int64.t | Array_at of int
 type elements_at = Elements_local of int | Behind_header_local of int | Inline_elements of int
@@ -465,6 +465,10 @@ let trap_routine trap =
   }
 
 
+let charged bytes =
+  [ Global_get Heap_used; I64_const (Int64.of_int bytes); I64_add; Global_set Heap_used;
+    Global_get Heap_used; I64_const (Int64.of_int Vocabulary.heap_budget_bytes); I64_gt_u; when_true [ Call (Own (Trap Vocabulary.Out_of_memory)) ] ]
+
 let push_routine w =
   let element_bytes = width_bytes w in
   let value = 0 in
@@ -475,7 +479,7 @@ let push_routine w =
   let grown = 6 in
   let block = 7 in
   let k = 8 in
-  let out_of_memory = [ Call (Own (Trap Vocabulary.Out_of_memory)) ] in
+  let out_of_memory = [ Call (Own (Trap Vocabulary.Machine_out_of_memory)) ] in
   let grow =
     [ Local_get capacity; I64_const (Int64.of_int (2 * element_bytes)); I64_mul;
       I64_const (Int64.pred page_bytes); I64_add; I64_const page_bytes; I64_div_u; Local_set pages;
@@ -489,7 +493,8 @@ let push_routine w =
     locals = [ I32; I64; I64; I64; I32; I64; I64 ];
     ending = Falls_off;
     code =
-      [ Local_get 1; I32_wrap_i64; Local_set header;
+      charged element_bytes
+      @ [ Local_get 1; I32_wrap_i64; Local_set header;
         Local_get header; I64_load length_at; Local_set length;
         Local_get header; I64_load capacity_at; Local_set capacity;
         Local_get length; Local_get capacity; I64_eq; when_true grow;
@@ -723,7 +728,8 @@ let top f = function
       let place = [ Array_reference (Lower.Array_global.index global); I32_wrap_i64 ] in
       let { width = w; slots } = room_of global items in
       let length = List.length items in
-      place @ [ I64_const (Int64.of_int length); I64_store length_at ]
+      charged (Vocabulary.element_bytes (Vocabulary.Some_scalar (Lower.Array_global.scalar global)) * length)
+      @ place @ [ I64_const (Int64.of_int length); I64_store length_at ]
       @ place @ [ I64_const (Int64.of_int slots); I64_store capacity_at ]
       @ place @ [ Array_reference (Lower.Array_global.index global); I64_const (Int64.of_int header_bytes); I64_add; I64_store elements_at ]
       @ List.concat
@@ -771,7 +777,7 @@ type defined = Start | Routine of routine | Kava_function of int
 type signature = Fd_write_type | Proc_exit_type | I64s of { taking : int; giving : int } | Text_end_type
 
 let imports = [ Fd_write; Proc_exit ]
-let global_index = function Depth -> 0 | Global k -> 1 + k
+let global_index = function Depth -> 0 | Heap_used -> 1 | Global k -> 2 + k
 
 let shape = function
   | Fd_write_type -> ([ I32; I32; I32; I32 ], [ I32 ])
@@ -1141,8 +1147,8 @@ let encode { main; globals; arrays; functions; digit_routines; trap_routines; pu
       Buffer.add_char b '\x00';
       unsigned b ((memory_end + 65535) / 65536));
   section out 6 (fun b ->
-      vector b (Depth :: List.init globals (fun k -> Global k)) (fun b g ->
-          let kind, zero = match g with Depth -> (I32, I32_const 0l) | Global _ -> (I64, I64_const 0L) in
+      vector b (Depth :: Heap_used :: List.init globals (fun k -> Global k)) (fun b g ->
+          let kind, zero = match g with Depth -> (I32, I32_const 0l) | Heap_used | Global _ -> (I64, I64_const 0L) in
           Buffer.add_char b (valtype kind);
           Buffer.add_char b '\x01';
           instr array_at scratch_at text_at index outside b zero;

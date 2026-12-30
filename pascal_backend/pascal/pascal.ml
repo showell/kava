@@ -23,7 +23,7 @@ type statement =
   | Draw_line of { x1 : value; y1 : value; x2 : value; y2 : value }
   | Fail_unless of { at : Vocabulary.position; condition : condition }
   | Run of { func : int; arguments : value list }
-  | Make_array of { global : int; elements : value list }
+  | Make_array of { global : int; kind : int; elements : value list }
   | Assign_index of { reference : value; index : value; value : value }
   | Push of { reference : value; value : value }
   | Give of value
@@ -43,6 +43,13 @@ type program = {
 }
 
 type temporaries = { mutable next : int }
+
+let array_kind (Vocabulary.Some_scalar scalar) =
+  match scalar with
+  | Vocabulary.Integer_scalar Vocabulary.U8 -> 1
+  | Vocabulary.Integer_scalar Vocabulary.U32 -> 4
+  | Vocabulary.Integer_scalar Vocabulary.I32 -> -4
+  | Vocabulary.Integer_scalar (Vocabulary.U64 | Vocabulary.I64) | Vocabulary.F64_scalar -> 8
 
 let temporary counter =
   let k = counter.next in
@@ -233,7 +240,7 @@ let top counter = function
   | Check.Set_global { global; init } -> assigned counter (Global (Check.Global.index global)) init
   | Check.Set_array_global { global; elements } ->
       let before, values = left_to_right (expr counter) elements in
-      before @ [ Make_array { global = Check.Array_global.index global; elements = values } ]
+      before @ [ Make_array { global = Check.Array_global.index global; kind = array_kind (Vocabulary.Some_scalar (Check.held_scalar (Check.Global_held global))); elements = values } ]
   | Check.Statement s -> statement counter Vocabulary.never s
 
 let kava_function f =
@@ -381,10 +388,10 @@ let rec statement_lines indent s =
       @ print "Print_f64" x1 @ between @ print "Print_f64" y1 @ between @ print "Print_f64" x2 @ between
       @ print "Print_f64_newline" y2
   | Run { func; arguments } -> line (call (func_name func) (List.map value_text arguments) ^ ";")
-  | Make_array { global; elements } ->
+  | Make_array { global; kind; elements } ->
       line
         (call "Make_array"
-           ([ string_of_int global; "[" ^ String.concat ", " (List.map value_text elements) ^ "]" ] @ trap_arguments Vocabulary.Out_of_memory)
+           ([ string_of_int global; string_of_int kind; "[" ^ String.concat ", " (List.map value_text elements) ^ "]" ] @ trap_arguments Vocabulary.Out_of_memory)
         ^ ";")
   | Assign_index { reference; index; value } ->
       line (call "Assign_index" ([ value_text reference; value_text index; value_text value ] @ trap_arguments Vocabulary.Index_out_of_bounds) ^ ";")
@@ -419,7 +426,7 @@ let encode { globals; functions; main_locals; main_temporaries; arrays; main } =
     @ List.concat_map definition functions
     @ declarations (names "l" 0 main_locals @ names "t" 0 main_temporaries)
     @ [ "begin";
-        "  " ^ call "Size_array_table" [ string_of_int arrays ] ^ ";";
+        "  " ^ call "Size_array_table" ([ string_of_int arrays; string_of_int Vocabulary.heap_budget_bytes ] @ trap_arguments Vocabulary.Machine_out_of_memory) ^ ";";
         "  " ^ call "Size_f64_limbs" [ string_of_int Vocabulary.limbs_of_any_f64 ] ^ ";" ]
     @ List.concat_map (statement_lines "  ") main
     @ [ "end."; "" ])

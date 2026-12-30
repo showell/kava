@@ -27,9 +27,9 @@ procedure Print_signed(value: Int64);
 procedure Print_signed_newline(value: Int64);
 procedure Print_unsigned(value: Int64);
 procedure Print_unsigned_newline(value: Int64);
-procedure Size_array_table(count: Int64);
+procedure Size_array_table(count, budget: Int64; const machine_text: AnsiString; machine_status: LongInt);
 procedure Size_f64_limbs(count: Int64);
-procedure Make_array(reference: Int64; const items: array of Int64; const text: AnsiString; status: LongInt);
+procedure Make_array(reference, kind: Int64; const items: array of Int64; const text: AnsiString; status: LongInt);
 function Index(reference, at: Int64; const text: AnsiString; status: LongInt): Int64;
 procedure Assign_index(reference, at, value: Int64; const text: AnsiString; status: LongInt);
 procedure Push(reference, value: Int64; const text: AnsiString; status: LongInt);
@@ -68,14 +68,20 @@ implementation
 
 type
   Int64s = array of Int64;
+  Bytes = array of Byte;
   Elements = record
     length: Int64;
-    items: Int64s;
+    kind: Int64;
+    items: Bytes;
   end;
 
 var
   depth: Int64;
   arrays: array of Elements;
+  heap_used: Int64;
+  heap_budget: Int64;
+  refused_text: AnsiString;
+  refused_status: LongInt;
   limbs: array of LongInt;
   growing: Boolean;
   growing_text: AnsiString;
@@ -115,7 +121,7 @@ begin
   Diagnostic_end(status);
 end;
 
-procedure Grow(var items: Int64s; count: Int64; const text: AnsiString; status: LongInt);
+procedure Grow(var items: Bytes; count: Int64; const text: AnsiString; status: LongInt);
 begin
   growing_text := text;
   growing_status := status;
@@ -256,9 +262,45 @@ begin
   WriteLn(Output, QWord(value));
 end;
 
-procedure Size_array_table(count: Int64);
+procedure Size_array_table(count, budget: Int64; const machine_text: AnsiString; machine_status: LongInt);
 begin
   SetLength(arrays, count);
+  heap_used := 0;
+  heap_budget := budget;
+  refused_text := machine_text;
+  refused_status := machine_status;
+end;
+
+function Element_bytes(kind: Int64): Int64;
+begin
+  if kind < 0 then Result := -kind else Result := kind;
+end;
+
+procedure Charge(bytes: Int64; const text: AnsiString; status: LongInt);
+begin
+  if heap_used + bytes > heap_budget then Trap(text, status);
+  heap_used := heap_used + bytes;
+end;
+
+function Loaded(const held: Elements; at: Int64): Int64;
+begin
+  case held.kind of
+    1: Result := held.items[at];
+    4: Result := Int64(PLongWord(@held.items[4 * at])^);
+    -4: Result := Int64(PLongInt(@held.items[4 * at])^);
+  else
+    Result := PInt64(@held.items[8 * at])^;
+  end;
+end;
+
+procedure Stored(var held: Elements; at, value: Int64);
+begin
+  case held.kind of
+    1: held.items[at] := Byte(value and 255);
+    4, -4: PLongWord(@held.items[4 * at])^ := LongWord(value and $FFFFFFFF);
+  else
+    PInt64(@held.items[8 * at])^ := value;
+  end;
 end;
 
 procedure Size_f64_limbs(count: Int64);
@@ -266,14 +308,16 @@ begin
   SetLength(limbs, count);
 end;
 
-procedure Make_array(reference: Int64; const items: array of Int64; const text: AnsiString; status: LongInt);
+procedure Make_array(reference, kind: Int64; const items: array of Int64; const text: AnsiString; status: LongInt);
 var
   k: Int64;
 begin
-  if System.Length(items) > capacity then Trap(text, status);
+  Charge(Element_bytes(kind) * System.Length(items), text, status);
+  if System.Length(items) > capacity then Trap(refused_text, refused_status);
   arrays[reference].length := System.Length(items);
-  Grow(arrays[reference].items, System.Length(items), text, status);
-  for k := 0 to System.Length(items) - 1 do arrays[reference].items[k] := items[k];
+  arrays[reference].kind := kind;
+  Grow(arrays[reference].items, Element_bytes(kind) * System.Length(items), refused_text, refused_status);
+  for k := 0 to System.Length(items) - 1 do Stored(arrays[reference], k, items[k]);
 end;
 
 procedure Within(reference, at: Int64; const text: AnsiString; status: LongInt);
@@ -284,26 +328,28 @@ end;
 function Index(reference, at: Int64; const text: AnsiString; status: LongInt): Int64;
 begin
   Within(reference, at, text, status);
-  Result := arrays[reference].items[at];
+  Result := Loaded(arrays[reference], at);
 end;
 
 procedure Assign_index(reference, at, value: Int64; const text: AnsiString; status: LongInt);
 begin
   Within(reference, at, text, status);
-  arrays[reference].items[at] := value;
+  Stored(arrays[reference], at, value);
 end;
 
 procedure Push(reference, value: Int64; const text: AnsiString; status: LongInt);
 var
-  held: Int64;
+  held, width: Int64;
 begin
-  held := System.Length(arrays[reference].items);
+  width := Element_bytes(arrays[reference].kind);
+  Charge(width, text, status);
+  held := System.Length(arrays[reference].items) div width;
   if arrays[reference].length = held then begin
-    if held > capacity div 2 then Trap(text, status);
-    if held = 0 then Grow(arrays[reference].items, 1, text, status)
-    else Grow(arrays[reference].items, 2 * held, text, status);
+    if held > capacity div 2 then Trap(refused_text, refused_status);
+    if held = 0 then Grow(arrays[reference].items, width, refused_text, refused_status)
+    else Grow(arrays[reference].items, 2 * held * width, refused_text, refused_status);
   end;
-  arrays[reference].items[arrays[reference].length] := value;
+  Stored(arrays[reference], arrays[reference].length, value);
   Inc(arrays[reference].length);
 end;
 
