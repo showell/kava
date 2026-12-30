@@ -25,8 +25,8 @@
 --                       combined; at most 20000 lines kept), and reduced.kava
 --                       with its outcomes, the smallest program a deletion
 --                       loop found that still disagrees; none when a target
---                       ran past 10 s, since each trial would wait it out
---                       and read its runaway output again
+--                       ran away (past 10 s, or printed past what is kept),
+--                       since each trial would read its runaway output again
 --   refused_<k>.kava    a program kava refused, beside its .refused message:
 --                       a bug in this generator, or in kava's checker
 --   compile_failure_<k>/ a program a target failed to compile, or that the
@@ -708,7 +708,7 @@ function case_run(dir)
   outcomes.agree = true
   outcomes.all_stopped = true
   outcomes.ran_out = true
-  outcomes.past_the_clock = false
+  outcomes.runaway = false
   for pair in runs do
     local r = pair[2]
     local code = "none"
@@ -716,9 +716,10 @@ function case_run(dir)
     outcomes[pair[1]] = "exit " .. code .. " (" .. r.ended .. ")\n" .. r.out
     if outcomes[pair[1]] ~= outcomes.vm then outcomes.agree = false end
     if r.ended == "exit" or r.ended ~= vm.ended then outcomes.all_stopped = false end
+    local past_what_is_kept = find(r.out, " lines left out ") ~= nil or ends_with(r.out, CUT_LINE_END)
     local ran_out = r.ended ~= "exit" or ends_with(r.out, OUT_OF_MEMORY) or find(r.out, " lines left out ") ~= nil or (r.code ~= 0 and ends_with(r.out, CUT_LINE_END))
     if not ran_out then outcomes.ran_out = false end
-    if r.ended == "timeout" then outcomes.past_the_clock = true end
+    if r.ended == "timeout" or past_what_is_kept then outcomes.runaway = true end
   end
   outcomes.ended = vm.ended
   if has_key(vm, "code") then outcomes.code = vm.code end
@@ -885,8 +886,8 @@ for k = 1, COUNT do
   elseif judged.kind == "disagreed" then
     local dir = OUT .. "/disagreement_" .. k
     case_save(dir, "program.", program, judged.texts)
-    if judged.texts.past_the_clock then
-      push(reduced, dir .. "/program.kava (not reduced: a target ran past " .. RUN_TIMEOUT_MS // 1000 .. " s, so each trial would wait it out and read its runaway output again)")
+    if judged.texts.runaway then
+      push(reduced, dir .. "/program.kava (not reduced: a target ran away, past " .. RUN_TIMEOUT_MS // 1000 .. " s or past what is kept, so each trial would read its runaway output again)")
     else
       local r = reduce(program, OUT .. "/reduce")
       local again = case_judge(r.lines, OUT .. "/reduce")
