@@ -613,3 +613,85 @@ went in.
    comparison.
 3. The guard copy question for Steve.
 4. Root 18's format table, then the smaller shapes.
+
+## Layer 4: wasm
+
+The census: five guard arms, seven partials (six in encode), 34 bare
+fields and three `int_key` tables (frame.reads, pointers and variables).
+
+### 20. A message is identified by its text, and the set of texts is a second walk
+
+- **Where:** wasm.ml:131-136. message_offset finds a text's offset by
+  comparing strings along the module's messages, and fails at compile time
+  ("wasm: a text the module's messages never list") when none matches. The
+  messages are Check.texts (check.ml:387-419), a walk of the whole checked
+  program that collects every text an emission might write: each trap's,
+  each Expect's pieces, and a drawn line's start and separator. Lower
+  passes the list through (lower.ml:727). write_text (wasm.ml:254-257)
+  looks each text up as it emits it.
+- **Allows:** an emission writing a text the walk didn't list, which fails
+  only when that program is compiled. The two lists of "what texts a
+  program writes" (the walk, and the emitters) agree by hand.
+- **Symptoms:** the guard arm over `string list`. The q495 seed's x86 twin:
+  strings as identity (Lea_message, place.Message, looked up by text at
+  x86.ml:2082; to read in x86's layer).
+- **Should be:** texts interned where they are emitted, a builder that
+  gives each new text its offset as it is first used, or a message type
+  (a trap's, an Expect's piece, a line's start) whose offsets are a total
+  function. Either deletes the walk's job of predicting the emitters.
+- **The fix deletes:** check's message walk (or its use here), and the
+  failwith.
+- **Depends on:** nothing.
+- **Bytes:** none if the order of texts stays the walk's; else every
+  module's data section moves.
+
+### 21. The module's function space is lists searched by equality
+
+- **Where:** wasm.ml:113-124 and 1065-1098. wasm_module keeps each routine
+  family as an assoc list keyed by a finite type: digit_routines by
+  signedness and channel, trap_routines by trap, push_routines by width,
+  print_routines by channel; functions by Lower.Func.index. encode lists
+  them in `defined`, finds each one's index with position (781-786,
+  failwith "an index of something the module never lists"), and its body
+  with List.assoc (1087-1092).
+- **Symptoms:** the census's six partials in encode and defined_signature's
+  one (List.assoc i functions, 778); `List.nth places k` for an array's
+  place (1067); position's failwith.
+- **Today:** none can fail. Each family lists every key of its type (every
+  channel, trap and width), so the lookups are total in fact. Every
+  routine is emitted whether a program uses it or not.
+- **Should be:** total functions over the finite types, a body for each
+  routine and an index computed from the type (each family's offset plus
+  the key's position in its enumeration), so no lookup can miss.
+- **The fix deletes:** the six List.assoc, List.nth and position's failwith.
+- **Bytes:** none.
+
+### 22. Smaller shapes in wasm
+
+- **The frame's tables are keyed by Lower's ints** (487-494): reads,
+  pointers and variables, with read's "a value read before it is defined"
+  (525) and pointer's "an elements pointer read before it is defined" (531),
+  two census guard arms. Lower defines each value before its uses by
+  emitting it there, so they guard Lower's order; layer 1's root 1 and
+  layer 2's root 14 type the keys. Value, Header and Bounded share one
+  table because they share Lower's one temporaries counter.
+- **Bounded is aliased** to the integer it bounds (619, 622, 675): layer 2's
+  root 12.
+- **constant_given** is asked again here (595): layer 2's root 16.
+- **Trap targets are found by a second walk:** with_trap_blocks (1025-1043)
+  finds the traps a body uses with traps_in (793-810, every instruction
+  listed), opens a block for each, and Trap_if then looks its depth up in
+  scope.traps, failing "a trap its function's blocks never opened" (1001)
+  if the walk missed one. It can't miss today: Element_address and
+  Copy_elements, expanded at encode time, hold no Trap_if. Should be: the
+  blocks carried down as encode descends, or the Trap_if's target fixed
+  when the body is assembled.
+- **instr mixes wasm's instructions with two of kava's macros,**
+  Element_address and Copy_elements (104-105), expanded at encode
+  (828-842). One type for two levels; every walk over instr must list
+  both.
+- **Locals are ints, their types a separate list** (declared, 491, and
+  local, 506-510). A Local_get of an i32 local where an i64 is wanted is
+  caught only by wasm's validator. Taste: wasm itself checks it.
+- **kava_function.giving is an int of 0 or 1** (109, 700, 704), as the VM's
+  leaves flag is.
