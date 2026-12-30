@@ -618,6 +618,43 @@ went in.
 
 The census: five guard arms, seven partials (six in encode), 34 bare
 fields and three `int_key` tables (frame.reads, pointers and variables).
+A cold review (12-30) found roots 23 and 24, checked every overflow
+sequence in binary (144-184), the memory layout and the f64 scratch
+sizes, and found no wasm emitted wrongly. Each claim was read in the
+code before it went in.
+
+### 23. A valued function's end is valid wasm only because every function checks its depth
+
+- **Where:** wasm.ml:1025-1043, with 691-694 and 700. with_trap_blocks adds
+  `Unreachable` after a body's trap blocks only when the body uses a trap
+  (1043). A valued function whose last statement is an If that returns in
+  both branches leaves an empty stack at its `end`, which wasm accepts only
+  after something like Unreachable. Today every kava function's `enter`
+  holds `Trap_if Call_too_deep`, so its trap list is never empty and the
+  Unreachable is always there.
+- **Allows:** two unrelated facts agreeing by accident. Move or drop the
+  depth check, and every such function stops validating.
+- **Should be:** a valued body's tail follows from its result type, an
+  Unreachable after a body that can't fall off, or Lower guaranteeing a
+  final Return.
+- **Bytes:** byte-identical only if the tail stays where it is for every
+  function; F64_text, which ends in a value and uses no trap, must not
+  gain one.
+
+### 24. An array's room is computed twice, and its place found by position
+
+- **Where:** wasm.ml:729 and 708-714, 1055-1067. Placement reserves
+  `reserved length` slots from Lower.arrays (some_scalar and length), and
+  initialization stores `reserved (List.length items)` as the capacity,
+  the width taken from Array_global.scalar. If either pair disagreed, one
+  array would overwrite the next, with no trap and no validator error.
+  Placement also finds an array's place by `List.nth places k`, so
+  Lower.arrays must be in Array_global.index order, a third convention
+  (Check.main_arrays keeps declaration order, and check numbers arrays in
+  that order, check.ml:1903-1908).
+- **Should be:** one record per array global (scalar, length) keyed by the
+  array, used by placement and initialization alike.
+- **Bytes:** none.
 
 ### 20. A message is identified by its text, and the set of texts is a second walk
 
@@ -630,7 +667,10 @@ fields and three `int_key` tables (frame.reads, pointers and variables).
   passes the list through (lower.ml:727). write_text (wasm.ml:254-257)
   looks each text up as it emits it.
 - **Allows:** an emission writing a text the walk didn't list, which fails
-  only when that program is compiled. The two lists of "what texts a
+  only when that program is compiled. Today none does: the walk lists every
+  trap's text whether a program traps or not (check.ml:408), and each
+  Expect's and drawn line's pieces; lower's guard copy and inlining only
+  duplicate statements check walked. The two lists of "what texts a
   program writes" (the walk, and the emitters) agree by hand.
 - **Symptoms:** the guard arm over `string list`. The q495 seed's x86 twin:
   strings as identity (Lea_message, place.Message, looked up by text at
@@ -658,8 +698,11 @@ fields and three `int_key` tables (frame.reads, pointers and variables).
   one (List.assoc i functions, 778); `List.nth places k` for an array's
   place (1067); position's failwith.
 - **Today:** none can fail. Each family lists every key of its type (every
-  channel, trap and width), so the lookups are total in fact. Every
-  routine is emitted whether a program uses it or not.
+  channel, trap and width), so the lookups are total in fact; every
+  routine is emitted whether a program uses it or not. `Kava i` (778, 1092)
+  is total for another reason: Func.index is an open int, and the lookup
+  holds only because every function a call names survives in Lower's list
+  (check's numbering keeps the reached ones).
 - **Should be:** total functions over the finite types, a body for each
   routine and an index computed from the type (each family's offset plus
   the key's position in its enumeration), so no lookup can miss.
@@ -677,6 +720,14 @@ fields and three `int_key` tables (frame.reads, pointers and variables).
   table because they share Lower's one temporaries counter.
 - **Bounded is aliased** to the integer it bounds (619, 622, 675): layer 2's
   root 12.
+- **One read type for values and headers** (11): Element_address's index is
+  a read, so its match must list Array_at, a header, as an index (832-835).
+  The shared reads table's consequence; a value read with no Array_at and
+  a header read with no Bits would split it.
+- **The routines number their locals by hand:** f64_text's sixteen (305-306,
+  declared at 416; each checked against its type, all right) and the
+  others never go through `local`. The validator catches a wrong type, not
+  two names given one number.
 - **constant_given** is asked again here (595): layer 2's root 16.
 - **Trap targets are found by a second walk:** with_trap_blocks (1025-1043)
   finds the traps a body uses with traps_in (793-810, every instruction
@@ -695,3 +746,17 @@ fields and three `int_key` tables (frame.reads, pointers and variables).
   caught only by wasm's validator. Taste: wasm itself checks it.
 - **kava_function.giving is an int of 0 or 1** (109, 700, 704), as the VM's
   leaves flag is.
+
+### Layer 4's ranking
+
+1. Root 23: the only one a plausible change (moving the depth check)
+   breaks, failing validation of correct programs.
+2. Root 24: a disagreement would corrupt memory silently.
+3. Root 20, the messages, and root 21, the function space.
+4. Root 22's smaller shapes.
+
+Tools the review named: a mutation that deletes enter's depth check and
+validates every module (root 23); and differential testing at each
+integer type's edge values (least, largest, -1, 0) across the VM, wasm and
+x86, which would settle every overflow arm mechanically rather than by
+reading.
