@@ -982,8 +982,13 @@ and array_argument : type k. (string * bound) list -> k scalar -> Parse.expr -> 
     Ok (Choose_held { condition; chosen; otherwise })
   in
   let scalar () =
-    let found = match expr_type scope e with Typed found -> found | Literal | Not_scalar -> Some_scalar i64_scalar in
-    Error (Scalar_where_array { at = expr_at e; found })
+    let where found = Error (Scalar_where_array { at = expr_at e; found }) in
+    match expr_type scope e with
+    | Typed found -> where found
+    | Literal -> where (Some_scalar i64_scalar)
+    | Not_scalar ->
+        let* _ = expr scope i64_scalar e in
+        where (Some_scalar i64_scalar)
   in
   match e with
   | Parse.Choose { condition; chosen; otherwise } -> chosen_held condition chosen otherwise

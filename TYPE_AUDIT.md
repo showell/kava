@@ -163,9 +163,12 @@ went in.
   option`, None for two things: a literal with no type of its own, and a
   name or call that is no scalar value (a void call, an array, a
   function, an unbound name).
-- **Symptom:** array_argument's `scalar ()` (976-978) reads None as i64, so
-  a void call passed for an array parameter is refused as "an integer is
-  here where an array is wanted" (confirmed on a program; q515). Every
+- **Symptom:** array_argument's `scalar ()` read None as i64, so a void
+  call passed for an array parameter was refused as "an integer is here
+  where an array is wanted". q515 fixed it (test
+  void_call_for_array_parameter): the walk now says Typed, Literal or
+  Not_scalar, and a Not_scalar argument is checked as a scalar first. The
+  two walks remain, and this root with them. Every
   other consumer runs the second walk after a None and refuses rightly.
   The review traced void calls, arrays and literals through each. It
   also found `to_f64(array)` refused with "where an i64 is wanted",
