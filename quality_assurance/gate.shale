@@ -18,6 +18,11 @@
 -- which holds everything but the frozen code, the code the race is about to
 -- time and freeze.
 --
+-- SPEED_SUSPENDED (below) switches off every speed check: the frozen code and
+-- its bar row, and the JCC erratum's rule on benchmark loops (WORKING.md §6,
+-- "Speed is suspended"). Each run then prints SPEED SUSPENDED, and the frozen
+-- code and the bar describe the commit that suspended them, not today's code.
+--
 -- It holds each mutation in quality_assurance/mutations.shale to its anchor:
 -- its old text is in its file exactly once, and its new text differs. So a
 -- commit that rewrites a line a mutation anchors on updates the mutation too.
@@ -121,6 +126,8 @@ function gate_fail(what)
   fail(WHO .. ": " .. what)
 end
 
+const SPEED_SUSPENDED = true
+if SPEED_SUSPENDED then print("SPEED SUSPENDED: no frozen code, bar row or JCC rule held (WORKING.md §6, \"Speed is suspended\"); correctness is held as ever") end
 const FROZEN = arg("frozen", "held")
 if FROZEN ~= "held" and FROZEN ~= "unheld" then gate_fail("frozen=" .. FROZEN .. ": held, the default, or unheld, a race's own run") end
 const ANCHORS = arg("anchors", "held")
@@ -204,7 +211,7 @@ for stem in programs do
     local name = re_find(stem, "[^/]+$").text
     if not has_key(FULL_RACES, name) then gate_fail(stem .. ".kava is a benchmark with no race: benchmark_tools/contestants.shale's FULL_RACES names each one's") end
     for t in {"wasm", "x86"} do
-      if FROZEN == "held" and not has_key(have, stem .. "." .. t .. ".code") then
+      if FROZEN == "held" and not SPEED_SUSPENDED and not has_key(have, stem .. "." .. t .. ".code") then
         gate_fail(stem .. ".kava is a benchmark with no ." .. t .. ".code: shale " .. FULL_RACES[name].script .. " writes it")
       end
     end
@@ -355,10 +362,10 @@ function jumps_on_32_byte_lines(stem, text, loops_listing)
   return bad
 end
 
--- A benchmark's race-sized code held to its frozen text, unless frozen=unheld.
+-- A benchmark's race-sized code held to its frozen text, unless frozen=unheld or speed is suspended.
 function frozen_held(stem, name, target, text)
   local frozen = stem .. "." .. target .. ".code"
-  if FROZEN == "unheld" then return nil end
+  if FROZEN == "unheld" or SPEED_SUSPENDED then return nil end
   if target == "x86" then
     local full = FULL_RACES[name]
     local figure = race_figure(full.runs)
@@ -429,17 +436,19 @@ for stem in programs do
       frozen_held(stem, name, "wasm", wasm_text(raced .. ".wasm"))
       local x86_listing = x86_text(raced .. ".x86")
       frozen_held(stem, name, "x86", x86_listing)
-      for b in jumps_on_32_byte_lines(stem, x86_listing, kava({"loops", raced .. ".kava"}).out) do push(jumps_on_lines, b) end
+      if not SPEED_SUSPENDED then
+        for b in jumps_on_32_byte_lines(stem, x86_listing, kava({"loops", raced .. ".kava"}).out) do push(jumps_on_lines, b) end
+      end
     end
   end
 end
 ok("every program held to its oracles on vm, wasm, x86 and the playground page, the page's VM code to kava vm's and its Pascal button to kava_pascal's")
-if FROZEN == "held" then ok("each benchmark's wasm and x86, built at its race's size, held to its frozen code, which only its race writes, the x86's sha256 its bar row's") end
+if FROZEN == "held" and not SPEED_SUSPENDED then ok("each benchmark's wasm and x86, built at its race's size, held to its frozen code, which only its race writes, the x86's sha256 its bar row's") end
 if #jumps_on_lines > 0 then
   for b in jumps_on_lines do print("the JCC erratum: " .. b) end
   gate_fail("benchmark loops break the JCC erratum's rule: a jump on a 32-byte line, or a loop kava loops doesn't list or lists wrongly (named above)")
 end
-ok("each benchmark's x86 loops keep their jumps off 32-byte lines (the JCC erratum)")
+if not SPEED_SUSPENDED then ok("each benchmark's x86 loops keep their jumps off 32-byte lines (the JCC erratum)") end
 
 local exercised_argv = {"shale", "quality_assurance/cases_exercised.shale", "kvm=" .. join(vm_codes, ","), "tests=" .. join(tests, ",")}
 local exercised = run(exercised_argv, {timeout_ms = 60000, tail = 40, want = "gate: every refusal, trap, builtin, VM opcode and Lower constructor exercised, in a run with its own arena for OCaml's trees"})

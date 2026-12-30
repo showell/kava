@@ -337,6 +337,20 @@ me").
 
 ## 6. Speed and races
 
+**Speed is suspended** (Steve 12-30: "Let's relax the performance
+requirements for now. Just worry 100% about correctness and improving the
+code for the short term."; "Suspend the JCC check too"). The gate's
+SPEED_SUSPENDED switches off the frozen code, its bar row and the JCC
+erratum's rule on benchmark loops, and every gate run prints SPEED SUSPENDED.
+No race runs, and the rules below on races, the bar, frozen code and "a
+refactor changes no byte" wait. Meanwhile a commit says whether its bytes
+change, from same_bytes. The frozen code and benchmark_tools/perf_bar.tsv
+describe commit eee3f10, the last measured, not today's code. Correctness is
+held as ever: every program's oracles on every backend, the differential
+seeds and the mutations (a mutant only frozen code killed now needs an
+oracle). Ending the suspension is q497: race, re-baseline, set the switch
+back, delete this paragraph.
+
 **Performance is tuned from first principles, one layer at a time.** Look at
 the real hot loops first. A backend's choice stays in that backend; a fact
 about the program goes higher, once, for every backend. A clear win on x86
