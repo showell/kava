@@ -1079,51 +1079,65 @@ the code before it went in.
 
 ### The order to fix them in
 
-By q495's rules: a real bug first, then silent failures, then by what a
-fix deletes, upstream first, byte-identical before behaviour changes.
+Steve 12-30 agreed to this order and these tactics ("I agree with the
+essay"). It replaces pass 1's first ranking (a real bug first, then by
+risk and by what a fix deletes), which put a fact before the
+foundation it is written in: 1a then had to leave a same_scalar guard.
 
-1. **q516 (root 19), on its own:** reachable on any compiler bug, it loses
-   the program's output; cheap and barely a type change.
-2. **1a, the frame allocator.**
-3. **A: root 5 with root 23 falling out of it.**
-4. **B: roots 12, 3 and 15, as one design.**
-5. **1b, a function's identity and number.**
-6. **D: roots 2 and 4, as one design.**
-7. **1c, typed maps,** then roots 10, 11 and 14.
-8. **C: roots 24, 20 and 21, in Lower.**
-9. **Roots 32 and 33, then 27,** which rests on 33. Root 32 can be held
-   today by a one-line gate (the routines use only rax, rcx, rdx, rsi and
-   rdi) if its type fix proves costly. x86's silent fresh register (root
-   31) goes with 1c and 14.
-10. **Roots 25 and 26,** x86's flat code and twice-placed positions.
-11. **Root 17,** the VM's tree decoder; its reference proof is a second,
-    behaviour-changing fix (the .kvm format changes).
-12. **Root 6,** cheap and independent, any time; **root 8** last, after the
-    roots that reshape the walks.
+**The end state.** Each fact is decided once, in the highest layer that
+knows it, and lives in a type there. Lower carries the facts through and
+adds only its own decisions; the backends and the VM read them and guard
+none. What stays in a backend is its own: its layout (Steve's answer
+below) and x86's registers and transfers. Done means no guard arm,
+`invalid_arg` or `List.nth` below check defends a fact decided above it,
+and an id's number is read only where a backend emits it.
+
+**The order, by what each root is written in:**
+
+1. **Root 19 (q516) and 1a, the frame allocator:** done 12-30. 1a left
+   the inliner's same_scalar (deleted by 1b) and two invalid_arg arms in
+   its array lookup (deleted by D and 1b).
+2. **D: roots 2 and 4, as one design.** Every later type is written in
+   `'k scalar`.
+3. **1b, a function's identity and number.** A's witness and the
+   inliner's callees are keyed by it.
+4. **A: root 5, carried through Lower,** with root 23 falling out of it.
+5. **1c, typed maps,** then roots 10, 11 and 14; x86's silent fresh
+   register (root 31) goes with them.
+6. **B: roots 12, 3 and 15, as one design,** a proof finding its loop by
+   a typed Local.
+7. **The backends' own roots:** 32 and 33, then 27 (root 32 can be held
+   by a one-line gate if its type proves costly); 25 and 26; root 17, the
+   VM's tree decoder; and each backend's layout, C (roots 24, 20 and 21),
+   computed once in that backend, after talking with Steve.
+8. **Root 6, then root 8,** after the roots that reshape the walks.
 
 Behaviour changes, each its own commit: root 17's reference proof (.kvm
-bytes), root 30 (possibly x86 bytes, where a cmp sits before a call), and
-q513 (no `sub rsp,0`).
+bytes), root 30 (possibly x86 bytes), q513 and q518.
+
+**Gating a cascade.** One root is one cascade, landed as one series of
+commits. Inside it the per-step check is the OCaml build (exhaustive
+matches, warnings as errors); the gate and same_bytes run once on the
+series' last commit, and the series is pushed together, so main never
+holds half a cascade. A mechanical cascade is committed whole where it
+fits one sitting. One that doesn't gets a named shim at the next layer
+boundary, with its queue item in the same turn, moved down a layer per
+commit and deleted at the bottom. One differential seed, and
+mutations_killed on the layers touched, run after each foundation root
+(D, 1b, A, 1c, B), not per commit.
 
 ### Steve's answers (12-30)
 
 - **Layout (fact C, roots 20, 21 and 24):** "if you mean Layout specifically
   in the sense of laying out bytes, you really do want each layer to do its
   own calculations here. It's not terrible if Lower does this, to be clear,
-  but there is a judgment call here." And on step 8: "Let's talk before you
+  but there is a judgment call here." And on step 8 (layout, in the first ranking): "Let's talk before you
   get here."
 - **Root 7, the words per layer:** "Are the converters actually harming
   anything? We decided to split those for decoupling purposes." (No harm
   found: no bug and no guard traces to them; the cost is the converters
   themselves and parse's lists of keywords.)
 - **Root 18, the VM's guard copy:** "drop".
-
-### Questions for Steve
-
-1. Root 7: may vocabulary move below lex, so each word of the language
-   (`<`, `i64`, a position) has one type?
-2. Root 18: should the VM drop check's guard copy, which buys it nothing,
-   as "the program as written" suggests?
 
 ### What pass 2 should look for
 
