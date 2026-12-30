@@ -1149,6 +1149,75 @@ sorted, since root 23 is wasm's). Lower's id_index and bare_field signs
 are its own numbering (temporaries, variables, constant folding's
 keys): internal, and asked for by nothing below it.
 
+**wasm** (census 12-30: 5 guard arms, 7 partials). Across the spine it
+asks for:
+
+- **A message named by identity, not text** (1 arm, root 20).
+  message_offset searches the messages for the text a Print carries.
+  The offsets stay wasm's (Steve's layout answer); what's asked for is
+  that Lower hand over which message, not its text.
+- **A kava function found by its id** (2 partials, 1b). defined_signature
+  and encode find a function's body with `List.assoc` on Lower's
+  function number.
+- **A valued body that says it can't fall off** (no census sign, root
+  23). The Unreachable after a valued body rests on every function
+  using a trap. It asks Lower's Valued body to say how it ends; that is
+  A's demand, in its small form, at Lower's boundary.
+- Def-before-use (2 arms: read and pointer, Lower's values by their
+  int): the same boundary as Lower's "not bound yet".
+
+The rest is wasm's own: its module's function space searched by
+position and `List.assoc` over routine lists (root 21, 4 partials and
+1 arm), an
+array's place by `List.nth` (root 24, its layout), and a trap its
+blocks never opened (1 arm).
+
+**x86** (census 12-30: 4 guards, 8 guard arms, 15 partials, 5
+bool_match, 1 boundary). Nothing crosses the spine. All of it is x86's
+own: placing spilled and remade operands (roots 27 and 33: 5 arms, 2
+guards, 4 partials and 3 bool_match in placed), the allocation's lookups and the
+scan's Hashtbl.find (4 partials, 2 arms), and encoding its flat code
+(roots 25 and 26: a label ending its block, a short jump out of reach,
+and 7 partials).
+
+**The VM** (census 12-30: 1 guard helper, 25 guard arms). Nothing
+crosses the spine. Twenty-one arms are `stuck` over the stack and 3
+over a call's `leaves`, all facts read already proved (root 17's tree
+decoder); one is an array reference that may be no array (root 17's
+reference proof, a .kvm format change).
+
+**Pascal** (census 12-30): no guard, partial or guard arm.
+
+**Check's own analyses** (census 12-30: 2 guard arms, 5 partials). A
+function found by its position: `List.nth` in reached and calls_itself,
+`List.assoc` in the dense renumbering (3 partials, 1b). The inliner's
+array lookup (2 arms, 1a's leftover: 1c and its typed parameters). Two
+`List.combine` partials, both safe: one runs after the argument-count
+refusal, the other pairs two lists made from one. Root 5's four bodies show as copies, not signs: every
+walk's four arms.
+
+### The demand list
+
+Across the spine, by what each root removes:
+
+1. **1c, typed maps:** Lower's five scalar guards and its let-or-const
+   arm, and check's inliner lookup. Asked for by Lower and check.
+2. **1b, a function's identity:** check's three positional lookups,
+   wasm's two, and 1a's same_scalar leftover. Asked for by check and
+   wasm.
+3. **B, a proof that leads to its range:** Lower's proved_at.
+4. **Root 20, a message by identity:** wasm's message_offset.
+5. **A, in its small form:** Lower's Valued body saying how it ends, so
+   wasm's validity stops resting on the depth check. Its full form (one
+   body type in check) is asked for only by check's own copies.
+6. **Def-before-use** (Lower 4, wasm 2) stays a boundary by design; an
+   IR verifier in the gate (q501's list) would hold it.
+
+Inside a backend, by size: the VM's decoder (root 17, 25 arms); x86's
+placement and encoding (roots 27, 33, 25 and 26, about 30 signs);
+wasm's module space (root 21, 5). Asked for by nobody: root 2's
+integer witness.
+
 ### Steve's answers (12-30)
 
 - **Layout (fact C, roots 20, 21 and 24):** "if you mean Layout specifically
