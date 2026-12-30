@@ -858,6 +858,15 @@ went in.
 
 ### 25. Code is a flat list of ops and marks, and its structure is rebuilt by search
 
+- **Partly done 12-30 (CFG steps 2 and 3, seed 1243):** selection builds
+  named basic blocks; forwarding, dropping and the allocator read them, and
+  the flat list is made only for the encoder (shim_flattened). The
+  allocator's intervals come from liveness over the blocks, its loops are
+  the graph's back edges, and forwarding's "a loop's bound" is a back edge's
+  block too: loop_bound, stretched and the tops table (its partial) are
+  gone. Left for steps 5 and 6: labelled's guard and the encoder's own
+  loops_of. New: successors' arm for a jump to a label no block has.
+
 - **Where:** x86.ml:215, `('r, 'x) step = Op of instr | Mark of label`, the
   form of every block from selection to encoding (selected_step and
   machine_step, 220-221).

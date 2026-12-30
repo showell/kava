@@ -77,6 +77,7 @@ type label =
   | Unhalved of int
   | Converted of int
   | Printed of printing
+  | Fallthrough of int
   | Epilogue
 and printing =
   | Finite
@@ -390,14 +391,13 @@ let uses = function
   | Ucomisd (a, c) -> { untouched with float_reads = [ a; c ] }
   | Cqo | Jump _ | Jump_equality _ | Trap_if _ | Call _ | Ret | Syscall | Grow_stack _ | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame -> untouched
 
-let step_uses = function Op i -> uses i | Mark _ -> untouched
 
 let stream_fd = function Stdout -> 1L | Stderr -> 2L
 let stream_of = function Out _ -> Stdout | Diagnostic -> Stderr
 
 type branch = On_condition of condition | On_equality of equality
-type terminator = Falls_into of label | Jumps_to of label | Branches of branch * label | Falls_off
-type ('r, 'x) block = { name : label option; body : ('r, 'x) instr list; ends : terminator }
+type terminator = Falls_into of label | Jumps_to of label | Branches of branch * label | Returns | Falls_off
+type ('r, 'x) block = { name : label; body : ('r, 'x) instr list; ends : terminator }
 type selected_block = (virtual_register, float_virtual) block
 
 let transfer = function
@@ -416,12 +416,12 @@ let transfer = function
 let shim_flattened blocks =
   List.concat_map
     (fun { name; body; ends } ->
-      (match name with Some l -> [ Mark l ] | None -> [])
-      @ ops body
+      Mark name :: ops body
       @
       match ends with
       | Falls_into _ | Falls_off -> []
       | Jumps_to l -> [ Op (Jump (Always, l)) ]
+      | Returns -> [ Op (Jump (Always, Epilogue)) ]
       | Branches (On_condition c, l) -> [ Op (Jump (c, l)) ]
       | Branches (On_equality e, l) -> [ Op (Jump_equality (e, l)) ])
     blocks
@@ -443,7 +443,15 @@ let selection () =
   { next_virtual = 0; next_label = 0; integers = Hashtbl.create 64; floats = Hashtbl.create 16; known = Hashtbl.create 16; blocks = []; name = None; body = [] }
 
 let finish s ends =
-  s.blocks <- { name = s.name; body = List.rev s.body; ends } :: s.blocks;
+  let name =
+    match s.name with
+    | Some l -> l
+    | None ->
+        let k = s.next_label in
+        s.next_label <- k + 1;
+        Fallthrough k
+  in
+  s.blocks <- { name; body = List.rev s.body; ends } :: s.blocks;
   s.name <- None;
   s.body <- []
 
@@ -914,9 +922,9 @@ let top s = function
 let returned_value : type k. selection -> k Lower.Value.t -> unit =
  fun s value ->
   into_rax s value;
-  put s (Jump (Always, Epilogue))
+  finish s Returns
 
-let returned_nothing s () = put s (Jump (Always, Epilogue))
+let returned_nothing s () = finish s Returns
 
 let select f =
   let s = selection () in
@@ -963,15 +971,6 @@ let shape = function
   | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame ->
       Other
 
-type loop_bound = Opens_loop of int | Closes_loop of int | Not_a_loop_bound
-
-let loop_bound = function
-  | Loop_top k -> Opens_loop k
-  | Loop_exit k -> Closes_loop k
-  | Digit_loop | Digit_positive | Positive | Push_room | Copying_elements | Otherwise _ | Joined _ | Divides _ | Divided _ | Passed _ | Held_true _ | Unhalved _ | Converted _
-  | Printed _ | Epilogue ->
-      Not_a_loop_bound
-
 type home = Home_r8 | Home_r9 | Home_r10 | Home_r12 | Home_r13 | Home_r14 | Home_r15
 type float_home = Home_xmm2 | Home_xmm3 | Home_xmm4 | Home_xmm5 | Home_xmm6 | Home_xmm7
 
@@ -1011,28 +1010,29 @@ end
 
 let virtuals_of registers = List.filter_map (function Virtual v -> Some v | Fixed _ -> None) registers
 
-let read_anywhere code =
+let read_anywhere blocks =
   let integers = Hashtbl.create 64 and floats = Hashtbl.create 16 in
   List.iter
-    (fun i ->
-      let { reads; writes = _; float_reads; float_writes = _ } = step_uses i in
-      List.iter (fun v -> Hashtbl.replace integers v ()) (virtuals_of reads);
-      List.iter (fun x -> Hashtbl.replace floats x ()) float_reads)
-    code;
+    (fun { name = _; body; ends = _ } ->
+      List.iter
+        (fun i ->
+          let { reads; writes = _; float_reads; float_writes = _ } = uses i in
+          List.iter (fun v -> Hashtbl.replace integers v ()) (virtuals_of reads);
+          List.iter (fun x -> Hashtbl.replace floats x ()) float_reads)
+        body)
+    blocks;
   (integers, floats)
 
-let unread_dropped code =
-  let integers, floats = read_anywhere code in
+let unread_dropped blocks =
+  let integers, floats = read_anywhere blocks in
   let unread = function Virtual v -> not (Hashtbl.mem integers v) | Fixed _ -> false in
-  List.filter
-    (function
-      | Mark _ -> true
-      | Op i -> (
-          match shape i with
-          | Defines_only r | Integer_move (r, _) -> not (unread r)
-          | Float_move (x, _) -> Hashtbl.mem floats x
-          | Argument_loaded _ | Calls_defined | Other -> true))
-    code
+  let kept i =
+    match shape i with
+    | Defines_only r | Integer_move (r, _) -> not (unread r)
+    | Float_move (x, _) -> Hashtbl.mem floats x
+    | Argument_loaded _ | Calls_defined | Other -> true
+  in
+  List.map (fun { name; body; ends } -> { name; body = List.filter kept body; ends }) blocks
 
 let pool = [ Home_r8; Home_r9; Home_r10; Home_r12; Home_r13; Home_r14; Home_r15 ]
 let float_pool = [ Home_xmm2; Home_xmm3; Home_xmm4; Home_xmm5; Home_xmm6; Home_xmm7 ]
@@ -1050,15 +1050,34 @@ let forwardable = function
   | Defines_only _ | Argument_loaded _ | Calls_defined | Other ->
       None
 
-let step_forwardable = function Op i -> forwardable (shape i) | Mark _ -> None
+let label_index blocks =
+  let index = Hashtbl.create 64 in
+  Array.iteri (fun k { name; body = _; ends = _ } -> Hashtbl.replace index name k) blocks;
+  index
 
-let reads_forwarded code =
-  let code = Array.of_list code in
+let successors index k ends =
+  let at l = match Hashtbl.find_opt index l with Some j -> j | None -> invalid_arg "successors: a jump to a label no block has" in
+  match ends with Falls_into l | Jumps_to l -> [ at l ] | Branches (_, l) -> [ at l; k + 1 ] | Falls_off | Returns -> []
+
+let back_edges blocks =
+  let index = label_index blocks in
+  List.concat
+    (List.mapi (fun k { name = _; body = _; ends } -> List.filter_map (fun j -> if j <= k then Some (j, k) else None) (successors index k ends)) (Array.to_list blocks))
+
+let reads_forwarded blocks =
+  let blocks = Array.of_list blocks in
+  let crossing = Array.make (Array.length blocks + 1) false in
+  List.iter
+    (fun (top, latch) ->
+      crossing.(top) <- true;
+      crossing.(latch + 1) <- true)
+    (back_edges blocks);
+  let code = Array.of_list (List.concat (List.mapi (fun b { name = _; body; ends = _ } -> List.map (fun i -> (b, i)) body) (Array.to_list blocks))) in
   let n = Array.length code in
   let last = Hashtbl.create 64 and written = Hashtbl.create 64 in
   Array.iteri
-    (fun p i ->
-      let { reads; writes; float_reads; float_writes } = step_uses i in
+    (fun p (_, i) ->
+      let { reads; writes; float_reads; float_writes } = uses i in
       List.iter (fun v -> Hashtbl.replace last (Integer_virtual v) p) (virtuals_of (reads @ writes));
       List.iter (fun x -> Hashtbl.replace last (Float_virtual x) p) (float_reads @ float_writes);
       List.iter (fun v -> Hashtbl.replace written (Integer_virtual v) ((match Hashtbl.find_opt written (Integer_virtual v) with Some k -> k | None -> 0) + 1)) (virtuals_of writes);
@@ -1068,18 +1087,19 @@ let reads_forwarded code =
   let clear p q key =
     let ok = ref true in
     for k = p + 1 to q do
-      match code.(k) with
-      | Mark l -> ( match loop_bound l with Opens_loop _ | Closes_loop _ -> ok := false | Not_a_loop_bound -> ())
-      | Op i -> (
-          let { reads = _; writes; float_reads = _; float_writes } = uses i in
-          match key with
-          | Integer_virtual v -> if List.mem (Virtual v) writes then ok := false
-          | Float_virtual x -> if List.mem x float_writes then ok := false)
+      let before, _ = code.(k - 1) and here, i = code.(k) in
+      for b = before + 1 to here do
+        if crossing.(b) then ok := false
+      done;
+      let { reads = _; writes; float_reads = _; float_writes } = uses i in
+      match key with
+      | Integer_virtual v -> if List.mem (Virtual v) writes then ok := false
+      | Float_virtual x -> if List.mem x float_writes then ok := false
     done;
     !ok
   in
   for p = 0 to n - 1 do
-    match step_forwardable code.(p) with
+    match forwardable (shape (snd code.(p))) with
     | Some (Integer_forward (t, variable)) ->
         let temporary = Integer_temporary t in
         let q = Hashtbl.find last (Integer_virtual temporary) in
@@ -1090,7 +1110,8 @@ let reads_forwarded code =
             | (Virtual (Integer_variable _) | Fixed _) as r -> r
           in
           for k = p + 1 to q do
-            code.(k) <- step_mapped renamed Fun.id code.(k)
+            let b, i = code.(k) in
+            code.(k) <- (b, mapped renamed Fun.id i)
           done)
     | Some (Float_forward (t, variable)) ->
         let temporary = Float_temporary t in
@@ -1099,11 +1120,45 @@ let reads_forwarded code =
           dropped.(p) <- true;
           let renamed = function Float_temporary u -> if u = t then variable else Float_temporary u | Float_variable u -> Float_variable u in
           for k = p + 1 to q do
-            code.(k) <- step_mapped Fun.id renamed code.(k)
+            let b, i = code.(k) in
+            code.(k) <- (b, mapped Fun.id renamed i)
           done)
     | None -> ()
   done;
-  List.filteri (fun p _ -> not dropped.(p)) (Array.to_list code)
+  let kept = List.filteri (fun p _ -> not dropped.(p)) (Array.to_list code) in
+  Array.to_list (Array.mapi (fun b { name; body = _; ends } -> { name; body = List.filter_map (fun (c, i) -> if c = b then Some i else None) kept; ends }) blocks)
+
+module Live = Set.Make (struct
+  type t = any_virtual
+
+  let compare = compare
+end)
+
+let live_before i live =
+  let { reads; writes; float_reads; float_writes } = uses i in
+  let live = List.fold_left (fun s v -> Live.remove (Integer_virtual v) s) live (virtuals_of writes) in
+  let live = List.fold_left (fun s x -> Live.remove (Float_virtual x) s) live float_writes in
+  let live = List.fold_left (fun s v -> Live.add (Integer_virtual v) s) live (virtuals_of reads) in
+  List.fold_left (fun s x -> Live.add (Float_virtual x) s) live float_reads
+
+let liveness blocks =
+  let n = Array.length blocks in
+  let index = label_index blocks in
+  let live_in = Array.make n Live.empty and live_out = Array.make n Live.empty in
+  let changed = ref true in
+  while !changed do
+    changed := false;
+    for k = n - 1 downto 0 do
+      let { name = _; body; ends } = blocks.(k) in
+      let out = List.fold_left (fun s j -> Live.union s live_in.(j)) Live.empty (successors index k ends) in
+      let entering = List.fold_right live_before body out in
+      if not (Live.equal out live_out.(k) && Live.equal entering live_in.(k)) then (
+        changed := true;
+        live_out.(k) <- out;
+        live_in.(k) <- entering)
+    done
+  done;
+  (live_in, live_out)
 
 let argument_slot k = Slot (-3 - k)
 
@@ -1113,18 +1168,6 @@ let touched table v p =
   match Hashtbl.find_opt table v with
   | Some { start; finish } -> Hashtbl.replace table v { start = min start p; finish = max finish p }
   | None -> Hashtbl.replace table v { start = p; finish = p }
-
-let rec stretched loops table =
-  let changed = ref false in
-  Hashtbl.filter_map_inplace
-    (fun _ ({ start; finish } as found) ->
-      match List.find_opt (fun (top, exit) -> start < top && finish >= top && finish < exit) loops with
-      | Some (_, exit) ->
-          changed := true;
-          Some { start; finish = exit }
-      | None -> Some found)
-    table;
-  if !changed then stretched loops table
 
 let by_start table = List.sort (fun (a, i) (b, j) -> if i.start <> j.start then compare i.start j.start else compare a b) (Hashtbl.fold (fun v i all -> (v, i) :: all) table [])
 
@@ -1170,43 +1213,58 @@ let scanned pool spilled_anyway weight hint intervals =
     intervals;
   (homes, List.rev !spilled)
 
-let allocate code =
+let allocate blocks =
+  let blocks = Array.of_list blocks in
+  let n = Array.length blocks in
+  let live_in, live_out = liveness blocks in
+  let starts = Array.make n 0 and finishes_at = Array.make n 0 in
+  let positioned = ref [] and next = ref 0 in
+  Array.iteri
+    (fun k { name = _; body; ends = _ } ->
+      starts.(k) <- !next;
+      incr next;
+      List.iter
+        (fun i ->
+          positioned := (!next, i) :: !positioned;
+          incr next)
+        body;
+      finishes_at.(k) <- !next;
+      incr next)
+    blocks;
+  let code = List.rev !positioned in
+  let loops = List.map (fun (top, latch) -> (starts.(top), finishes_at.(latch))) (back_edges blocks) in
   let integers = Hashtbl.create 64 and floats = Hashtbl.create 16 in
-  let tops = Hashtbl.create 8 and loops = ref [] and calls = ref [] in
+  let calls = ref [] in
   let integer_hints = Hashtbl.create 64 and float_hints = Hashtbl.create 16 in
   let written = Hashtbl.create 64 and arguments = Hashtbl.create 8 in
-  List.iteri
-    (fun p step ->
-      (match step with
-      | Mark l -> (
-          match loop_bound l with
-          | Opens_loop k -> Hashtbl.replace tops k p
-          | Closes_loop k -> loops := (Hashtbl.find tops k, p) :: !loops
-          | Not_a_loop_bound -> ())
-      | Op i -> (
-          match shape i with
-          | Calls_defined -> calls := p :: !calls
-          | Integer_move (Virtual d, Virtual s) -> if not (Hashtbl.mem integer_hints d) then Hashtbl.replace integer_hints d s
-          | Float_move (d, s) -> if not (Hashtbl.mem float_hints d) then Hashtbl.replace float_hints d s
-          | Argument_loaded (Virtual v, k) -> Hashtbl.replace arguments v k
-          | Integer_move ((Virtual _ | Fixed _), _) | Argument_loaded (Fixed _, _) | Defines_only _ | Other -> ()));
-      let { reads; writes; float_reads; float_writes } = step_uses step in
+  List.iter
+    (fun (p, i) ->
+      (match shape i with
+      | Calls_defined -> calls := p :: !calls
+      | Integer_move (Virtual d, Virtual s) -> if not (Hashtbl.mem integer_hints d) then Hashtbl.replace integer_hints d s
+      | Float_move (d, s) -> if not (Hashtbl.mem float_hints d) then Hashtbl.replace float_hints d s
+      | Argument_loaded (Virtual v, k) -> Hashtbl.replace arguments v k
+      | Integer_move ((Virtual _ | Fixed _), _) | Argument_loaded (Fixed _, _) | Defines_only _ | Other -> ());
+      let { reads; writes; float_reads; float_writes } = uses i in
       List.iter (fun v -> touched integers v p) (virtuals_of (reads @ writes));
       List.iter (fun x -> touched floats x p) (float_reads @ float_writes);
       List.iter (fun v -> Hashtbl.replace written v ((match Hashtbl.find_opt written v with Some k -> k | None -> 0) + 1)) (virtuals_of writes))
     code;
-  let depth p = List.length (List.filter (fun (top, exit) -> top <= p && p <= exit) !loops) in
+  let live_at positions sets =
+    Array.iteri (fun k live -> Live.iter (function Integer_virtual v -> touched integers v positions.(k) | Float_virtual x -> touched floats x positions.(k)) live) sets
+  in
+  live_at starts live_in;
+  live_at finishes_at live_out;
+  let depth p = List.length (List.filter (fun (top, exit) -> top <= p && p <= exit) loops) in
   let weights = Hashtbl.create 64 in
   let weighed key p = Hashtbl.replace weights key ((match Hashtbl.find_opt weights key with Some w -> w | None -> 0) + (1 lsl (3 * min 6 (depth p)))) in
-  List.iteri
-    (fun p i ->
-      let { reads; writes; float_reads; float_writes } = step_uses i in
+  List.iter
+    (fun (p, i) ->
+      let { reads; writes; float_reads; float_writes } = uses i in
       List.iter (fun v -> weighed (Integer_virtual v) p) (virtuals_of (reads @ writes));
       List.iter (fun x -> weighed (Float_virtual x) p) (float_reads @ float_writes))
     code;
   let weight key = match Hashtbl.find_opt weights key with Some w -> w | None -> 0 in
-  stretched !loops integers;
-  stretched !loops floats;
   let crosses_call { start; finish } = List.exists (fun p -> start < p && p < finish) !calls in
   let integer_weight v = weight (Integer_virtual v) in
   let integer_homes, integer_spilled = scanned pool (fun _ -> false) integer_weight (Hashtbl.find_opt integer_hints) (by_start integers) in
@@ -1275,14 +1333,18 @@ let placed allocation i =
       @ List.filter_map (fun (v, slot, r) -> if List.mem v written_virtuals then Some (Store (slot, r)) else None) spills
       @ List.filter_map (fun (x, slot, r) -> if List.mem x float_writes then Some (Store_xmm (slot, r)) else None) float_spills
 
-let assigned allocation code = List.concat_map (function Op i -> ops (placed allocation i) | Mark l -> [ Mark l ]) code
+let assigned allocation blocks = List.map (fun { name; body; ends } -> { name; body = List.concat_map (placed allocation) body; ends }) blocks
 
-let saved_registers allocation code =
-  let used = List.concat_map (fun i -> let { reads; writes; float_reads = _; float_writes = _ } = step_uses i in virtuals_of (reads @ writes)) code in
+let saved_registers allocation blocks =
+  let used =
+    List.concat_map
+      (fun { name = _; body; ends = _ } -> List.concat_map (fun i -> let { reads; writes; float_reads = _; float_writes = _ } = uses i in virtuals_of (reads @ writes)) body)
+      blocks
+  in
   List.filter (fun home -> List.exists (fun v -> Allocation.integer allocation v = In_register home) used) pool
 
 let kava_function f =
-  let code = unread_dropped (reads_forwarded (shim_flattened (select f))) in
+  let code = unread_dropped (reads_forwarded (select f)) in
   let allocation = allocate code in
   let frame = Allocation.frame allocation in
   let saved = List.mapi (fun j home -> (Slot (frame + j), home)) (saved_registers allocation code) in
@@ -1290,7 +1352,7 @@ let kava_function f =
     ([ Enter_frame (Stack_bytes.of_int (8 * (frame + List.length saved))) ]
     @ List.map (fun (s, home) -> Store (s, home_reg home)) saved
     @ [ Inc Rbx; Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater, Vocabulary.Call_too_deep) ])
-  @ assigned allocation code
+  @ shim_flattened (assigned allocation code)
   @ marking Epilogue ([ Dec Rbx ] @ List.map (fun (s, home) -> Load (home_reg home, s)) saved @ [ Leave_frame; Ret ])
 
 let function_index = function Lower.Valued { id; parameters = _; body = _ } -> Lower.Func.index id | Lower.Void { id; parameters = _; body = _ } -> Lower.Func.index id
@@ -1452,11 +1514,11 @@ let outputs =
 let channels = List.concat_map (fun channel -> List.map (fun signedness -> (signedness, channel)) Vocabulary.signednesses) outputs
 
 let assembled { Lower.functions; main; globals; arrays } =
-  let code = unread_dropped (reads_forwarded (shim_flattened (select_main main))) in
+  let code = unread_dropped (reads_forwarded (select_main main)) in
   let allocation = allocate code in
   {
     blocks =
-      [ (Main, ops [ Enter_main_frame (Stack_bytes.of_int (8 * Allocation.frame allocation)); Zero Rbx ] @ assigned allocation code @ Routine_code.machine (ops (Routine_code.exit_with 0))) ]
+      [ (Main, ops [ Enter_main_frame (Stack_bytes.of_int (8 * Allocation.frame allocation)); Zero Rbx ] @ shim_flattened (assigned allocation code) @ Routine_code.machine (ops (Routine_code.exit_with 0))) ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), Routine_code.machine (Routine_code.digits c))) channels
       @ List.map (fun t -> (Entry (Routine (Trap t)), Routine_code.machine (Routine_code.trap_routine t))) Vocabulary.traps
       @ List.map (fun w -> (Entry (Routine (Array_push w)), Routine_code.machine (Routine_code.push_routine w))) widths
