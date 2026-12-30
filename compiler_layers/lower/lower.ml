@@ -307,7 +307,7 @@ module Array_parameters =
     (Header)
 type hoisted = Hoisted : 'k Check.held * 'k Elements.t -> hoisted
 type proved_pair = Proved_pair : 'k Check.held * Bounded.t -> proved_pair
-type proving = { counter_slot : int; mutable pairs : proved_pair list }
+type proving = { counter : integer_valued Check.Local.t; mutable pairs : proved_pair list }
 
 type operand_key = Temporary of int | Known_value of value
 
@@ -393,7 +393,6 @@ let reused : type k. env -> k operator -> k Value.t -> operand_key -> (unit -> k
           value)
 
 let computes defs = List.rev_map (fun d -> Compute d) !defs
-let local_slot local = Check.Frame_slot.index (Check.Local.frame_slot local)
 let global_of global = Global.make (Check.Global.index global) (Check.Global.scalar global)
 let array_global_of global = Array_global.make (Check.Array_global.index global) (Check.held_scalar (Check.Global_held global))
 let func_of env func = Func.make (Check.Inlined.number env.inlined func) (Check.Func.gives func)
@@ -436,8 +435,8 @@ let checked_element : type k. env -> defs -> k Check.held -> integer_valued Valu
 
 let proved_at env proof =
   let held = Check.Proof.held proof in
-  let slot = local_slot (Check.Proof.counter proof) in
-  match List.find_opt (fun proving -> proving.counter_slot = slot) env.ranges with
+  let counter = Check.Proof.counter proof in
+  match List.find_opt (fun proving -> Option.is_some (Check.Local.same proving.counter counter)) env.ranges with
   | None -> invalid_arg "Lower: a proof outside its range"
   | Some proving -> (
       match List.find_map (fun (Proved_pair (found, at)) -> if Check.same_array (Check.Some_held found) (Check.Some_held held) then Some at else None) proving.pairs with
@@ -680,7 +679,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
       let env = { env with hoisted } in
       let range body =
         let value = Value.make (fresh env.numbering) (Value.scalar lo) in
-        let proving = { counter_slot = local_slot counter; pairs = [] } in
+        let proving = { counter; pairs = [] } in
         let inner = nested { env with consts = Consts.add counter value env.consts; ranges = proving :: env.ranges } in
         let body = looped_block inner returned body in
         let proved = List.rev_map (fun (Proved_pair (_, at)) -> at) proving.pairs in
