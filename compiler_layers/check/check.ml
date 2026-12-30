@@ -2198,9 +2198,13 @@ type returned = Returns_value : 'k expr -> returned | Returns_nothing
 type callee = { statements : nothing statement list; returned : returned }
 type inlining = { callees : (int * callee) list }
 
+let with_result_stored parameter_count statements gives =
+  let result = Local.make (parameter_count + binds statements) (expr_scalar gives) Const in
+  (statements @ [ Bind (Store { local = result; init = gives }) ], result)
+
 let callee_body parameter_count { statements; returned } =
   match returned with
-  | Returns_value gives -> statements @ [ Bind (Store { local = Local.make (parameter_count + binds statements) (expr_scalar gives) Const; init = gives }) ]
+  | Returns_value gives -> fst (with_result_stored parameter_count statements gives)
   | Returns_nothing -> statements
 
 type 'a found =
@@ -2208,9 +2212,8 @@ type 'a found =
   | Blocked
   | Calls : {
       statements : nothing statement list;
-      gives : 'j expr;
+      gives : 'k expr;
       arguments : argument list;
-      scalar : 'k scalar;
       rebuilt : 'k operand -> 'a;
     }
       -> 'a found
@@ -2220,7 +2223,7 @@ let found_map : type a b. (a -> b) -> a found -> b found =
  fun rebuild -> function
   | Clear -> Clear
   | Blocked -> Blocked
-  | Calls { statements; gives; arguments; scalar; rebuilt } -> Calls { statements; gives; arguments; scalar; rebuilt = (fun o -> rebuild (rebuilt o)) }
+  | Calls { statements; gives; arguments; rebuilt } -> Calls { statements; gives; arguments; rebuilt = (fun o -> rebuild (rebuilt o)) }
   | Runs { callee; arguments } -> Runs { callee; arguments }
 
 let first_found searches =
@@ -2242,11 +2245,13 @@ module Walk_statement_to_find_the_call_it_does_first = struct
     | Constant _ | F64_constant _ | Read _ | Read_global _ -> Clear
     | Index_proved _ | Length _ | Chosen _ -> Blocked
     | Call { func; arguments } -> (
+        let not_inlined () = clear_as_blocked (found_map (fun arguments -> Call { func; arguments }) (argument_list inlining arguments)) in
         match List.assoc_opt (Func.index func) inlining.callees with
-        | Some { statements; returned = Returns_value gives } when arrays_held arguments ->
-            Calls { statements; gives; arguments; scalar = Func.gives func; rebuilt = (fun o -> o) }
-        | Some { statements = _; returned = Returns_value _ | Returns_nothing } | None ->
-            clear_as_blocked (found_map (fun arguments -> Call { func; arguments }) (argument_list inlining arguments)))
+        | Some { statements; returned = Returns_value gives } when arrays_held arguments -> (
+            match same_scalar (expr_scalar gives) (Func.gives func) with
+            | Some Same -> Calls { statements; gives; arguments; rebuilt = (fun o -> o) }
+            | None -> not_inlined ())
+        | Some { statements = _; returned = Returns_value _ | Returns_nothing } | None -> not_inlined ())
     | Index { held; index } -> clear_as_blocked (found_map (fun index -> Index { held; index }) (arithmetic inlining index))
     | Sqrt argument -> clear_as_blocked (found_map (fun argument -> Sqrt argument) (expr inlining argument))
     | To_f64 argument -> clear_as_blocked (found_map (fun argument -> To_f64 argument) (expr inlining argument))
@@ -2368,11 +2373,11 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
         let frame = callers_frame next arguments in
         let inlined, next = body_inlined inlining frame arguments (callee_body (List.length arguments) callee) in
         (Rewritten inlined, next)
-    | Calls { statements; gives; arguments; scalar; rebuilt } ->
+    | Calls { statements; gives; arguments; rebuilt } ->
         let frame = callers_frame next arguments in
-        let callee = { statements; returned = Returns_value gives } in
-        let inlined, next = body_inlined inlining frame arguments (callee_body (List.length arguments) callee) in
-        let after = rebuilt (Read (Local.make (frame.slot (List.length arguments + binds statements)) scalar Const)) in
+        let body, result = with_result_stored (List.length arguments) statements gives in
+        let inlined, next = body_inlined inlining frame arguments body in
+        let after = rebuilt (Read (Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments.renamed_local { slot = frame.slot; arguments } result)) in
         let rest, next = statement inlining next after in
         (Rewritten (inlined @ kept [ after ] rest), next)
     | Clear | Blocked -> descended inlining next found
