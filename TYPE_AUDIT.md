@@ -490,3 +490,63 @@ went in.
 3. Roots 10 and 11 fall out of layer 1's roots 1 and 2.
 4. Root 13's single home for a range loop.
 5. Root 16's small items, then root 14's functor.
+
+## Layer 3: vm
+
+The census: two guards, 25 guard arms, 15 bare fields and one `id_index`.
+Nearly all of them are one root.
+
+### 17. The VM's code is verified, but the proof isn't a type
+
+- **Where:** vm.ml:482-543 and 545-692. read, the decoder of kava_vm's
+  bytes, already verifies the code: depth_after checks each op's stack
+  depth, each slot, global and array index, each call's arity and result,
+  and that each function ends as its kind must (Return in a valued one,
+  Leave or falling off in a void one, falling off in main). But read
+  returns `code`, the same type lower makes (vm.ml:34), and execute
+  (805-958) takes any `code`.
+- **Symptoms:** execute re-handles what read proved:
+  - `stuck ()`, "an op found too few values on the stack", at the 21 places
+    an op pops (the census's 19 guard arms over `stack`, the one over `run
+    depth frame stack test` and the one over `'a list`);
+  - Call's three `leaves` arms (926-928, the census's three over
+    `leaves`), which call stuck too;
+  - the census's two guards (`stuck` and `a reference to no array`).
+- **Not proved at all:** that a value used as an array reference is one.
+  References and numbers share `int64` on one stack (a global array's is
+  `Constant (Int64.of_int index)`, vm.ml:83), so entry (821-827) checks at
+  run time: "kava_vm: a reference to no array". The verifier counts depth,
+  not kinds.
+- **Should be:** read gives a type that only verification makes, and that
+  execute can't fail on. Two ways:
+  - decode the verified stack code into a tree, each op holding its
+    operands, so execute walks the tree and needs no stack;
+  - or keep the stack, and have the verifier track each slot's kind
+    (number or reference) and hand execute a code whose ops carry what
+    they pop.
+  - Either removes the reference check with the depth checks.
+- **The fix deletes:** stuck and its 24 uses, and entry's "a reference to
+  no array".
+- **What stays, rightly:** Fail_unless_same_length's failwith (876-881) is
+  the VM checking check's fixed-lengths claim at run time, a check by
+  design. The traps (bounds, overflow, depth) are the language's.
+- **Depends on:** nothing.
+- **Bytes:** none; the .kvm format is unchanged.
+
+### 18. Smaller shapes in the VM
+
+- **The format is written three times:** op (2-30), opcode (232-290),
+  opcode_byte (292-320) and opcode_after (322-350), with encode_ops
+  (374-409) and read (545-692) the two halves of one format. Adding an op
+  means each in step. opcode_after's chain is checked by nothing the
+  compiler sees: an op missing from it can't be decoded. The gate's
+  "every VM opcode in some program's VM code" holds that each is used,
+  not that each decodes. The same `listed` successor chains enumerate
+  vocabulary's types (vocabulary.ml:3-7, 21, 203, 213, 219-227, 242-251).
+- **The frame's layout is counted:** slots = function_locals +
+  function_most_indexed (vm.ml:207, 225), and a range loop's recorded
+  lengths sit at `base + k` (172). Layer 1's root 1 (allocation by
+  counting).
+- **Each arithmetic op carries some_scalar,** and depth_after spells out
+  every integer for exhaustiveness (500-513). That is taste; it holds
+  the match exhaustive when a scalar is added.
