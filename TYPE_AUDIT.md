@@ -1200,8 +1200,10 @@ walk's four arms.
 
 Across the spine, by what each root removes:
 
-1. **1c, typed maps:** Lower's five scalar guards and its let-or-const
-   arm, and check's inliner lookup. Asked for by Lower and check.
+1. **1c, typed maps (done 12-30, a witness minted once per Local and
+   array, Steve's choice):** Lower's five scalar guards and its
+   let-or-const arm, and check's inliner lookup. Asked for by Lower and
+   check.
 2. **1b, a function's identity:** check's three positional lookups,
    wasm's two, and 1a's same_scalar leftover. Asked for by check and
    wasm.
