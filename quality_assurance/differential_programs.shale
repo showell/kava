@@ -33,6 +33,12 @@
 --                       targets compiled differently, with each one's output
 --   timed_out_<k>.kava  a program every target ran past 10 s: a generator bug,
 --                       since every loop it writes is bounded
+--   ran_out_partly_<k>.kava  a program some targets ran out on (past 10 s or
+--                       out of memory) while the rest finished alike, each
+--                       stopped one's text a prefix of theirs (its last line
+--                       aside, which may be cut or be the trap's): the same
+--                       "different backends fail at different times", but
+--                       with a backend that did not fail, so counted apart
 --   ran_out_<k>.kava     a program every target ran out on, each in its own
 --                       way: kava's out of memory trap (its text read from
 --                       vocabulary.ml's trap_text), past 10 s, killed at the
@@ -695,6 +701,33 @@ function case_limited_run(argv)
   return run(limited, {timeout_ms = RUN_TIMEOUT_MS, head = KEPT_LINES, want = "differential_programs: prlimit holds a generated program to 512 MiB of address space"})
 end
 
+-- Whether a stopped run's text, its last line aside, begins the finished one's.
+function a_prefix(part, whole)
+  local p = lines(part)
+  local w = lines(whole)
+  local n = #p - 1
+  if n > #w then return false end
+  local k = 1
+  while k <= n do
+    if p[k] ~= w[k] then return false end
+    k = k + 1
+  end
+  return true
+end
+
+-- Some targets stopped, the rest finished with one outcome, and each
+-- stopped one's text begins theirs.
+function partly_ran_out(finished, finished_out, stopped_out)
+  if #finished == 0 or #stopped_out == 0 then return false end
+  for f in finished do
+    if f ~= finished[1] then return false end
+  end
+  for s in stopped_out do
+    if not a_prefix(s, finished_out[1]) then return false end
+  end
+  return true
+end
+
 function case_run(dir)
   local outcomes = {}
   local vm = case_limited_run({KAVA_VM, dir .. "/program.kvm"})
@@ -709,6 +742,9 @@ function case_run(dir)
   outcomes.all_stopped = true
   outcomes.ran_out = true
   outcomes.runaway = false
+  local finished = {}
+  local finished_out = {}
+  local stopped_out = {}
   for pair in runs do
     local r = pair[2]
     local code = "none"
@@ -719,15 +755,20 @@ function case_run(dir)
     local past_what_is_kept = find(r.out, " lines left out ") ~= nil or ends_with(r.out, CUT_LINE_END)
     local ran_out = r.ended ~= "exit" or ends_with(r.out, OUT_OF_MEMORY) or find(r.out, " lines left out ") ~= nil or (r.code ~= 0 and ends_with(r.out, CUT_LINE_END))
     if not ran_out then outcomes.ran_out = false end
+    if ran_out then push(stopped_out, r.out) else
+      push(finished, outcomes[pair[1]])
+      push(finished_out, r.out)
+    end
     if r.ended == "timeout" or past_what_is_kept then outcomes.runaway = true end
   end
+  outcomes.partly = partly_ran_out(finished, finished_out, stopped_out)
   outcomes.ended = vm.ended
   if has_key(vm, "code") then outcomes.code = vm.code end
   return outcomes
 end
 
--- A program and its outcome: refused, compile_failure, timed_out, ran_out, trapped,
--- agreed or disagreed.
+-- A program and its outcome: refused, compile_failure, timed_out, ran_out,
+-- ran_out_partly, trapped, agreed or disagreed.
 function case_judge(lines, dir)
   replace(dir .. "/program.kava", join(lines, "\n") .. "\n")
   local c = case_compile(dir .. "/program.kava", dir)
@@ -736,6 +777,7 @@ function case_judge(lines, dir)
   local o = case_run(dir)
   if o.all_stopped then return {kind = "timed_out", texts = o} end
   if o.ran_out then return {kind = "ran_out", texts = o} end
+  if o.partly then return {kind = "ran_out_partly", texts = o} end
   if not o.agree then return {kind = "disagreed", texts = o} end
   if o.code ~= 0 then return {kind = "trapped", texts = o} end
   return {kind = "agreed", texts = o}
@@ -842,7 +884,7 @@ mkdir(OUT .. "/work")
 mkdir(OUT .. "/reduce")
 if PASCAL then pascal_runtime(WHO, PASCAL_UNITS) end
 
-local counts = {refused = 0, compile_failure = 0, timed_out = 0, ran_out = 0, trapped = 0, agreed = 0, disagreed = 0}
+local counts = {refused = 0, compile_failure = 0, timed_out = 0, ran_out = 0, ran_out_partly = 0, trapped = 0, agreed = 0, disagreed = 0}
 local refusals = {}
 local traps = {}
 local trap_order = {}
@@ -878,6 +920,8 @@ for k = 1, COUNT do
     refusals[kind].count = refusals[kind].count + 1
   elseif judged.kind == "timed_out" then
     replace(OUT .. "/timed_out_" .. k .. ".kava", join(program, "\n") .. "\n")
+  elseif judged.kind == "ran_out_partly" then
+    replace(OUT .. "/ran_out_partly_" .. k .. ".kava", join(program, "\n") .. "\n")
   elseif judged.kind == "ran_out" then
     replace(OUT .. "/ran_out_" .. k .. ".kava", join(program, "\n") .. "\n")
   elseif judged.kind == "compile_failure" then
@@ -902,7 +946,7 @@ for k = 1, COUNT do
 end
 
 print("seed " .. SEED .. ": " .. COUNT .. " programs (Shale's closing time line gives the run's wall time)")
-for kind in {"refused", "compile_failure", "timed_out", "ran_out", "trapped", "agreed", "disagreed"} do
+for kind in {"refused", "compile_failure", "timed_out", "ran_out", "ran_out_partly", "trapped", "agreed", "disagreed"} do
   print("  " .. pad(kind, 16) .. counts[kind])
 end
 print("  lines compared on every target (" .. join(TARGETS, ", ") .. "), past each exit status: " .. compared)
