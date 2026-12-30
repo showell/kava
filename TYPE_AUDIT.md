@@ -1210,10 +1210,19 @@ Across the spine, by what each root removes:
    their bodies (its List.assoc gone). Left: reached and calls_itself
    read call lists by List.nth at the declared index, which is the
    position in the checked program, now that nothing renumbers it.
-3. **B, a proof that leads to its range:** Lower's proved_at.
-4. **Root 20, a message by identity:** wasm's message_offset.
-5. **A, in its small form:** Lower's Valued body saying how it ends, so
-   wasm's validity stops resting on the depth check. Its full form (one
+3. **B, a proof that leads to its range (small form done 12-30):**
+   proved_at finds its range by the counter's witness, not its slot.
+   The full design (backends aliasing Bounded to the counter) has no
+   census sign in any backend, so nothing asks for it yet.
+4. **Root 20, a message by identity:** wasm's message_offset. Not
+   byte-identical: a table each backend makes from the texts it writes
+   would order the data by first use, not by Check.texts' walk, moving
+   every frozen benchmark's message bytes. A behaviour change, for
+   Steve to decide with its races (q497).
+5. **A, in its small form (done 12-30):** a wasm body says how it ends
+   (Falls_off, Gives_by_falling_off, Gives_by_return), and the
+   Unreachable follows from that, not from the trap list. Lower.Valued
+   already said a valued function never falls off. The full form (one
    body type in check) is asked for only by check's own copies.
 6. **Def-before-use** (Lower 4, wasm 2) stays a boundary by design; an
    IR verifier in the gate (q501's list) would hold it.
