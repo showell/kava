@@ -1214,11 +1214,9 @@ Across the spine, by what each root removes:
    proved_at finds its range by the counter's witness, not its slot.
    The full design (backends aliasing Bounded to the counter) has no
    census sign in any backend, so nothing asks for it yet.
-4. **Root 20, a message by identity:** wasm's message_offset. Not
-   byte-identical: a table each backend makes from the texts it writes
-   would order the data by first use, not by Check.texts' walk, moving
-   every frozen benchmark's message bytes. A behaviour change, for
-   Steve to decide with its races (q497).
+4. **Root 20, a message by identity (done 12-30, byte-identical):**
+   check's texts walk is gone; each backend's table is the texts its
+   own code writes, ordered as the walk ordered them.
 5. **A, in its small form (done 12-30):** a wasm body says how it ends
    (Falls_off, Gives_by_falling_off, Gives_by_return), and the
    Unreachable follows from that, not from the trap list. Lower.Valued
