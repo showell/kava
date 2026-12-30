@@ -26,7 +26,7 @@
 -- and differs there); the runtimes (kava_vm, kava_runtime.pas), which are no
 -- compiler's output; and a written file's permissions.
 --
--- The base's tree comes from git archive into _build/same_bytes/base, and its
+-- The base's tree comes from git archive into _build/same_bytes/base_tree, and its
 -- kava and kava_pascal are built there (dune's own _build inside it); the
 -- working tree's are built in place, both by those targets alone. Each pair
 -- that differs is named with where it first differs (cmp's byte, or a text's
@@ -45,7 +45,7 @@ use("./same_bytes_stamp.shale")
 
 const WHO = "same_bytes.shale"
 const OUT = "_build/same_bytes"
-const BASE_TREE = "_build/same_bytes/base"
+const BASE_TREE = "_build/same_bytes/base_tree"
 
 function same_fail(what)
   fail(WHO .. ": " .. what)
