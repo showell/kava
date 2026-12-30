@@ -858,7 +858,11 @@ went in.
 
 ### 25. Code is a flat list of ops and marks, and its structure is rebuilt by search
 
-- **Partly done 12-30 (CFG steps 2 and 3, seed 1243):** selection builds
+- **Done 12-30 (CFG steps 2, 3, 5 and 6; seeds 1243 and 1244).** The
+  routines' own label space was closed by Steve ("Yes, close the label
+  spaces"): a label parameter on every code type, to stop a cross-entry
+  jump that successors and the encoder's lookup already refuse. The steps:
+- **Steps 2 and 3:** selection builds
   named basic blocks; forwarding, dropping and the allocator read them, and
   the flat list is made only for the encoder (shim_flattened). The
   allocator's intervals come from liveness over the blocks, its loops are
