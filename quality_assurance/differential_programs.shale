@@ -24,7 +24,9 @@
 --                       its exit status, then what it printed, both streams
 --                       combined; at most 20000 lines kept), and reduced.kava
 --                       with its outcomes, the smallest program a deletion
---                       loop found that still disagrees
+--                       loop found that still disagrees; none when a target
+--                       ran past 10 s, since each trial would wait it out
+--                       and read its runaway output again
 --   refused_<k>.kava    a program kava refused, beside its .refused message:
 --                       a bug in this generator, or in kava's checker
 --   compile_failure_<k>/ a program a target failed to compile, or that the
@@ -34,7 +36,9 @@
 --   ran_out_<k>.kava     a program every target ran out on, each in its own
 --                       way: kava's out of memory trap (its text read from
 --                       vocabulary.ml's trap_text), past 10 s, killed at the
---                       512 MiB limit, or past the lines kept. When and how
+--                       512 MiB limit, or past what is kept (lines left out,
+--                       or a last line past 64 KiB, whose end Shale's run
+--                       never reads; CUT_LINE_END). When and how
 --                       a runaway program fails depends on each backend's
 --                       speed and layout, so what they printed is not
 --                       compared (the gate exempts the out of memory trap for
@@ -680,6 +684,11 @@ end
 
 const OUT_OF_MEMORY = out_of_memory_text()
 
+-- How Shale's run keeps a line past 64 KiB (KEEP_LINE_MAX, the shale repo's
+-- c/host/keep.c): its first bytes and the cut mark, its end never read, so
+-- a trap's text written at the end of a long line is not in what is kept.
+const CUT_LINE_END = "\xe2\x80\xa6\n"
+
 function case_limited_run(argv)
   local limited = {"prlimit", "--as=" .. ADDRESS_SPACE, "--"}
   for a in argv do push(limited, a) end
@@ -699,6 +708,7 @@ function case_run(dir)
   outcomes.agree = true
   outcomes.all_stopped = true
   outcomes.ran_out = true
+  outcomes.past_the_clock = false
   for pair in runs do
     local r = pair[2]
     local code = "none"
@@ -706,8 +716,9 @@ function case_run(dir)
     outcomes[pair[1]] = "exit " .. code .. " (" .. r.ended .. ")\n" .. r.out
     if outcomes[pair[1]] ~= outcomes.vm then outcomes.agree = false end
     if r.ended == "exit" or r.ended ~= vm.ended then outcomes.all_stopped = false end
-    local ran_out = r.ended ~= "exit" or ends_with(r.out, OUT_OF_MEMORY) or find(r.out, " lines left out ") ~= nil
+    local ran_out = r.ended ~= "exit" or ends_with(r.out, OUT_OF_MEMORY) or find(r.out, " lines left out ") ~= nil or ends_with(r.out, CUT_LINE_END)
     if not ran_out then outcomes.ran_out = false end
+    if r.ended ~= "exit" then outcomes.past_the_clock = true end
   end
   outcomes.ended = vm.ended
   if has_key(vm, "code") then outcomes.code = vm.code end
@@ -874,10 +885,14 @@ for k = 1, COUNT do
   elseif judged.kind == "disagreed" then
     local dir = OUT .. "/disagreement_" .. k
     case_save(dir, "program.", program, judged.texts)
-    local r = reduce(program, OUT .. "/reduce")
-    local again = case_judge(r.lines, OUT .. "/reduce")
-    case_save(dir, "reduced.", r.lines, again.texts)
-    push(reduced, dir .. "/reduced.kava (" .. #r.lines .. " lines from " .. #program .. ", " .. r.trials .. " trials)")
+    if judged.texts.past_the_clock then
+      push(reduced, dir .. "/program.kava (not reduced: a target ran past " .. RUN_TIMEOUT_MS // 1000 .. " s, so each trial would wait it out and read its runaway output again)")
+    else
+      local r = reduce(program, OUT .. "/reduce")
+      local again = case_judge(r.lines, OUT .. "/reduce")
+      case_save(dir, "reduced.", r.lines, again.texts)
+      push(reduced, dir .. "/reduced.kava (" .. #r.lines .. " lines from " .. #program .. ", " .. r.trials .. " trials)")
+    end
   end
   if k % 100 == 0 then
     print("program " .. k .. " of " .. COUNT .. ": " .. counts.disagreed .. " disagreed, " .. counts.refused .. " refused")
