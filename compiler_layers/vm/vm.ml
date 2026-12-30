@@ -195,7 +195,7 @@ let lower ({ Check.functions; main } as checked) : code =
   
   and loop base enclosing returning = function
     | Check.While { condition; body } -> while_loop base enclosing returning [] condition body []
-    | Check.Range { counter; limit; lo; hi; body; lengths; guard } -> (
+    | Check.Range { counter; limit; lo; hi; body; lengths; guard = _ } ->
         let recording, fixed =
           match lengths with
           | Check.Lengths_of_its_body Check.Some_length_may_change -> ([], [])
@@ -210,14 +210,7 @@ let lower ({ Check.functions; main } as checked) : code =
           while_loop base fixed returning checks condition body stepped
         in
         let checked = range body in
-        [ initialized checked.Check.set_counter; initialized checked.Check.set_limit ]
-        @ recorded
-        @
-        match guard with
-        | Check.Unguarded -> lowered checked
-        | Check.Guarded_by guard ->
-            let holds, fast = Check.guarded_loop ~limit guard body in
-            [ If { test = test holds; chosen = lowered (range fast); otherwise = lowered checked } ])
+        [ initialized checked.Check.set_counter; initialized checked.Check.set_limit ] @ recorded @ lowered checked
   
   and statement base enclosing returning = function
     | Check.Bind found -> [ initialized found ]

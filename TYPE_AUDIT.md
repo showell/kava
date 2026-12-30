@@ -609,6 +609,9 @@ dead after read, and root 17 deletes them. The entry as found:
 - **Each arithmetic op carries some_scalar,** and depth_after spells out
   every integer for exhaustiveness (500-513). That is taste; it holds
   the match exhaustive when a scalar is added.
+- **Dropped 12-30 (q518, seed 1247; Steve: "drop"):** the VM lowers a
+  guarded range loop as an unguarded one, once, as written; 8 programs'
+  VM code changed, no output. The question it answered:
 - **A question for Steve:** the VM lowers check's guard, copying a guarded
   loop's body into a fast arm and a checked one (189-191). In the VM it
   buys nothing, since Growable bounds-checks every index either way, and
