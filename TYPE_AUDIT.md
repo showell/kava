@@ -971,6 +971,14 @@ went in.
 
 ### 28. One slot type for four regions of the frame, told apart by arithmetic
 
+- **Done 12-30, byte-identical.** The allocator hands out typed places: an
+  integer spill is `Spill k` or `Argument k` (integer_slot), a float
+  spill its own index, a saved register its own index, and `frame` counts
+  the three regions. One group of functions (argument_at, integer_at,
+  float_at, saved_at, frame_bytes) turns them into the encoder's numbered
+  Slot and the frame's size, so no region's base is counted where it is
+  made. `Slot` stays the encoder's form, made only by those functions.
+
 - **Where:** `slot = Slot of int` (124). An argument is `Slot (-3 - k)`
   (argument_slot, 1024), an integer spill `Slot k` (1139), a float spill
   `Slot (slots + k)` (1142), and a saved register `Slot (frame + j)` (1213).

@@ -131,6 +131,14 @@ type xmm = Xmm0 | Xmm1 | Xmm2 | Xmm3 | Xmm4 | Xmm5 | Xmm6 | Xmm7
 type load = Zero_extended_byte | Zero_extended_four | Sign_extended_four | Eight_bytes
 
 type slot = Slot of int
+type integer_slot = Spill of int | Argument of int
+type frame = { spills : int; float_spills : int; saved : int }
+
+let argument_at k = Slot (-3 - k)
+let integer_at = function Spill k -> Slot k | Argument k -> argument_at k
+let float_at frame k = Slot (frame.spills + k)
+let saved_at frame j = Slot (frame.spills + frame.float_spills + j)
+let frame_bytes frame = 8 * (frame.spills + frame.float_spills + frame.saved)
 type global_slot = Global of int
 type 'r memory = Length_at of 'r | Capacity_at of 'r | Elements_at of 'r
 type 'r element_index = By_register of 'r | By_constant of Element_constant.t
@@ -984,20 +992,20 @@ type float_home = Home_xmm2 | Home_xmm3 | Home_xmm4 | Home_xmm5 | Home_xmm6 | Ho
 let home_reg = function Home_r8 -> R8 | Home_r9 -> R9 | Home_r10 -> R10 | Home_r12 -> R12 | Home_r13 -> R13 | Home_r14 -> R14 | Home_r15 -> R15
 let home_xmm = function Home_xmm2 -> Xmm2 | Home_xmm3 -> Xmm3 | Home_xmm4 -> Xmm4 | Home_xmm5 -> Xmm5 | Home_xmm6 -> Xmm6 | Home_xmm7 -> Xmm7
 
-type integer_location = In_register of home | Integer_spilled of slot | Remade of known
-type float_location = In_xmm of float_home | Float_spilled of slot
+type integer_location = In_register of home | Integer_spilled of integer_slot | Remade of known
+type float_location = In_xmm of float_home | Float_spilled of int
 type operand_place = In of reg | At of slot | Again of known
 type spill_home = Slot_home of slot | Remake of known
 
 module Allocation : sig
   type t
 
-  val make : (integer_virtual * integer_location) list -> (float_virtual * float_location) list -> int -> t
+  val make : (integer_virtual * integer_location) list -> (float_virtual * float_location) list -> frame -> t
   val integer : t -> integer_virtual -> integer_location
   val float : t -> float_virtual -> float_location
-  val frame : t -> int
+  val frame : t -> frame
 end = struct
-  type t = { integers : (integer_virtual, integer_location) Hashtbl.t; floats : (float_virtual, float_location) Hashtbl.t; frame : int }
+  type t = { integers : (integer_virtual, integer_location) Hashtbl.t; floats : (float_virtual, float_location) Hashtbl.t; frame : frame }
 
   let make integers floats frame =
     let table pairs =
@@ -1168,7 +1176,6 @@ let liveness blocks =
   done;
   (live_in, live_out)
 
-let argument_slot k = Slot (-3 - k)
 
 type interval = { start : int; finish : int }
 
@@ -1282,16 +1289,16 @@ let allocate blocks =
   let slotless v =
     match remade v with
     | Some made -> Some (Remade made)
-    | None -> if Hashtbl.find_opt written v = Some 1 then Option.map (fun k -> Integer_spilled (argument_slot k)) (Hashtbl.find_opt arguments v) else None
+    | None -> if Hashtbl.find_opt written v = Some 1 then Option.map (fun k -> Integer_spilled (Argument k)) (Hashtbl.find_opt arguments v) else None
   in
   let own = List.filter (fun v -> Option.is_none (slotless v)) integer_spilled in
   let slots = List.length own in
   Allocation.make
-    (List.mapi (fun k v -> (v, Integer_spilled (Slot k))) own
+    (List.mapi (fun k v -> (v, Integer_spilled (Spill k))) own
     @ List.filter_map (fun v -> Option.map (fun home -> (v, home)) (slotless v)) integer_spilled
     @ Hashtbl.fold (fun v r all -> (v, In_register r) :: all) integer_homes [])
-    (List.mapi (fun k x -> (x, Float_spilled (Slot (slots + k)))) float_spilled @ Hashtbl.fold (fun x r all -> (x, In_xmm r) :: all) float_homes [])
-    (slots + List.length float_spilled)
+    (List.mapi (fun k x -> (x, Float_spilled k)) float_spilled @ Hashtbl.fold (fun x r all -> (x, In_xmm r) :: all) float_homes [])
+    { spills = slots; float_spills = List.length float_spilled; saved = 0 }
 
 let integer_scratch = [ R11; Rsi; Rdi ]
 let float_scratch = [ Xmm0; Xmm1 ]
@@ -1299,8 +1306,9 @@ let float_scratch = [ Xmm0; Xmm1 ]
 let placed allocation i =
   let place = function
     | Fixed r -> In (fixed_reg r)
-    | Virtual v -> ( match Allocation.integer allocation v with In_register h -> In (home_reg h) | Integer_spilled slot -> At slot | Remade made -> Again made)
+    | Virtual v -> ( match Allocation.integer allocation v with In_register h -> In (home_reg h) | Integer_spilled slot -> At (integer_at slot) | Remade made -> Again made)
   in
+  let frame = Allocation.frame allocation in
   let float_location = Allocation.float allocation in
   let general () =
     let { reads; writes; float_reads; float_writes } = uses i in
@@ -1322,10 +1330,10 @@ let placed allocation i =
       | Virtual v -> (
           match Allocation.integer allocation v with
           | In_register h -> home_reg h
-          | Integer_spilled slot -> in_scratch spills free v (Slot_home slot)
+          | Integer_spilled slot -> in_scratch spills free v (Slot_home (integer_at slot))
           | Remade made -> in_scratch spills free v (Remake made))
     in
-    let xmm_of x = match float_location x with In_xmm h -> home_xmm h | Float_spilled slot -> in_scratch float_spills float_free x slot in
+    let xmm_of x = match float_location x with In_xmm h -> home_xmm h | Float_spilled k -> in_scratch float_spills float_free x (float_at frame k) in
     let machine = mapped register xmm_of i in
     let spills = List.rev !spills and float_spills = List.rev !float_spills in
     let read_virtuals = virtuals_of reads and written_virtuals = virtuals_of writes in
@@ -1338,7 +1346,7 @@ let placed allocation i =
     @ List.filter_map (fun (x, slot, r) -> if List.mem x float_writes then Some (Store_xmm (slot, r)) else None) float_spills
   in
   match shape i with
-  | Argument_loaded (r, k) when place r = At (argument_slot k) -> []
+  | Argument_loaded (r, k) when place r = At (argument_at k) -> []
   | Makes (r, _) -> ( match place r with Again _ -> [] | In _ | At _ -> general ())
   | Integer_move (d, s) -> (
       match (place d, place s) with
@@ -1352,9 +1360,9 @@ let placed allocation i =
   | Float_move (d, s) -> (
       match (float_location d, float_location s) with
       | In_xmm d, In_xmm s -> if d = s then [] else [ Movsd (home_xmm d, home_xmm s) ]
-      | Float_spilled slot, In_xmm s -> [ Store_xmm (slot, home_xmm s) ]
-      | In_xmm d, Float_spilled slot -> [ Load_xmm (home_xmm d, slot) ]
-      | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, s); Store_xmm (d, Xmm0) ])
+      | Float_spilled k, In_xmm s -> [ Store_xmm (float_at frame k, home_xmm s) ]
+      | In_xmm d, Float_spilled k -> [ Load_xmm (home_xmm d, float_at frame k) ]
+      | Float_spilled d, Float_spilled s -> [ Load_xmm (Xmm0, float_at frame s); Store_xmm (float_at frame d, Xmm0) ])
   | Defines_only _ | Argument_loaded _ | Calls_defined | Other -> general ()
 
 let assigned allocation blocks = List.map (fun { name; body; ends } -> { name; body = List.concat_map (placed allocation) body; ends }) blocks
@@ -1374,11 +1382,12 @@ let entered prologue body =
 let kava_function f =
   let code = unread_dropped (reads_forwarded (select f)) in
   let allocation = allocate code in
-  let frame = Allocation.frame allocation in
-  let saved = List.mapi (fun j home -> (Slot (frame + j), home)) (saved_registers allocation code) in
+  let homes = saved_registers allocation code in
+  let frame = { (Allocation.frame allocation) with saved = List.length homes } in
+  let saved = List.mapi (fun j home -> (saved_at frame j, home)) homes in
   let body = assigned allocation code in
   let prologue =
-    [ Enter_frame (Stack_bytes.of_int (8 * (frame + List.length saved))) ]
+    [ Enter_frame (Stack_bytes.of_int (frame_bytes frame)) ]
     @ List.map (fun (s, home) -> Store (s, home_reg home)) saved
     @ [ Inc Rbx; Cmp_imm (Rbx, imm Vocabulary.depth_limit); Trap_if (Greater, Vocabulary.Call_too_deep) ]
   in
@@ -1551,7 +1560,7 @@ let assembled { Lower.functions; main; globals } =
     blocks =
       [
         ( Main,
-          entered [ Enter_main_frame (Stack_bytes.of_int (8 * Allocation.frame allocation)); Zero Rbx ] (assigned allocation code)
+          entered [ Enter_main_frame (Stack_bytes.of_int (frame_bytes (Allocation.frame allocation))); Zero Rbx ] (assigned allocation code)
           @ [ { name = Epilogue; body = Routine_code.instructions (Routine_code.exit_with 0); ends = Falls_off } ] );
       ]
       @ List.map (fun c -> (Entry (Routine (Digits c)), Routine_code.machine (Routine_code.digits c))) channels
@@ -1863,7 +1872,7 @@ let rec instruction reach (i : machine) =
         sse_pair 0xf2 0x10 a c;
         No_patch
     | Load_argument (reg, k) ->
-        frame_operand 0x8b reg (argument_slot k);
+        frame_operand 0x8b reg (argument_at k);
         No_patch
     | Add (dst, src) ->
         register_pair wide 0x01 dst src;
