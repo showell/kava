@@ -268,6 +268,10 @@ went in.
   re-mints a Local with Let written in.
 - **Inlined.t is checked** (2666-2676): it hides nothing of what inlining
   sets up (dense numbering, no inlinable call left).
+- **The inliner's proof renaming is dead.** proof (2115), Index_proved's
+  arm (2124) and Assign_proved's (2166) rename proofs in a callee's body,
+  but a callee holding a loop is never inlined (2342), and a proof stands
+  only inside a range.
 - **Func.parameters drops the names** its locals were made from, so
   checked_items zips them back with `List.combine parameters locals` (1840;
   a census partial).
@@ -293,3 +297,196 @@ went in.
    belong.
 7. Root 7, the words per layer, which waits on Steve's answer.
 8. Root 8, the walks, which waits for the roots above.
+
+## Layer 2: lower
+
+The census: one guard (`mismatched`), ten guard arms, five bare fields, one
+`int_key` (`Slots = Map.Make (Int)`), and seven `id_index`. Each guard arm
+traces upstream to layer 1's roots 1 and 2, or to roots 11 and 12 below.
+A cold review (12-30) found roots 15 and 16 and the fix for 12, and
+corrected 10 and 13. Each of its claims was read in the code before it
+went in.
+
+### 15. Which bounds checks a branch may reuse is kept by convention, not by type
+
+- **Where:** lower.ml:278 and 309. `established` (the bounds checks and
+  values already computed) is one mutable record shared by every `{ env
+  with ... }` copy of env. Only `nested` (309), which copies it, stops a
+  fact found in a branch from being reused after the branch: If (612,
+  613), While (621, 625), Range's body (642) and giving (406) each call
+  nested. Each `defs` ref is tied to its env only by its caller, and
+  flushing defs is written four ways (339, 407, 624, 710 and 714).
+  `numbering`, in the same env, follows the opposite rule: one counter,
+  shared by all.
+- **Allows:** a missing `nested` reusing a bounds check made in one branch
+  in code the branch doesn't dominate. That is wrong code, with no trap
+  and no guard: an unchecked index.
+- **Today:** every site calls nested where it must (each one read), and
+  each has a mutation that a program kills (quality_assurance/mutations.shale:
+  lower_checks_leak_out_of_branches, lower_branch_keeps_checks,
+  lower_otherwise_keeps_checks, lower_while_keeps_checks,
+  lower_range_body_keeps_checks, lower_choice_keeps_checks). The 12-30
+  tests value_computed_only_in_an_untaken_else and
+  value_computed_only_in_a_while_that_never_runs kill the two that had
+  no oracle (the else branch's mutant died only by a frozen benchmark's
+  bytes). While nests twice (621, 625), and either nesting alone holds:
+  the condition runs last before the loop exits, so its checks stand
+  after it. A shape that needed one would leave no room for the extra.
+- **Should be:** a scope that only nested can make, holding env and defs
+  together, so code that enters a branch has no way to keep the outer
+  facts writable. Or established threaded functionally, as block threads
+  env.
+- **Why it ranks first in this layer:** every other root's failure is
+  loud (an invalid_arg); this one's is silent.
+- **Depends on:** nothing.
+- **Bytes:** none.
+
+### 10. Check's locals and arrays arrive as ints, and lower rebuilds their types
+
+- **Where:**
+  - lower.ml:198-288: `Slots = Map.Make (Int)`, keyed by
+    Check.Frame_slot.index;
+  - `env.locals : local Slots.t`, where `local = Bound_value : 'k Value.t ->
+    local | Bound_var : 'k Var.t -> local` (252), an existential that hides
+    `'k`;
+  - `env.arrays : array_local Slots.t` (253), the same for headers.
+- **Symptoms:** nine of the census's ten guard arms (the tenth is root
+  12's):
+  - read (347-353): two `mismatched` arms, and "a local read before it is
+    bound";
+  - header (355-362): `mismatched`, and "an array read before it is bound";
+  - hoisted_elements (365-372): `mismatched`;
+  - assignment (544-549): `mismatched`, "an assignment to a const" (root
+    11) and "an assignment before its let".
+  - Each recovers `'k` with `same_scalar`, which layer 1's root 2 makes
+    coarse, and each finds its entry by an int, which layer 1's root 1
+    makes possible to miss.
+- **Should be:** maps keyed by check's own typed ids (layer 1's root 1).
+  In OCaml, a map keyed by typed ids still needs a type-equality witness
+  at lookup, so the per-site `same_scalar` arms shrink to one witness test
+  inside the map. Locals are bound before they are read in check.run's
+  tree. But Lower reads Check.inlined, and the inliner makes locals by
+  slot arithmetic (check.ml:2102, 2365, 2407, 2417; layer 1's root 1). So
+  the "before it is bound" arms guard the inliner too, and they go only
+  when it maps typed locals.
+- **The fix deletes:** the `mismatched` arms and helper. The "before it
+  is bound" arms go once the inliner is typed as well.
+- **Depends on:** layer 1's roots 1 and 2.
+- **Bytes:** none.
+
+### 11. Assign widens a let into any local, so lower must refuse a const it can't meet
+
+- **Where:** lower.ml:586. `assignment env (Check.Let_local.local local)`
+  throws away what Let_local proves, and assignment then looks the slot up
+  among all locals (544-549). bind (535-542) decides Value or Var from
+  Local.binding, a runtime field (layer 1's root 9).
+- **Allows:** a const reached by an Assign, refused only at run time
+  ("Lower: an assignment to a const", 548).
+- **Should be:** lets kept apart from consts. A map from Let_local to Var
+  that only bind's Let case fills, and Assign looks up by its Let_local.
+  Or check's Local split into Const and Let ids, so binding is a type and
+  not a field.
+- **The fix deletes:** 548, and Local.binding's runtime test in bind.
+- **Depends on:** layer 1's root 1 (typed keys); with it, layer 1's root
+  9's binding field.
+- **Bytes:** none.
+
+### 12. Bounded is an integer under another name
+
+- **Where:** lower.ml:88-98 and 154-157. A Bounded is minted with its own
+  index, and both backends then make it an alias of the integer it
+  bounds: wasm.ml:619, 622 and 675, x86.ml:695, 696 and 793. For a proved
+  index, the integer is the range's counter. So lower keeps a whole
+  apparatus to say which Bounded belongs to which counter:
+  - `proving` and its `counter_slot` (256, a census bare field);
+  - `pairs` of Proved_pair;
+  - `env.ranges`;
+  - Range's `proved : Bounded.t list` (178), which the backends alias to
+    the counter;
+  - proved_at's search by counter slot and its guard, "Lower: a proof
+    outside its range" (391-402);
+  - `passed`'s `Arrays.choose_opt` (424), which picks an arbitrary bounds
+    check of an operand and is harmless only because every Bounded of
+    one operand aliases one register.
+- **Today:** a proof can't escape its range. Proofs are made only in a
+  range's scope (check.ml:1651), by the guard's walk (1264-1285) and by
+  the inliner, and the inliner's proof renaming is dead, since a callee
+  holding a loop is never inlined (2342).
+- **Should be:** a Bounded holding its integer (`Bounded.value : t ->
+  integer_valued Value.t`). A proved index is then the counter's Value,
+  which env.locals already holds (630, 642), and the backends read the
+  value rather than alias an id.
+- **The fix deletes:** all of the above, and the backends' six alias
+  calls. It needs nothing from layer 1.
+- **Bytes:** probably none, since the aliases are renamings; same_bytes
+  decides.
+
+### 16. Smaller shapes in lower
+
+- **The backends ask constant_given what lower already knows.**
+  constant_given (240-250) is a structural test that wasm (595) and x86
+  (670) each run on a Choose's branches. But lower knows each temporary's
+  constant (`numbering.known`), and the test misses a branch that reads a
+  const bound to a constant (`computed = []`). `giving` could carry the
+  constant. Bytes: more selects, a behaviour change held by outputs.
+- **passed builds an operand key by hand,** `Temporary (Value.index left)`
+  (424), not with operand_key (311). It is right only because 421 has
+  already dropped known lefts.
+- **The guard at 423** (`integer <> Small.integer by`) classifies which
+  integer `integer_valued` hides: layer 1's root 2 again.
+- **reused's F64 arm** (329) is forced by Computed's key (`integer_valued
+  operator`, 273), not by a fact about f64. This one is taste.
+- **The hoisting is not recorded on the program it built.** `program`
+  takes `~hoisting` (721), but a program lowered for wasm can be handed to
+  x86 (kava.ml:25 builds both). A phantom type, or one entry point per
+  backend, would hold it.
+- **Ints kept beside the ids that wrap them:** `fixed : int Slots.t` (287),
+  `program.globals : int` and `arrays : (some_scalar * int) list` (195) are
+  keyed by, or count, the same ints Global and Array_global wrap (root 14).
+
+### 13. What a range loop does is written three times (by design, two IRs)
+
+- **Where:** the VM runs Check's tree, neither inlined nor lowered (`Vm.run
+  checked`, kava.ml:20), and Pascal, its own binary, reads Check's tree
+  too. Wasm and x86 read Lower's program. That is Steve's design, not a
+  finding: "We generally want our VM to be the backend that does the most
+  straightforward 'interpretation' of what the user wrote. Likewise for
+  Pascal." (12-28, WORKING.md).
+- **Symptoms:**
+  - The meaning of a range loop (start at lo, test `<`, add 1) is
+    written in Check.range_loop (check.ml:1369-1378), wasm (wasm.ml:672-683)
+    and x86 (x86.ml:789-799). Lower doesn't write it at all; it hands
+    Range to each backend.
+  - Check.range_loop and its `step : counter_step option` (layer 1's root
+    3) exist only for the VM (vm.ml:176) and Pascal (pascal.ml:222).
+  - The VM takes the guard (Check.guarded_loop, vm.ml:189) and checks
+    the fixed lengths (Fail_unless_same_length, vm.ml:175); Pascal takes
+    neither (to read in Pascal's layer).
+- **Should be:** what a range loop does in one place both IRs share, say
+  a Range in Lower that carries its step, as Check.range_loop does,
+  rather than each backend writing it.
+- **Bytes:** none.
+
+### 14. Lower's own ids repeat check's shape six times
+
+- **Where:** lower.ml:3-112. Value, Header, Elements, Var, Global and
+  Array_global are one module written six times (`{ index : int; scalar :
+  'k scalar }`, make, index, scalar), plus Bounded and Func. Each is made
+  from a counter in `numbering` (200-210: `mutable temporaries`, `mutable
+  variables`) or from a check int (global_of, array_global_of, func_of,
+  342-344).
+- **What it is:** layer 1's root 1 again, in lower, and duplication. One
+  functor would make the six. These ids rightly hide check's (the rule
+  that a new representation hides the old), so they stay apart, minted
+  by one allocator.
+- **Bytes:** none.
+
+### Layer 2's ranking
+
+1. Root 15, the scoping of established facts: the only shape here whose
+   failure would be silent.
+2. Root 12, Bounded holding its integer: it deletes the most and needs
+   nothing from layer 1.
+3. Roots 10 and 11 fall out of layer 1's roots 1 and 2.
+4. Root 13's single home for a range loop.
+5. Root 16's small items, then root 14's functor.

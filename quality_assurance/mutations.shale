@@ -195,6 +195,30 @@ const MUTATIONS = {
    old = [=[let chosen, _ = block (nested env) returned chosen in]=],
    new = [=[let chosen, _ = block env returned chosen in]=],
    why = "Lower keeps a bounds check made in an if's branch after the if, so a sum past it, on the path that skipped the branch, loses its overflow check"},
+  {name = "lower_otherwise_keeps_checks", file = "compiler_layers/lower/lower.ml",
+   old = [=[let otherwise, _ = block (nested env) returned otherwise in]=],
+   new = [=[let otherwise, _ = block env returned otherwise in]=],
+   why = "Lower keeps a bounds check made in an if's else branch after the if, where the path through the then branch never made it"},
+  {name = "lower_while_keeps_checks", file = "compiler_layers/lower/lower.ml",
+   old = [=[      let env = nested env in
+      let defs = ref [] in
+      let condition = comparison env defs condition in
+      let computed = List.rev !defs in
+      [ While { computed; condition; body = looped_block (nested env) returned body } ]]=],
+   new = [=[      let env = env in
+      let defs = ref [] in
+      let condition = comparison env defs condition in
+      let computed = List.rev !defs in
+      [ While { computed; condition; body = looped_block env returned body } ]]=],
+   why = "Lower keeps a bounds check made in a while loop's body after the loop, where a loop that never ran never made it (either nesting alone holds it: the condition runs last before the loop exits, so its checks stand after it)"},
+  {name = "lower_range_body_keeps_checks", file = "compiler_layers/lower/lower.ml",
+   old = [=[        let inner = nested { env with locals = Slots.add (local_slot counter) (Bound_value value) env.locals; ranges = proving :: env.ranges } in]=],
+   new = [=[        let inner = { env with locals = Slots.add (local_slot counter) (Bound_value value) env.locals; ranges = proving :: env.ranges } in]=],
+   why = "Lower keeps a bounds check made in a range loop's body after the loop, where a loop that never ran never made it"},
+  {name = "lower_choice_keeps_checks", file = "compiler_layers/lower/lower.ml",
+   old = [=[  let gives = lowered (nested env) defs in]=],
+   new = [=[  let gives = lowered env defs in]=],
+   why = "Lower keeps a bounds check made in one arm of a choice after the choice, where the other arm never made it"},
 }
 
 -- One line for each mutation that breaks the rule, naming it and its file.
