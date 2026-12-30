@@ -760,3 +760,148 @@ validates every module (root 23); and differential testing at each
 integer type's edge values (least, largest, -1, 0) across the VM, wasm and
 x86, which would settle every overflow arm mechanically rather than by
 reading.
+
+## Layer 5: x86
+
+The census: four guards, eight guard arms, one boundary (Stack_bytes.of_int),
+five bool matches, 15 partials, 51 bare fields and two `int_key` tables. The
+q495 seeds from the 12-30 review of the last fifteen commits are read
+here in the code; each holds as stated unless the entry says otherwise.
+
+### 25. Code is a flat list of ops and marks, and its structure is rebuilt by search
+
+- **Where:** x86.ml:216, `('r, 'x) step = Op of instr | Mark of label`, the
+  form of every block from selection to encoding (selected_step and
+  machine_step, 221-222).
+- **Symptoms:**
+  - labelled (1929-1935) refuses a block that ends in a mark: "encode: a
+    label ends its block, marking no instruction". marking (219) can build
+    one, `marking label []`; no block does.
+  - allocate finds each loop by pairing a Loop_exit with its Loop_top
+    through `Hashtbl.find tops k` (1097-1100, a census partial).
+  - Two answers to what a loop is: loop_bound (888-895) knows only
+    Loop_top and Loop_exit, the allocator's loops; loops_of (1962-1974)
+    treats any jump back to an earlier label as a loop, the encoder's,
+    and so finds the runtime routines' loops too. Defensible, since the
+    allocator never sees routines, but it is two homes for one word.
+  - reads_forwarded's `clear` (984-995) scans marks to refuse forwarding
+    across a loop's bound.
+- **Should be:** a block a list of `{ marks : label list; op : instr }`, so
+  no block can end in a mark and labelled's guard goes; or structured code
+  (a loop a node holding its body) through selection and allocation,
+  flattened only when it is encoded, so loops are read, not searched for.
+- **Bytes:** none.
+
+### 26. Each block's positions are computed twice, and a patch is found by its length
+
+- **Where:** jumps_off_lines (1976-2036) places every piece to settle which
+  jumps fit in a byte: each label's offset (label_at, 2021-2022) and each
+  instruction's end (ends). encode (2040-2137) walks the pieces again for
+  the labels (2072-2078) and patches.
+- **Symptoms:**
+  - "encode: a short jump out of reach" (2096) exists only because the
+    two placements could disagree.
+  - A Rel32 patch is taken to be the instruction's last four bytes
+    (`String.sub bytes 0 (String.length bytes - 4)`, 2091), and a Rel8 its
+    last byte (2094): `encoded` holds the bytes and the patch apart (1927),
+    so the patch's place in them is a convention.
+- **Should be:** settling resolves each inner jump's displacement, so a
+  Rel8 carries its signed byte and encode patches only places outside the
+  block; and an encoded instruction is its bytes before the hole, the hole
+  and the bytes after, so a patch can't land elsewhere.
+- **Bytes:** none.
+
+### 27. Spilled operands are found twice, the second time with guard arms
+
+- **Where:** placed (1148-1201). `spilled` is a List.filter with a bool match
+  on each operand's location (1171), and the float twin (1172). Each one is
+  then matched again: reloaded (1178-1183) and stored (1184-1189) refuse
+  In_register ("placed: not spilled"), stored refuses Remade ("a write to a
+  remade value"), float_slot_of (1190) refuses In_xmm, and register and
+  xmm_of find a spilled one's scratch with List.assoc (1193, 1195, census
+  partials).
+- **Should be:** a filter_map that keeps each spilled operand with its slot
+  or its remaking, paired with its scratch register as it is chosen. The
+  second match has nothing left to refuse.
+- **The fix deletes:** the census's three guard arms over
+  Allocation.integer and the one over float_location, the two List.assoc,
+  and the bool matches.
+- **Bytes:** none.
+
+### 28. One slot type for four regions of the frame, told apart by arithmetic
+
+- **Where:** `slot = Slot of int` (124). An argument is `Slot (-3 - k)`
+  (argument_slot, 1024), an integer spill `Slot k` (1139), a float spill
+  `Slot (slots + k)` (1142), and a saved register `Slot (frame + j)` (1213).
+  One formula (slot_displacement, 1498) turns each into a displacement.
+- **Allows:** a slot of one region read as another's; each region's base
+  counted where it is made.
+- **Should be:** `Argument of int | Spill of int | Float_spill of int | Saved of
+  int`, the frame's layout one function from the counts to displacements.
+- **Bytes:** none.
+
+### 29. Operands wider than what they can hold
+
+- **condition's Always** (105-119): Cmov Always is a mov (1684), Trap_if
+  Always an unconditional jump, and every caller goes through
+  condition_code's option (1400-1414). Parity exists only for
+  Jump_equality. A jcc condition apart from "always" would hold it.
+- **Bare-int displacements and shifts:** Lea_stack, Load_stack and
+  Store_stack (175-176, 196) and Load_byte (199) take an int that reaches
+  imm's invalid_arg (1480); Shr_imm of int (192) goes through Char.chr
+  (1820). The same gap 0a12d70 closed for displacements' encoded forms,
+  left open at the instruction.
+- **Stack offsets counted by hand:** Draw_line pushes x1..y2 and reads them
+  back at 24, 16, 8 and 0; Expect pushes expected then actual and reads 0
+  and 8; f64_text lays its scratch out by `slot k` arithmetic (1258-1260).
+  Push order and offsets are two places for one layout.
+- **Bytes:** none.
+
+### 30. A jump, a call and a return are one kind of transfer
+
+- **Where:** flow (1913-1925): Transfers holds Jump, Jump_equality, Trap_if,
+  Call and Ret alike. erratum_units (1954-1957) fuses a flags-setting
+  instruction with any transfer after it.
+- **Allows:** a Fused pair the CPU never fuses (a compare before a call).
+  The cost is only a padding choice, but the type says something false.
+- **Should be:** Transfers split into a conditional jump (which fuses) and
+  the rest.
+- **Bytes:** possibly, where a cmp sits before a call; same_bytes decides.
+
+### 31. Smaller shapes in x86, most of them upstream roots
+
+- **A read before its definition makes a fresh register, silently:**
+  temporary (424-430) creates a virtual for any index not yet seen, where
+  wasm's read fails loudly (wasm.ml:525). So x86 relies on Lower's
+  define-before-use order with no guard at all, and on Bounded aliases
+  (alias, 440) landing before the first read. Layer 1's root 1 and layer
+  2's root 14; Bounded aliased at 695, 696 and 793 is layer 2's root 12,
+  constant_given at 670 its root 16.
+- **Messages by text:** Lea_message of a string (177, 393), place's Message
+  (236), found with `Hashtbl.find placed t` (2082): layer 4's root 20.
+- **Every routine emitted, found by equality:** the blocks list every
+  channel's, trap's and width's routine (1364-1369), and locate finds a
+  callee by `Hashtbl.find starts (Entry callee)` (2080); an array's place
+  is `List.nth array_starts k` (2084). Layer 4's roots 21 and 24.
+- **Integer and float twins throughout:** the selection's two tables
+  (398-399), Allocation's two (908), reads_forwarded's two arms (999-1019),
+  allocate's two of each (1090-1092) and scanned run twice (1128-1129).
+  One structure over a kind would halve them, at some cost in GADTs.
+- **The allocation's lookups** (918-922, the census's two guard arms) can't
+  fail: allocate makes it from the very code it is applied to. Typing that
+  takes a per-function key; low value.
+- **run and loops encode the whole program twice** (2140-2141), and kava.ml
+  calls each (kava.ml:20, 31): the loops are a by-product of encoding.
+- **Each id a fresh int from a mutable counter:** next_virtual and
+  next_label (395-419). Labels are unique per selection, and each block's
+  labels are its own table at encode (2072), so they can't collide.
+
+### Layer 5's ranking
+
+1. Root 25, the flat code: three guards and the two answers to what a
+   loop is, all from one shape.
+2. Root 26, the twice-computed positions: the "out of reach" guard and the
+   patch convention.
+3. Root 27, the spilled operands: the census's guard arms here.
+4. Root 28's slot regions and root 29's operands.
+5. Root 30's transfers and root 31's smaller shapes.
