@@ -494,44 +494,81 @@ went in.
 ## Layer 3: vm
 
 The census: two guards, 25 guard arms, 15 bare fields and one `id_index`.
-Nearly all of them are one root.
+Nearly all of them are one root. A cold review (12-30) confirmed it, use
+by use, and found root 19; each claim was read in the code before it
+went in.
+
+### 19. A broken claim escapes the VM's outcome as an OCaml exception (q516)
+
+- **Where:** vm.ml:955-958. execute's handler turns Trap into Trapped and
+  Expect_failure into Failed, and nothing else. `stuck` (820), entry
+  (826) and Fail_unless_same_length (880) each call failwith, so their
+  Failure escapes through kava_vm (kava_vm.ml:11) and the playground
+  (playground.ml:8). The pieces printed so far are lost: kava_vm prints
+  them only after execute returns.
+- **Reachable:** stuck and entry are unreachable after read (root 17).
+  Fail_unless_same_length fires only if check's fixed-lengths claim is
+  wrong, that is, on a compiler bug: the one time its message matters,
+  it comes out as "Fatal error: exception Failure" with the program's
+  output gone.
+- **Should be:** an outcome of its own for a broken claim, the printed
+  pieces flushed first, with its own exit status in Driver.
+- **Bytes:** none for any program; a VM run that breaks the claim changes.
 
 ### 17. The VM's code is verified, but the proof isn't a type
 
 - **Where:** vm.ml:482-543 and 545-692. read, the decoder of kava_vm's
   bytes, already verifies the code: depth_after checks each op's stack
   depth, each slot, global and array index, each call's arity and result,
-  and that each function ends as its kind must (Return in a valued one,
-  Leave or falling off in a void one, falling off in main). But read
-  returns `code`, the same type lower makes (vm.ml:34), and execute
-  (805-958) takes any `code`.
+  each body's slots against its arguments (654), and that each function
+  ends as its kind must (Return in a valued one, Leave or falling off in
+  a void one, falling off in main, which takes no arguments and leaves
+  nothing, 665). But read returns `code`, the same type lower makes
+  (vm.ml:34), and execute (805-958) takes any `code`. Every caller of
+  execute goes through read: kava_vm.ml:11 (by decoded) and
+  playground.ml:8. kava.ml only encodes.
 - **Symptoms:** execute re-handles what read proved:
   - `stuck ()`, "an op found too few values on the stack", at the 21 places
     an op pops (the census's 19 guard arms over `stack`, the one over `run
     depth frame stack test` and the one over `'a list`);
   - Call's three `leaves` arms (926-928, the census's three over
-    `leaves`), which call stuck too;
-  - the census's two guards (`stuck` and `a reference to no array`).
-- **Not proved at all:** that a value used as an array reference is one.
-  References and numbers share `int64` on one stack (a global array's is
-  `Constant (Int64.of_int index)`, vm.ml:83), so entry (821-827) checks at
-  run time: "kava_vm: a reference to no array". The verifier counts depth,
-  not kinds.
-- **Should be:** read gives a type that only verification makes, and that
-  execute can't fail on. Two ways:
-  - decode the verified stack code into a tree, each op holding its
-    operands, so execute walks the tree and needs no stack;
-  - or keep the stack, and have the verifier track each slot's kind
-    (number or reference) and hand execute a code whose ops carry what
-    they pop.
-  - Either removes the reference check with the depth checks.
-- **The fix deletes:** stuck and its 24 uses, and entry's "a reference to
-  no array".
-- **What stays, rightly:** Fail_unless_same_length's failwith (876-881) is
-  the VM checking check's fixed-lengths claim at run time, a check by
-  design. The traps (bounds, overflow, depth) are the language's.
+    `leaves`), which call stuck too. A valued function's body must end
+    in Ends, which only Return, Leave or a Choose whose arms both end can
+    give, so every path raises.
+  - The review checked each of the 24 uses against depth_after's rules
+    (While, Choose, Call, New_array, slots) and found every one dead.
+- **Not proved:** that a value used as an array reference is one.
+  References and numbers share `int64` on one stack. A global array's
+  reference is `Constant (Int64.of_int index)` (vm.ml:83), the same bytes
+  as a number, and a body's header gives only its argument count, not
+  which parameters are arrays. So entry (821-827) checks at run time: "a
+  reference to no array". It also guards a second fact, that the array
+  has been made (`heap.(i)` is None until its New_array runs).
+- **Should be (the review's choice, and mine):** read decodes the
+  verified stack code into a tree, each op holding its operands ("parse,
+  don't validate"). It fits the VM's role, plainly interpreting what was
+  written (Steve, 12-28). The verifier already simulates a stack; it
+  would push partial trees instead of depths. A sketch: numbers and array
+  references as two types (`array_ref = Global_array of int | Param_array
+  of int | Chosen_array of test * array_ref * array_ref`), a `test` record
+  naming a comparison, and statements indexed by valued or void, so
+  Return stands only in a valued body. A kind-tracking verifier instead
+  would leave execute matching on a list, with impossible arms still.
+  - Proving references in the bytes needs a format change: an op for a
+    global array's reference, and the parameters' kinds in each body's
+    header. Bytes change.
+  - Evaluation order: the tree's evaluator must bind operands left to
+    right with `let`, since OCaml evaluates a tuple's parts in no fixed
+    order and a call can print.
+- **The fix deletes:** stuck and its 24 uses, and, with the format change,
+  entry's reference check. That an array is made before it is read is a
+  fact about check's order of globals; to read there.
+- **What stays, rightly:** Fail_unless_same_length is the VM checking
+  check's fixed-lengths claim at run time, a check by design (root 19
+  fixes how it reports). The traps (bounds, overflow, depth) are the
+  language's.
 - **Depends on:** nothing.
-- **Bytes:** none; the .kvm format is unchanged.
+- **Bytes:** none for the tree; .kvm bytes for the reference proof.
 
 ### 18. Smaller shapes in the VM
 
@@ -543,10 +580,36 @@ Nearly all of them are one root.
   "every VM opcode in some program's VM code" holds that each is used,
   not that each decodes. The same `listed` successor chains enumerate
   vocabulary's types (vocabulary.ml:3-7, 21, 203, 213, 219-227, 242-251).
+  A tree decoder (root 17) doesn't remove this.
+- **A comparison has no type:** comparison returns a bare tuple (number,
+  relation, ops) (122), its scalar from the left operand alone, and
+  Choose, While and Expect each split it into ops that push both sides
+  and an op that pops them. Root 17's tree names it.
 - **The frame's layout is counted:** slots = function_locals +
   function_most_indexed (vm.ml:207, 225), and a range loop's recorded
-  lengths sit at `base + k` (172). Layer 1's root 1 (allocation by
-  counting).
+  lengths sit at `base + k` (172), which can't collide, since check marks
+  every range loop inside a fixed loop as fixed outside (check.ml:1425).
+  Layer 1's root 1 (allocation by counting).
+- **The leaves flag is a u32 of 0 or 1,** its conversion written twice
+  (419, 672); `role` (480) restates leaves plus "is main". read's
+  `indexed` bounds its u32 by the file's end, not the block's, so an
+  overrun is refused one byte late (correct, but the reported byte is
+  off).
 - **Each arithmetic op carries some_scalar,** and depth_after spells out
   every integer for exhaustiveness (500-513). That is taste; it holds
   the match exhaustive when a scalar is added.
+- **A question for Steve:** the VM lowers check's guard, copying a guarded
+  loop's body into a fast arm and a checked one (189-191). In the VM it
+  buys nothing, since Growable bounds-checks every index either way, and
+  it doesn't check the guard's proof either. Should the VM drop it, as
+  "the program as written" suggests? The fixed-lengths recording (174-175)
+  earns its place: it checks check's claim.
+
+### Layer 3's ranking
+
+1. Root 19, the escaping Failure: reachable on a compiler bug, losing the
+   output that would show it.
+2. Root 17, the tree decoder: deletes 24 dead arms and names the
+   comparison.
+3. The guard copy question for Steve.
+4. Root 18's format table, then the smaller shapes.
