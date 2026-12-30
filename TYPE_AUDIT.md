@@ -941,10 +941,10 @@ went in.
 - **run and loops are two entry points to one encoding** (2140-2141): kava's
   x86 command and its loops command (kava.ml:20, 31) each encode once,
   where one entry returning the image and its loops would do.
-- **Negate's Through_rax arm is dead** (631-634): Negate borrows
-  integer_code with Subtract, and every Subtract arm gives In_place.
-- **Store_dl_at_rsi duplicates Store_byte (Rsi, 0, Rdx):** both encode as 88
-  16 (1741-1743, 1846-1850).
+- **Two dead pieces, removed 12-30** (same_bytes held every program): Negate's
+  Through_rax arm, which borrowed integer_code's Subtract (every Subtract
+  arm gives In_place; subtracted now serves both), and Store_dl_at_rsi,
+  which encoded the bytes Store_byte (Rsi, 0, Rdx) does.
 - **Jump_equality's literal 0x02** (1776), the length of the jump it skips,
   belongs with root 29's hand-counted offsets.
 - **Each id a fresh int from a mutable counter:** next_virtual and
@@ -967,3 +967,90 @@ Tools the review named: line coverage of x86.ml over the test programs,
 which would show the dead arms and guards that never fire; and an
 encoding table matching each instruction's bytes against every other's,
 which would have found the duplicate store.
+
+## Layer 6: Pascal
+
+The census: no guard, guard arm, boundary, bool match or partial; 15 bare
+fields. Pascal reads Check's tree, by Steve's design (root 13).
+
+### 34. Pascal flattens Check's tree itself
+
+- **Where:** pascal.ml:45-50 and 60-62. A `temporaries` counter numbers each
+  intermediate value, as Lower's numbering does, and `into` gives each a
+  Set. A range loop is Check.range_loop's (222-226), its `step` option
+  handled again (225, layer 1's root 3). Pascal takes no lengths and no
+  guard (221), so it is the one backend that runs a range loop exactly as
+  written.
+- **What it is:** the cost of root 13's design (two IRs), not a type gap.
+  If Lower is ever split into a flattening pass and its optimisations,
+  Pascal could read the first and drop its own.
+- **Bytes:** none.
+
+### 35. Smaller shapes in Pascal
+
+- **slot is three int namespaces** (1: Local, Global, Temporary), named l, g
+  and t in the Pascal it writes (289). A global array's reference is its
+  index as a number, `Bits (Int64.of_int index)` (76), as in the VM
+  (layer 3's root 17).
+- **A function's body is matched in four arms** (246-253): layer 1's root 5.
+- **The language's arithmetic is a fourth time in Pascal's runtime**
+  (kava_runtime.pas: Add_narrow, Divide_signed and the rest, called by name
+  from computed_text, 305-333), beside the VM's OCaml, wasm's and x86's
+  instruction sequences. By design, each backend held to the others by the
+  gate's oracles; the differential testing in q501 would hold the edges.
+
+## Pass 1's ranking, across layers
+
+By the rules q495 sets: a root that causes a real bug first (q515, fixed
+12-30, was root 4's; q516, queued, is root 19's), then roots whose
+failure would be silent, then by what a fix deletes, upstream before
+downstream, byte-identical fixes before behaviour changes.
+
+1. **Root 1, the ids** (check, and again in lower as root 14): identity,
+   allocation and a function's number in one int. Upstream of roots 10,
+   11 and 14, of root 12's search, of root 22's frame tables and root
+   31's silent fresh register, and of the inliner's twice-computed slot.
+   The most symptoms in every layer; no byte.
+2. **Root 15, lower's bounds-check scoping by convention:** a missing
+   `nested` would drop a bounds check silently. Now held by a mutation a
+   program kills at every site; the fix is a shape that can't forget.
+3. **Root 32, x86's register roles:** a routine edited to use the pool
+   would corrupt its callers silently.
+4. **Root 3, facts derived from a Range and stored in it:** a stale guard
+   that claimed too much would drop a bounds check silently. Safe today.
+5. **Root 12, Bounded an integer under another name:** deletes lower's
+   proof apparatus and the backends' six aliases; needs nothing else.
+6. **Root 2, the scalar index:** with root 1, deletes lower's `mismatched`
+   arms and the fallbacks that hand back their input.
+7. **Root 17, the VM's verified code not a type:** a tree decoder deletes
+   24 dead arms.
+8. **Roots 25 and 26, x86's flat code and twice-placed positions:** its
+   structural guards and the patch convention.
+9. **Roots 23 and 24, wasm:** a valued function's validity resting on the
+   depth check, and an array's room computed twice.
+10. **Root 4, the two typing walks** (its bug fixed; the walks remain).
+11. **Roots 33 and 27, x86's remade constants and spilled operands:** the
+    census's guard arms in placed.
+12. **Roots 20 and 21, messages by text and the function space as lists,**
+    in wasm and x86 alike.
+13. **Root 19, the VM's escaping Failure** (q516).
+14. **Root 5, a function body's four constructors:** mechanical, many arms.
+15. **Root 6, parse admitting what check refuses.**
+16. **Roots 28, 29 and 30, x86's slots, operands and transfers.**
+17. The rest: roots 8 (the walks, after the roots that reshape them), 9,
+    11, 13, 14, 16, 18, 22, 31, 34 and 35, each small or by design.
+
+### Questions for Steve
+
+1. Root 7: may vocabulary move below lex, so each word of the language
+   (`<`, `i64`, a position) has one type?
+2. Root 18: should the VM drop check's guard copy, which buys it nothing,
+   as "the program as written" suggests?
+
+### What pass 2 should look for
+
+The reviews kept finding the same compounding pattern: a fact computed in
+one place and recomputed, or trusted, in another (the inliner's result
+slot, an array's room, a block's positions, the messages, a loop). Pass 2,
+after the approved fixes land, should audit for that pattern by name:
+each fact a layer receives, and whether it recomputes it.
