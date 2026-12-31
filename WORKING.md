@@ -337,6 +337,13 @@ me").
 
 ## 6. Speed and races
 
+**Races are postponed** (Steve 12-31: "Let's postpone races for quite a
+while. I'm confident that cleaner code will preserve our current race
+numbers if we proceed carefully and get good reviews."). The gate still
+holds each benchmark's frozen code, which only its race writes, so a
+change that moves a benchmark's bytes waits until races resume; every
+other change lands on its gate, same_bytes and reviews.
+
 **Performance is tuned from first principles, one layer at a time.** Look at
 the real hot loops first. A backend's choice stays in that backend; a fact
 about the program goes higher, once, for every backend. A clear win on x86
