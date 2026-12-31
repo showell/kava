@@ -6,6 +6,7 @@
 --   shale quality_assurance/brief.shale role=implementer column=pascal note=PATH pattern=COMMIT
 --   shale quality_assurance/brief.shale role=types_review column=pascal note=PATH slots=PATH
 --   shale quality_assurance/brief.shale role=diff_review column=pascal slots=PATH
+--   shale quality_assurance/brief.shale role=diff_review column=pascal slots=PATH commit=HEAD
 --   shale quality_assurance/brief.shale role=task column=random_programs task=PATH
 --
 -- note= and slots= are Shale paths (essays:notes/x.note, scratch:...); the
@@ -15,7 +16,10 @@
 -- implementer gets "The implementer", a reviewer "The review brief". The note
 -- is the column's types note; slots is the session's filled slots (the
 -- program, the standing calls applied, what to read first, known unknowns,
--- out of scope), written for this column; a diff review's brief adds
+-- out of scope), written for this column; commit= makes a diff review's
+-- input a pushed commit, HEAD, in place of the uncommitted diff (q522; Steve
+-- 12-31: "Each agent should use their own sub agents for immediate
+-- reviews"); a diff review's brief adds
 -- same_bytes.shale's stamp of the working tree as slot 7's record, and
 -- refuses to be written without a current one (same_bytes_stamp.shale).
 -- role=task is work outside a
@@ -52,6 +56,8 @@ local task = arg("task", "")
 if role == "task" and (task == "" or not exists(task)) then brief_fail("task needs task=, an existing file saying the work") end
 if role ~= "diff_review" and role ~= "task" and note == "" then brief_fail(role .. " needs note=, the column's types note") end
 if (role == "types_review" or role == "diff_review") and slots == "" then brief_fail(role .. " needs slots=, the session's filled slots") end
+local commit = arg("commit", "")
+if commit ~= "" and role ~= "diff_review" then brief_fail("commit= is a diff review's: the pushed commit it reviews") end
 local pattern = arg("pattern", "")
 if role == "implementer" and pattern == "" then brief_fail("implementer needs pattern=, the commit WORKING calls the last column's worked pattern") end
 if note ~= "" and not exists(note) then brief_fail("note= " .. note .. " does not exist") end
@@ -68,6 +74,8 @@ elseif role == "implementer" then
   push(parts, "Your contract is the types note: " .. real(note) .. ". What it doesn't name isn't built. A feature that lands gains its line in " .. kava .. "/INFLUENCES.md. The worked pattern to read first is commit " .. pattern .. " (git show " .. pattern .. ", through Shale).\n")
 elseif role == "types_review" then
   push(parts, "This is the types review. Its input is the types note: " .. real(note) .. ". Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program.\n")
+elseif commit ~= "" then
+  push(parts, "This is the diff review. Its input is commit " .. commit .. " in " .. kava .. ", already pushed (git show " .. commit .. ", through Shale). Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program: check each expected output by reading its program.\n")
 else
   push(parts, "This is the diff review. Its input is the uncommitted diff in " .. kava .. " (git diff, and git status for new files, through Shale). Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program: check each expected output by reading its program.\n")
 end
@@ -76,7 +84,7 @@ if slots ~= "" then
   push(parts, "\n## This column's slots, filled by the session\n\n" .. read(slots))
 end
 if role == "diff_review" then
-  push(parts, "\n## Slot 7's record: same_bytes.shale's stamp of this working tree\n\n" .. join(same_bytes_record(WHO), "\n") .. "\n")
+  push(parts, "\n## Slot 7's record: same_bytes.shale's stamp of the change\n\n" .. join(same_bytes_record(WHO, commit), "\n") .. "\n")
 end
 
 mkdir("_build/briefs")

@@ -6,7 +6,7 @@
 --   use("./same_bytes_stamp.shale")
 --   local head, tree = head_commit(who), working_tree_hash(who)   before it builds
 --   write_same_bytes_stamp(base, head, tree, held, differs)    as it ends
---   same_bytes_record(who)    the stamp's lines, or a stop: none, or stale
+--   same_bytes_record(who, commit)    the stamp's lines, or a stop: none, or stale
 --
 -- The stamp is _build/same_bytes.stamp, a line each:
 --   base <commit>      the commit held to
@@ -19,7 +19,8 @@
 -- stamp's and its base is HEAD, the commit the change goes on: an edit, a
 -- new file or a removed one since makes it another tree's, and a run with
 -- base= further back holds the change to another commit; the brief refuses
--- either.
+-- either. A pushed commit's review (commit= a commit, which must be HEAD,
+-- the tree clean) instead wants the run with base= its parent.
 
 const SAME_BYTES_STAMP = "_build/same_bytes.stamp"
 
@@ -72,7 +73,13 @@ function write_same_bytes_stamp(base, head, tree, held, differs)
 end
 
 -- The stamp's lines while it is current, else a stop saying why.
-function same_bytes_record(who)
+function short_commit(who, rev)
+  local r = run({"git", "rev-parse", "--short=12", rev}, {timeout_ms = 10000, whole = 1000, want = "nonzero:a name git may not know"})
+  if r.ended ~= "exit" or r.code ~= 0 then stamp_fail(who, "git rev-parse " .. rev .. ": " .. trim(r.out)) end
+  return trim(r.out)
+end
+
+function same_bytes_record(who, commit)
   if not exists(SAME_BYTES_STAMP) then stamp_fail(who, "no " .. SAME_BYTES_STAMP .. ": run shale quality_assurance/same_bytes.shale on the change first") end
   local got = {}
   for l in lines(read(SAME_BYTES_STAMP)) do
@@ -84,7 +91,13 @@ function same_bytes_record(who)
   end
   local head = head_commit(who)
   if got.head ~= head then stamp_fail(who, SAME_BYTES_STAMP .. " is of HEAD " .. got.head .. ", and HEAD is " .. head .. ": run same_bytes.shale again") end
-  if got.base ~= got.head then stamp_fail(who, SAME_BYTES_STAMP .. " held the change to " .. got.base .. ", not to HEAD " .. got.head .. ", the commit it goes on: run same_bytes.shale again with no base=") end
+  if commit == "" then
+    if got.base ~= got.head then stamp_fail(who, SAME_BYTES_STAMP .. " held the change to " .. got.base .. ", not to HEAD " .. got.head .. ", the commit it goes on: run same_bytes.shale again with no base=") end
+  else
+    if short_commit(who, commit) ~= head then stamp_fail(who, "commit=" .. commit .. " is not HEAD " .. head .. ": a pushed commit is reviewed while it is HEAD") end
+    local parent = short_commit(who, head .. "^")
+    if got.base ~= parent then stamp_fail(who, SAME_BYTES_STAMP .. " held the tree to " .. got.base .. ", not to " .. parent .. ", the parent of " .. commit .. ": run same_bytes.shale base=" .. parent) end
+  end
   if got.tree ~= working_tree_hash(who) then stamp_fail(who, SAME_BYTES_STAMP .. " is of another working tree than this one (an edit since it ran): run same_bytes.shale again") end
   return lines(trim(read(SAME_BYTES_STAMP)))
 end
