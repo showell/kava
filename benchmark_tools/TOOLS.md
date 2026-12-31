@@ -68,7 +68,9 @@ all the caveats."
   `slower=accepted` records that slowdown, which its commit then explains
   (Steve 12-29: "We can allow slowdowns when the commit says so. We should
   obviously be extremely skeptical of any slowdown."). Any slowdown at all
-  prints `SLOWER:`.
+  prints `SLOWER:`, and a slower median within the noise is not recorded: the
+  bar never creeps slower, and only `slower=accepted` moves it up (Steve
+  12-31: "agree").
 - **`hot_loop.shale`**, where the instructions go: a contestant under
   callgrind, its totals, its instructions a pass of the hot loop, and the hot
   code disassembled with each instruction's count and simulated

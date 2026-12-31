@@ -512,7 +512,10 @@ end
 -- A kava contestant whose code changed stops the race when its median
 -- doesn't settle, or when it is slower than the bar's by more than
 -- SLOWER_PERCENT, unless the race was given slower=accepted, which its
--- commit then explains; any slowdown at all is printed as SLOWER. The
+-- commit then explains; any slowdown at all is printed as SLOWER, and a
+-- slower median within the noise leaves its bar where it was, so the bar
+-- never creeps slower one quiet slowdown at a time; slower=accepted records
+-- it (Steve 12-31, "agree"). The
 -- frozen code is the race's own build, so the frozen x86's sha256 is the
 -- one its bar row holds, and no other tool writes it (Steve 12-29: "We
 -- can't just refreeze the bytes generated for benchmark programs without
@@ -525,13 +528,15 @@ function race_recorded(who, tool, name, contestants, n, runs, what, wanted, wall
   local stops = {}
   for c in contestants do
     local s = settled_median(who, tool, c, n, figure, runs, what, wanted, walls[c.name], since)
-    push(settled, {c = c, s = s})
+    local entry = {c = c, s = s, slower = false}
+    push(settled, entry)
     if starts_with(c.name, "kava-") and not s.unchanged then
       if not s.settled then
         push(stops, c.name .. "'s median didn't settle")
       else
         local was = perf_was(tool, c.name, n, figure)
         if was.found and s.median > was.value then
+          entry.slower = true
           print("SLOWER: " .. c.name .. " " .. s.median .. " ms against the bar's " .. was.value .. " ms, " .. ((s.median - was.value) * 100 // was.value) .. "% slower")
           if s.median * 100 > was.value * (100 + SLOWER_PERCENT) and not accepted then
             push(stops, c.name .. " is slower than the bar by more than the box's noise of " .. SLOWER_PERCENT .. "%")
@@ -545,7 +550,11 @@ function race_recorded(who, tool, name, contestants, n, runs, what, wanted, wall
     fail(who .. ": nothing recorded, nothing frozen. A slowdown is checked with ab_time.shale against the commit before (TOOLS.md); slower=accepted records it, and its commit says why")
   end
   for x in settled do
-    if x.s.settled then perf_record(tool, x.c.name, n, x.c.image, {{name = figure, value = "" .. x.s.median}}) end
+    if x.slower and not accepted then
+      print("not recorded: " .. x.c.name .. "'s slower median leaves the bar where it was; slower=accepted records it, and its commit says why")
+    elseif x.s.settled then
+      perf_record(tool, x.c.name, n, x.c.image, {{name = figure, value = "" .. x.s.median}})
+    end
   end
   if n ~= full.n or runs ~= full.runs then
     print("not frozen: n=" .. n .. ", runs=" .. runs .. " is not " .. name .. "'s full race, n=" .. full.n .. ", runs=" .. full.runs)
