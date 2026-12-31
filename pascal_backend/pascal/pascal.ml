@@ -261,12 +261,12 @@ let kava_function f =
   in
   { index = Check.function_index f; parameters; locals = Check.function_locals f; temporaries = counter.next; gives; body }
 
-let lower { Check.functions; main; main_locals; globals; global_arrays } =
+let lower ({ Check.functions; main } as checked) =
   let functions = List.map kava_function functions in
   let counter = { next = 0 } in
   let main = List.concat_map (top counter) main in
-  { globals; functions; main_locals; main_temporaries = counter.next;
-    arrays = global_arrays;
+  { globals = Check.main_globals checked; functions; main_locals = Check.main_locals checked; main_temporaries = counter.next;
+    arrays = List.length (Check.main_arrays checked);
     main;
   }
 
