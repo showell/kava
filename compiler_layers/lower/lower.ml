@@ -781,12 +781,12 @@ let main inlined fixed tops =
   snd (List.fold_left lowered_top (empty inlined fixed, []) tops)
 
 let program ~hoisting inlined =
-  let ({ Check.functions; main = tops } as checked) = Check.Inlined.program inlined in
+  let ({ Check.functions; main = tops; main_locals = _; globals; global_arrays = _ } as checked) = Check.Inlined.program inlined in
   let fixed = List.fold_left (fun found { Check.global; length } -> Slots.add global length found) Slots.empty (Check.fixed_lengths checked) in
   {
     functions = List.map (func inlined hoisting fixed) functions;
     main = main inlined fixed tops;
-    globals = Check.main_globals checked;
+    globals;
   }
 
 let operation_name : type t. t operation -> string = function

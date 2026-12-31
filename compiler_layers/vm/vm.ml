@@ -114,7 +114,7 @@ let operation_of : type k. k Vocabulary.operator -> k Vocabulary.scalar -> opera
 
 let kind = function Check.Scalar_parameter _ -> Number_parameter | Check.Array_parameter _ -> Array_parameter
 
-let lower ({ Check.functions; main } as checked) : code =
+let lower ({ Check.functions; main; main_locals; globals; global_arrays } as checked) : code =
   let _, _, place =
     List.fold_left
       (fun (valued, void, place) f ->
@@ -255,10 +255,10 @@ let lower ({ Check.functions; main } as checked) : code =
   {
     valued = List.concat_map valued_of functions;
     void = List.concat_map void_of functions;
-    main_slots = Check.main_locals checked + Check.main_most_indexed checked;
-    main = List.concat_map (top (Check.main_locals checked)) main;
-    globals = Check.main_globals checked;
-    arrays = List.length (Check.main_arrays checked);
+    main_slots = main_locals + Check.main_most_indexed checked;
+    main = List.concat_map (top main_locals) main;
+    globals;
+    arrays = global_arrays;
   }
 
 type opcode =

@@ -251,7 +251,7 @@ type top =
   | Set_global : { global : 'k Global.t; init : 'k expr } -> top
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
   | Statement : nothing statement -> top
-type checked = { functions : func list; main : top list }
+type checked = { functions : func list; main : top list; main_locals : int; globals : int; global_arrays : int }
 
 let rec returning_statements { earlier; last } = earlier @ [ Step (step_of_ending last) ]
 
@@ -415,7 +415,6 @@ and binds statements = List.fold_left (fun count statement -> count + statement_
 
 let main_statements main = List.filter_map (function Statement s -> Some s | Set_global _ | Set_array_global _ -> None) main
 
-let main_locals { main; functions = _ } = binds (main_statements main)
 
 let indexed_count = function
   | Lengths_of_its_body (Every_length_fixed held) -> List.length held
@@ -433,17 +432,8 @@ and looped_most_indexed body =
 and most_indexed statements =
   List.fold_left (fun most statement -> match statement with Step s -> max most (step_most_indexed s) | Bind _ -> most) 0 statements
 
-let main_most_indexed { main; functions = _ } = most_indexed (main_statements main)
+let main_most_indexed { main; functions = _; main_locals = _; globals = _; global_arrays = _ } = most_indexed (main_statements main)
 
-let main_globals { main; functions = _ } =
-  List.fold_left (fun count top -> match top with Set_global _ -> count + 1 | Set_array_global _ | Statement _ -> count) 0 main
-
-let main_arrays { main; functions = _ } =
-  List.filter_map
-    (function
-      | Set_array_global { global; elements } -> Some (Some_scalar (Array_global.scalar global), List.length elements)
-      | Set_global _ | Statement _ -> None)
-    main
 
 let function_index = function
   | Valued { id; body = _ } -> Func.index id
@@ -1474,7 +1464,7 @@ module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
     | Void { id = _; body = Void_returns_anywhere statements } -> List.fold_left (statement (fun () -> [])) [] statements
     | Void { id = _; body = Void_returns_at_end statements } -> List.fold_left (statement never) [] statements
 
-  let walk { functions; main } =
+  let walk { functions; main; main_locals = _; globals = _; global_arrays = _ } =
     List.map (fun reach -> (Main_frame, reach)) (List.fold_left top [] main)
     @ List.concat_map (fun f -> List.map (fun reach -> (Function_frame (function_index f), reach)) (func f)) functions
 end
@@ -1484,7 +1474,7 @@ type array_key = Global_array of int | Frame_array of frame * int
 let array_key frame (Some_held held) =
   match identity held with Global_array_identity index -> Global_array index | Parameter_identity slot -> Frame_array (frame, slot)
 
-let fixed_lengths ({ functions = _; main } as checked) =
+let fixed_lengths ({ functions = _; main; main_locals = _; globals = _; global_arrays = _ } as checked) =
   let reaches = Walk_program_to_list_each_array_a_push_or_an_argument_reaches.walk checked in
   let passed_on = Hashtbl.create 16 in
   let pushed = Hashtbl.create 16 in
@@ -1908,10 +1898,10 @@ let library_statement = function
 
 let program_checked from_library = function
   | { scope = _; local = _; global = _; array = _; func = _; functions = _; main = []; lets = _ } -> Error Nothing_runs
-  | { scope = _; local = _; global = _; array = _; func = _; functions; main; lets } ->
+  | { scope = _; local; global; array; func = _; functions; main; lets } ->
       let main = List.rev main in
       let* () = assigned (List.rev lets) (Walk_block_to_list_every_local_it_assigns.walk (main_statements main)) in
-      Ok ({ functions = List.rev functions; main = List.rev from_library.main @ main } : checked)
+      Ok ({ functions = List.rev functions; main = List.rev from_library.main @ main; main_locals = local; globals = global; global_arrays = array } : checked)
 
 let run { library; program } =
   match List.find_map library_statement library with
@@ -1983,7 +1973,7 @@ module Walk_program_to_list_the_functions_called_by_main_and_by_each_function = 
     | Set_array_global { global = _; elements } -> List.concat_map expr elements
     | Statement s -> statement never s
 
-  let walk ({ functions; main } : checked) =
+  let walk ({ functions; main; main_locals = _; globals = _; global_arrays = _ } : checked) =
     {
       from_main = List.concat_map top main;
       from_each_function =
@@ -2443,7 +2433,7 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
         (tops @ List.map (fun s -> Statement s) (kept [ s ] statements), next)
     | (Set_global _ | Set_array_global _) as global -> (tops @ [ global ], next)
 
-  let walk calls ({ functions; main } as program : checked) =
+  let walk calls ({ functions; main; main_locals; globals = _; global_arrays = _ } as program : checked) =
     let below = below_recursion calls in
     let inlining, functions =
       List.fold_left
@@ -2452,8 +2442,8 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
           (with_callee_if_inlinable calls inlining f, done_ @ [ f ]))
         ({ callees = [] }, []) functions
     in
-    let main, _ = List.fold_left (top inlining) ([], main_locals program) main in
-    { functions; main }
+    let main, main_locals = List.fold_left (top inlining) ([], main_locals) main in
+    { program with functions; main; main_locals }
 end
 
 module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = struct
@@ -2559,9 +2549,9 @@ module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = str
         match as_literal init with Some literal -> (Literal (global, literal) :: literals, tops @ [ found ]) | None -> (literals, tops @ [ found ]))
     | Set_array_global _ | Statement _ -> (literals, tops @ [ found ])
 
-  let walk ({ functions; main } : checked) =
+  let walk ({ functions; main; main_locals = _; globals = _; global_arrays = _ } as program : checked) =
     let literals, main = List.fold_left bound_in_order ([], []) main in
-    { functions = List.map (func literals) functions; main }
+    { program with functions = List.map (func literals) functions; main }
 end
 
 module Inlined : sig

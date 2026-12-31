@@ -153,7 +153,7 @@ type top =
   | Set_global : { global : 'k Global.t; init : 'k expr } -> top
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
   | Statement : nothing statement -> top
-type checked = { functions : func list; main : top list }
+type checked = { functions : func list; main : top list; main_locals : int; globals : int; global_arrays : int }
 
 val returning_statements : 'r returning_block -> 'r statement list
 val arithmetic_scalar : 'k arithmetic -> 'k scalar
@@ -199,10 +199,7 @@ type refusal =
 
 val refusal_text : refusal -> string
 
-val main_locals : checked -> int
 val main_most_indexed : checked -> int
-val main_globals : checked -> int
-val main_arrays : checked -> (some_scalar * int) list
 val function_index : func -> int
 val function_parameters : func -> parameter list
 val function_body_lengths : func -> body_lengths
