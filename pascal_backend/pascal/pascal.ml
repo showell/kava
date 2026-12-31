@@ -252,7 +252,7 @@ let kava_function f =
   in
   let gives, body =
     match f with
-    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> (Gives_value, List.concat_map (statement counter give) body)
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere returning } -> (Gives_value, List.concat_map (statement counter give) (Check.returning_statements returning))
     | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> (Gives_nothing, List.concat_map (statement counter (fun () -> [ Leave ])) body @ [ Leave ])
     | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
         let body = List.concat_map (statement counter Vocabulary.never) body in

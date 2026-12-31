@@ -220,15 +220,12 @@ let lower ({ Check.functions; main } as checked) : code =
   let returned value = Return (expr value)
    in
 
-  let rec valued_block base statements =
-    let lowered earlier = List.concat_map (statement base [] returned) (List.rev earlier) in
-    match List.rev statements with
-    | Check.Step (Check.Return value) :: earlier -> { statements = lowered earlier; ending = Returns (expr value) }
-    | Check.Step (Check.If { condition; chosen; otherwise }) :: earlier ->
-        { statements = lowered earlier; ending = Branches { test = test condition; chosen = valued_block base chosen; otherwise = valued_block base otherwise } }
-    | Check.Step (Check.Print _ | Check.Draw_line _ | Check.Assign _ | Check.Assign_index _ | Check.Assign_proved _ | Check.Push _ | Check.Expect _ | Check.Run _ | Check.Loop _) :: _
-    | Check.Bind _ :: _ | [] ->
-        invalid_arg "Vm: a valued body check says returns on every path ends otherwise"
+  let rec valued_block base { Check.earlier; last } =
+    let statements = List.concat_map (statement base [] returned) earlier in
+    match last with
+    | Check.Ends_with_return value -> { statements; ending = Returns (expr value) }
+    | Check.Ends_with_if { condition; chosen; otherwise } ->
+        { statements; ending = Branches { test = test condition; chosen = valued_block base chosen; otherwise = valued_block base otherwise } }
    in
 
   let top base = function

@@ -1320,6 +1320,13 @@ Across the spine, by what each root removes:
    Unreachable follows from that, not from the trap list. Lower.Valued
    already said a valued function never falls off. The full form (one
    body type in check) is asked for only by check's own copies.
+   The VM asked for one more piece, which pass 1's census missed: its
+   valued block guarded "returns on every path" with an invalid_arg.
+   Done 12-31, byte-identical: Valued_returns_anywhere holds a
+   returning_block, whose last step is a return or an if with both
+   branches ending that way. Check builds it where it decides the fact,
+   and the VM's match on it is total. Lower, Pascal and check's own walks
+   read it back as plain statements (returning_statements).
 6. **Def-before-use** (Lower 4, wasm 2) stays a boundary by design; an
    IR verifier in the gate (q501's list) would hold it.
 

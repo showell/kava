@@ -733,8 +733,8 @@ let func inlined hoisting fixed f =
   in
   let env = { env with hoisted } in
   match f with
-  | Check.Valued { id; body = Check.Valued_returns_anywhere statements } ->
-      Valued { id = func_of env id; parameters; body = computes entry @ fst (block env expr statements) }
+  | Check.Valued { id; body = Check.Valued_returns_anywhere returning } ->
+      Valued { id = func_of env id; parameters; body = computes entry @ fst (block env expr (Check.returning_statements returning)) }
   | Check.Valued { id; body = Check.Valued_returns_at_end { statements; gives } } ->
       let code, env = block env never_returned statements in
       let defs = ref [] in
