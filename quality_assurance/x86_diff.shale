@@ -12,7 +12,7 @@
 --   ... lines=200   how much of the diff to print (80 by default)
 --   ... padding=kept  keep the padding nops (nop, xchg ax,ax), which are
 --       dropped by default and counted apart: they move with any change
---       before a loop, and say nothing while speed is suspended
+--       before a loop, and the JCC rule, not the diff, is what holds them
 --
 -- Each side is listed by benchmark_tools/contestants.shale's x86_text, the
 -- function that writes the frozen code, so a listing here is one the gate
