@@ -107,6 +107,17 @@ make copies of the language's meaning. The rule serves its reasons and
 bends where a reason is compelling (Steve 12-28: "It's the whole spirit of
 the law trumps the letter of the law.").
 
+**A layer is one dune library, split into modules along its seams.** The
+layer's main module (check.ml with check.mli, x86.ml) stays its one
+interface to the layers after it. The parts inside it, such as x86's
+stages from its machine model to its layout and check's tree, refusals,
+loop facts, checker and inliner, are that library's own modules. Shale's
+`cookbook:ocaml/find_seams.shale` finds them, and its `cuts=` reads what a
+split makes the parts share. OCaml refuses a cycle between modules, so the
+parts' uses can't loop. Nothing stops a part from reaching sideways into
+another, which is the price of not making each part a library of its own
+(Steve 12-31: "agree with leans").
+
 **Only the layers a program forces.** A layer is added when a program meets
 a fact that needs it, and the commit that adds it names the fact. Things
 that are the same stay in the same structures until they must diverge
