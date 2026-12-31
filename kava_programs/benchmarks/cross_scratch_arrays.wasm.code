@@ -1575,7 +1575,7 @@
   (local $35 i64)
   (local $36 i64)
   (local $scratch i64)
-  (block $block3
+  (block
    (block $block2
     (block $block
      (block $block1
@@ -2057,7 +2057,6 @@
         (local.get $scratch)
        )
       )
-      (br $block3)
      )
      (call $11)
      (unreachable)

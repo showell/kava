@@ -105,7 +105,7 @@ type instr =
   | Element_address of { elements : elements_at; index : read; width : width }
   | Copy_elements of { header : int; block : int; counter : int; length : int; width : width }
 
-type ending = Falls_off | Gives_by_falling_off | Gives_by_return
+type ending = Falls_off | Gives_by_falling_off
 type body = { locals : valtype list; code : instr list; ending : ending }
 
 type kava_function = { arguments : int; body : body }
@@ -716,18 +716,18 @@ let rec valued_code : type k. frame -> k Lower.valued_body -> instr list =
  fun f { Lower.earlier; last } ->
   let code = List.concat_map (statement f returned_value) earlier in
   match last with
-  | Lower.Ends_with_return v -> code @ returned_value f v
+  | Lower.Ends_with_return v -> code @ [ value f v ]
   | Lower.Ends_with_if { condition; chosen; otherwise } ->
       let tested = comparison f condition in
       let chosen_code = valued_code f chosen in
       let otherwise_code = valued_code f otherwise in
-      code @ tested @ [ If (chosen_code, otherwise_code) ]
+      code @ tested @ [ If_i64 (chosen_code, otherwise_code) ]
 
 let kava_function = function
   | Lower.Valued { id; parameters; body } ->
       let f = frame parameters in
       let code = valued_code f body in
-      (Lower.Func.index id, { arguments = List.length parameters; body = { locals = List.rev f.declared; code = enter @ code; ending = Gives_by_return } })
+      (Lower.Func.index id, { arguments = List.length parameters; body = { locals = List.rev f.declared; code = enter @ code @ leave; ending = Gives_by_falling_off } })
   | Lower.Void { id; parameters; body } ->
       let f = frame parameters in
       let code = List.concat_map (statement f returned_nothing) body in
@@ -806,7 +806,7 @@ let routine_signature = function
   | Array_push _ -> I64s { taking = 2; giving = 0 }
 
 let routine routine body = (Routine routine, routine_signature routine, body)
-let gives_of = function Falls_off -> 0 | Gives_by_falling_off | Gives_by_return -> 1
+let gives_of = function Falls_off -> 0 | Gives_by_falling_off -> 1
 
 let position wanted items =
   let rec go i = function
@@ -1064,8 +1064,7 @@ let functype bytes (params, results) =
 let with_trap_blocks array_at scratch_at text_at index bytes ending code =
   match List.filter (fun t -> List.mem t (traps_in code)) Vocabulary.traps with
   | [] -> (
-      List.iter (instr array_at scratch_at text_at index outside bytes) code;
-      match ending with Gives_by_return -> instr array_at scratch_at text_at index outside bytes Unreachable | Falls_off | Gives_by_falling_off -> ())
+      List.iter (instr array_at scratch_at text_at index outside bytes) code)
   | used ->
       let k = List.length used in
       for _ = 0 to k do
@@ -1073,7 +1072,7 @@ let with_trap_blocks array_at scratch_at text_at index bytes ending code =
       done;
       let inner = { depth = k + 1; traps = List.mapi (fun i t -> (t, k - i)) used } in
       List.iter (instr array_at scratch_at text_at index inner bytes) code;
-      instr array_at scratch_at text_at index outside bytes (match ending with Gives_by_falling_off -> Return | Falls_off | Gives_by_return -> Br k);
+      instr array_at scratch_at text_at index outside bytes (match ending with Gives_by_falling_off -> Return | Falls_off -> Br k);
       List.iter
         (fun t ->
           Buffer.add_char bytes '\x0b';
@@ -1081,7 +1080,7 @@ let with_trap_blocks array_at scratch_at text_at index bytes ending code =
           instr array_at scratch_at text_at index outside bytes Unreachable)
         used;
       Buffer.add_char bytes '\x0b';
-      (match ending with Gives_by_return | Gives_by_falling_off -> instr array_at scratch_at text_at index outside bytes Unreachable | Falls_off -> ())
+      (match ending with Gives_by_falling_off -> instr array_at scratch_at text_at index outside bytes Unreachable | Falls_off -> ())
 
 let function_body array_at scratch_at text_at index bytes { locals; code; ending } =
   let content = Buffer.create 64 in

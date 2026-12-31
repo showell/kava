@@ -459,7 +459,7 @@ let marked b l =
       b.open_name <- Some l
 
 let built b =
-  closed b Falls_off;
+  (match (b.open_name, b.open_body) with None, [] -> () | Some _, _ | None, _ :: _ -> closed b Falls_off);
   List.rev b.finished
 
 let blocks_of steps =
@@ -953,10 +953,8 @@ let rec valued : type k. selection -> k Lower.valued_body -> unit =
       let k = label s in
       unless s condition (Otherwise k);
       valued s chosen;
-      put s (Jump (Always, Joined k));
       mark s (Otherwise k);
-      valued s otherwise;
-      mark s (Joined k)
+      valued s otherwise
 
 let select f =
   let s = selection () in

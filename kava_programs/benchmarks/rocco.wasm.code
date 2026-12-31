@@ -9050,7 +9050,7 @@
   (local $10 i64)
   (local $11 i64)
   (local $scratch i64)
-  (block $block4
+  (block
    (block $block3
     (block $block
      (block $block2
@@ -9230,7 +9230,6 @@
          (local.get $scratch)
         )
        )
-       (br $block4)
       )
       (call $11)
       (unreachable)
@@ -9379,7 +9378,7 @@
   (local $129 i64)
   (local $130 i64)
   (local $scratch i64)
-  (block $block4
+  (block
    (block $block2
     (block $block
      (block $block3
@@ -11545,7 +11544,6 @@
          (local.get $scratch)
         )
        )
-       (br $block4)
       )
       (call $11)
       (unreachable)
