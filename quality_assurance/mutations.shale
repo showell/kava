@@ -178,7 +178,7 @@ const MUTATIONS = {
   {name = "check_returns_one_branch", file = "compiler_layers/check/check.ml",
    old = [=[      | None, _ | _, None -> None)]=],
    new = [=[      | Some chosen, None -> Some { earlier = List.rev earlier; last = Ends_with_if { condition; chosen; otherwise = chosen } }
-      | None, _ | _, None -> None)]=],
+      | None, _ -> None)]=],
    why = "an if counts as returning on every path when only its chosen branch returns"},
   {name = "check_range_relation", file = "compiler_layers/check/check.ml",
    old = [=[condition = Compare (Less, Operand (Read counter), Operand (Read limit));]=],
