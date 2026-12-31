@@ -1324,8 +1324,10 @@ Across the spine, by what each root removes:
    valued block guarded "returns on every path" with an invalid_arg.
    Done 12-31, byte-identical: check decides the fact once
    (returning_block_of), and the VM's match on its type is total.
-6. **Def-before-use** (Lower 4, wasm 2) stays a boundary by design; an
-   IR verifier in the gate (q501's list) would hold it.
+6. **Def-before-use** (Lower 4, wasm 2) stays a boundary by design, and
+   since 12-31 Lower's IR verifier holds it on every compile: each value
+   defined once and used in its definition's scope (Steve: "yes, always on
+   in the compiler").
 
 Inside a backend, by size: the VM's decoder (root 17, done 12-30: .kvm
 is a serialized typed tree, read by recursive descent; the VM's census
