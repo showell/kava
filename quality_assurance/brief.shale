@@ -58,6 +58,7 @@ if role ~= "diff_review" and role ~= "task" and note == "" then brief_fail(role 
 if (role == "types_review" or role == "diff_review") and slots == "" then brief_fail(role .. " needs slots=, the session's filled slots") end
 local commit = arg("commit", "")
 if commit ~= "" and role ~= "diff_review" then brief_fail("commit= is a diff review's: the pushed commit it reviews") end
+if commit ~= "" then commit = short_commit(WHO, commit) end
 local pattern = arg("pattern", "")
 if role == "implementer" and pattern == "" then brief_fail("implementer needs pattern=, the commit WORKING calls the last column's worked pattern") end
 if note ~= "" and not exists(note) then brief_fail("note= " .. note .. " does not exist") end
