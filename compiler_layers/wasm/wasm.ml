@@ -712,10 +712,21 @@ let enter =
     Global_get Depth; I32_const (Int32.of_int Vocabulary.depth_limit); I32_gt_s;
     Trap_if Vocabulary.Call_too_deep ]
 
+let rec valued_code : type k. frame -> k Lower.valued_body -> instr list =
+ fun f { Lower.earlier; last } ->
+  let code = List.concat_map (statement f returned_value) earlier in
+  match last with
+  | Lower.Gives v -> code @ returned_value f v
+  | Lower.Gives_by_branch { condition; chosen; otherwise } ->
+      let tested = comparison f condition in
+      let chosen_code = valued_code f chosen in
+      let otherwise_code = valued_code f otherwise in
+      code @ tested @ [ If (chosen_code, otherwise_code) ]
+
 let kava_function = function
   | Lower.Valued { id; parameters; body } ->
       let f = frame parameters in
-      let code = List.concat_map (statement f returned_value) body in
+      let code = valued_code f body in
       (Lower.Func.index id, { arguments = List.length parameters; body = { locals = List.rev f.declared; code = enter @ code; ending = Gives_by_return } })
   | Lower.Void { id; parameters; body } ->
       let f = frame parameters in

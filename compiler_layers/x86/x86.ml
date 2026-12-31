@@ -944,6 +944,20 @@ let returned_value : type k. selection -> k Lower.Value.t -> unit =
 
 let returned_nothing s () = closed s.code Returns
 
+let rec valued : type k. selection -> k Lower.valued_body -> unit =
+ fun s { Lower.earlier; last } ->
+  List.iter (statement s returned_value) earlier;
+  match last with
+  | Lower.Gives v -> returned_value s v
+  | Lower.Gives_by_branch { condition; chosen; otherwise } ->
+      let k = label s in
+      unless s condition (Otherwise k);
+      valued s chosen;
+      put s (Jump (Always, Joined k));
+      mark s (Otherwise k);
+      valued s otherwise;
+      mark s (Joined k)
+
 let select f =
   let s = selection () in
   let parameters = match f with Lower.Valued { id = _; parameters; body = _ } | Lower.Void { id = _; parameters; body = _ } -> parameters in
@@ -957,7 +971,7 @@ let select f =
       | Lower.Array_parameter h -> put s (Load_argument (header s h, at)))
     parameters;
   (match f with
-  | Lower.Valued { id = _; parameters = _; body } -> List.iter (statement s returned_value) body
+  | Lower.Valued { id = _; parameters = _; body } -> valued s body
   | Lower.Void { id = _; parameters = _; body } -> List.iter (statement s returned_nothing) body);
   selected s
 
