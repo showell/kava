@@ -249,7 +249,7 @@ local included = {}
 for file in files do
   for inc in file.includes do
     for key in keys(defined) do
-      if starts_with(key, inc.named .. "#") then included[inc.path .. sub(key, #inc.named + 1)] = key end
+      if starts_with(key, inc.named .. "#") or starts_with(key, inc.named .. ".") then included[inc.path .. sub(key, #inc.named + 1)] = key end
     end
   end
 end

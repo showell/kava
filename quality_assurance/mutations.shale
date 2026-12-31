@@ -179,7 +179,7 @@ const MUTATIONS = {
    old = [=[before_index @ before_value @ [ Assign_index]=],
    new = [=[before_value @ before_index @ [ Assign_index]=],
    why = "Pascal evaluates an indexed assignment's value before its index"},
-  {name = "check_returns_one_branch", file = "compiler_layers/check/check.ml",
+  {name = "check_returns_one_branch", file = "compiler_layers/check/checked.ml",
    old = [=[      | None, _ | _, None -> None)]=],
    new = [=[      | Some chosen, None -> Some { earlier = List.rev earlier; last = Ends_with_if { condition; chosen; otherwise = chosen } }
       | None, _ -> None)]=],
