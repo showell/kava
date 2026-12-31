@@ -26,14 +26,14 @@ let operations paths =
   in
   List.iter print_endline (List.sort_uniq compare (List.concat_map held paths))
 
-let loops path =
-  let inlined = Check.inlined (checked (read path)) in
-  List.iter (fun (top, after) -> Printf.printf "%x %x\n" top after) (X86.loops (Lower.program ~hoisting:X86.hoisting inlined))
+let lowered_for_x86 path = Lower.program ~hoisting:X86.hoisting (Check.inlined (checked (read path)))
+let loops path = List.iter (fun (top, after) -> Printf.printf "%x %x\n" top after) (X86.loops (lowered_for_x86 path))
+let traps path = List.iter (fun at -> Printf.printf "%x\n" at) (X86.traps (lowered_for_x86 path))
 
 let permissions = function Vm | Wasm -> 0o644 | X86 -> 0o755
 
 let usage () =
-  prerr_string "usage: kava tokens FILE | kava operations FILE... | kava loops FILE | kava (vm|wasm|x86) FILE OUT\n";
+  prerr_string "usage: kava tokens FILE | kava operations FILE... | kava loops FILE | kava traps FILE | kava (vm|wasm|x86) FILE OUT\n";
   exit Driver.usage_status
 
 let () =
@@ -48,6 +48,7 @@ let () =
             tokens)
   | _ :: "operations" :: (_ :: _ as paths) -> operations paths
   | [ _; "loops"; path ] -> loops path
+  | [ _; "traps"; path ] -> traps path
   | [ _; name; path; out ] -> (
       match target name with
       | None -> usage ()

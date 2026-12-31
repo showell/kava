@@ -2329,7 +2329,7 @@ let jumps_off_lines code_at blocks =
   in
   (List.rev placed, List.rev loops)
 
-type image = { image : string; loops : (int * int) list }
+type image = { image : string; loops : (int * int) list; traps : int list }
 
 let texts_of pieces =
   List.concat_map
@@ -2444,9 +2444,14 @@ let encode { blocks; globals; arrays } =
     u64 memory;
     u64 page);
   Buffer.add_buffer elf code;
-  { image = Buffer.contents elf; loops = List.map (fun (top, after) -> (code_at + top, code_at + after)) loops }
+  {
+    image = Buffer.contents elf;
+    loops = List.map (fun (top, after) -> (code_at + top, code_at + after)) loops;
+    traps = List.map (fun t -> code_at + locate (Callee (Routine (Trap t)))) Vocabulary.traps;
+  }
 
 let hoisting = Lower.Per_range
 let run program = (encode (assembled program)).image
 let loops program = (encode (assembled program)).loops
+let traps program = (encode (assembled program)).traps
 

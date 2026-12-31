@@ -289,16 +289,18 @@ end
 -- 32-byte boundaries"). The loops are the compiler's, from `kava loops`
 -- (each one's top and the address after its backward jump), so what a loop
 -- is has one home; the bytes are objdump's, read here, and each listed loop
--- must start on an instruction and end on a jump back to its top. The list
--- must be whole too, as far as the bytes tell: every backward jmp, the jump
--- each loop of a kava program closes with, goes to a listed loop's top, so
--- such a loop the compiler misses fails here rather than going unpadded and
--- unchecked alike (the messages after the code decode as junk, but ASCII
--- holds no jmp opcode). A runtime routine's loop closes with a backward
--- jcc, which the bytes can't tell from a jump to a trap, so a routine's
--- loop the compiler misses would pass. The answer names each offending jump by its address and its
--- loop's top.
-function jumps_on_32_byte_lines(stem, text, loops_listing)
+-- must start on an instruction and end on a jump back to its top. The trap
+-- entries are the compiler's too, from `kava traps` (where each trap's stub
+-- starts, as every jump to it is laid), and each must start on an
+-- instruction. The list of loops must be whole: every backward jump, a jmp or
+-- any jcc, goes to a listed loop's top or a listed trap entry, so a loop the
+-- compiler misses, a kava program's closing with a jmp or a runtime
+-- routine's with a jcc, fails here rather than going unpadded and unchecked
+-- alike (the messages after the code decode as junk, but ASCII holds no jmp
+-- opcode, and a jcc there takes a byte under 0x80 for its displacement, so
+-- it jumps forward). The answer names each offending jump by its address and
+-- its loop's top.
+function jumps_on_32_byte_lines(stem, text, loops_listing, traps_listing)
   local at = {}
   local written = {}
   local texts = {}
@@ -328,10 +330,16 @@ function jumps_on_32_byte_lines(stem, text, loops_listing)
   end
   local tops = {}
   for l in loops do tops[l.written] = true end
+  local traps = {}
+  for line in lines(traps_listing) do
+    local m = re_find(line, "^([0-9a-f]+)$")
+    if m == nil then gate_fail("kava traps " .. stem .. ": " .. line) end
+    if has_key(index, line) then traps[line] = true else push(bad, stem .. ".x86.code: kava traps lists " .. line .. ", which starts no instruction in the bytes") end
+  end
   for k = 1, #at do
-    local j = re_find(texts[k], "^jmp\\s+0x([0-9a-f]+)")
-    if j ~= nil and hex_number(j.groups[1]) <= at[k] and not has_key(tops, j.groups[1]) then
-      push(bad, stem .. ".x86.code: " .. trim(texts[k]) .. " at " .. written[k] .. " jumps back to no loop kava loops lists")
+    local j = re_find(texts[k], "^j[a-z]+\\s+0x([0-9a-f]+)")
+    if j ~= nil and hex_number(j.groups[1]) <= at[k] and not has_key(tops, j.groups[1]) and not has_key(traps, j.groups[1]) then
+      push(bad, stem .. ".x86.code: " .. trim(texts[k]) .. " at " .. written[k] .. " jumps back to no loop kava loops lists and no trap kava traps lists")
     end
   end
   for k = 2, #at - 1 do
@@ -429,7 +437,7 @@ for stem in programs do
       frozen_held(stem, name, "wasm", wasm_text(raced .. ".wasm"))
       local x86_listing = x86_text(raced .. ".x86")
       frozen_held(stem, name, "x86", x86_listing)
-      for b in jumps_on_32_byte_lines(stem, x86_listing, kava({"loops", raced .. ".kava"}).out) do push(jumps_on_lines, b) end
+      for b in jumps_on_32_byte_lines(stem, x86_listing, kava({"loops", raced .. ".kava"}).out, kava({"traps", raced .. ".kava"}).out) do push(jumps_on_lines, b) end
     end
   end
 end
@@ -437,7 +445,7 @@ ok("every program held to its oracles on vm, wasm, x86 and the playground page, 
 if FROZEN == "held" then ok("each benchmark's wasm and x86, built at its race's size, held to its frozen code, which only its race writes, the x86's sha256 its bar row's") end
 if #jumps_on_lines > 0 then
   for b in jumps_on_lines do print("the JCC erratum: " .. b) end
-  gate_fail("benchmark loops break the JCC erratum's rule: a jump on a 32-byte line, or a loop kava loops doesn't list or lists wrongly (named above)")
+  gate_fail("benchmark loops break the JCC erratum's rule: a jump on a 32-byte line, a loop kava loops doesn't list or lists wrongly, or a trap kava traps lists wrongly (named above)")
 end
 ok("each benchmark's x86 loops keep their jumps off 32-byte lines (the JCC erratum)")
 
