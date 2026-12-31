@@ -215,20 +215,22 @@ function rocco_contestants(rounds, dir)
 end
 
 -- The cross_scratch_arrays race's contestants for rounds rounds, built in
--- dir: kava's, and its Roc twin's, which reads ROUNDS from its arguments; its
--- POINTS, the constant count, is held to the kava program's.
+-- dir: kava's, and its Roc twin's, which reads ROUNDS and POINTS from its
+-- arguments, POINTS from the kava program's const, its one home. Unlike
+-- rocco's twin, it keeps both at run time and its crash text: the two
+-- changes together ran it 31% slower (ab_time 12-31, b/a 1.309), though
+-- neither alone moved it.
 function cross_scratch_contestants(rounds, dir)
   gate_first()
   mkdir(dir)
   local text = read(CROSS_SCRATCH_SOURCE)
-  twin_const_held(CROSS_SCRATCH_ROC_SOURCE, "count", CROSS_SCRATCH_SOURCE, text, "POINTS")
   local source = dir .. "/cross_scratch_arrays.kava"
   replace(source, race_text("cross_scratch_arrays", rounds))
   local x86 = kava_compiled("x86", source, dir .. "/cross_scratch_arrays.x86")
   local wasm = kava_compiled("wasm", source, dir .. "/cross_scratch_arrays.wasm")
   local roc = roc_built(CROSS_SCRATCH_ROC_SOURCE, dir .. "/cross_scratch_arrays_roc")
   local all = kava_contestants(x86, wasm)
-  push(all, {name = "roc", argv = {roc, "" .. rounds}, want = "race: Roc's contestant", image = roc, listing = "elf"})
+  push(all, {name = "roc", argv = {roc, "" .. rounds, program_const(CROSS_SCRATCH_SOURCE, text, "POINTS")}, want = "race: Roc's contestant", image = roc, listing = "elf"})
   return all
 end
 

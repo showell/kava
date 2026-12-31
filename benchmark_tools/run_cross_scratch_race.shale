@@ -7,8 +7,7 @@
 --
 -- kava_programs/benchmarks/cross_scratch_arrays.kava, rocco's array access in
 -- miniature, its ROUNDS set by contestants.shale's race_text, against
--- cross_scratch_arrays.roc, which reads ROUNDS from its argument, POINTS a
--- constant in both.
+-- cross_scratch_arrays.roc, which reads ROUNDS and POINTS from its arguments.
 -- The two print the same sum bit for bit, every operation in the same order,
 -- so the oracle is Roc's own, from one untimed run before the race. Each
 -- median is settled into the bar by race_recorded, n the rounds, which at the
@@ -31,7 +30,7 @@ local oracle = run(roc.argv, {timeout_ms = RACE_TIMEOUT_MS, whole = 10000, want 
 if oracle.code ~= 0 then fail(WHO .. ": roc: " .. oracle.out) end
 local wanted = first_line(oracle.out)
 print("race: " .. NAME .. ", " .. rounds .. " rounds, sum " .. wanted .. " (Roc's own, from an untimed run), " .. runs .. " run(s)")
-print("race: Roc reads ROUNDS at run time, kava's is a constant, since kava has no arguments; POINTS is a constant in both")
+print("race: Roc reads ROUNDS and POINTS at run time; kava's are constants, since kava has no arguments")
 local since = cpu1_jiffies()
 local walls = timed_walls(WHO, contestants, runs, "sum", wanted)
 race_recorded(WHO, race_tool(NAME), NAME, contestants, rounds, runs, "sum", wanted, walls, since)
