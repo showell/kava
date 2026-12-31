@@ -52,8 +52,10 @@
 --   parameter, a case's pattern, a local `let`), each read with the nodes it
 --   is in scope over. A name a functor's application is given
 --   (`module U8 = Unsigned (...)`) reaches the functor's values. A file's
---   `open M` (check.ml's `open Vocabulary`) makes its bare names reach M's
---   values too, counting as uses from another file.
+--   `open M` or `include M` (check.ml's `open Vocabulary`, `include
+--   Refusal`) makes its bare names reach M's values too, counting as uses
+--   from another file, and an included value is also its includer's, as
+--   another file names it (`Check.refusal_text`, defined in refusal.ml).
 -- - The roots need no rule of their own: a binding of no name (an
 --   executable's `let () = ...`, which holds the playground's Js.export) is
 --   no value, so it is only uses. A value whose only user is itself unused

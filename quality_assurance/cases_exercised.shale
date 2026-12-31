@@ -200,22 +200,22 @@ const UNTESTED_TRAPS = {
   Machine_out_of_memory = "a program reaches it only when its host refuses memory before kava's heap budget is spent (wasm's memory.grow, x86's brk, the VM's or Pascal's heap), which no fast gate can do and which differs by machine and by load",
 }
 
--- check.ml's file, once its refusals (and vocabulary.ml's traps) are found in the oracles.
+-- check.ml's file and refusal.ml's, {check, refusal}, once check's
+-- refusals (refusal.ml's, beside lex's and parse's) and vocabulary.ml's
+-- traps are found in the oracles.
 function refusals_and_traps_unexercised(refused_texts)
   local missing = {}
-  local check = nil
-  for path in {"compiler_layers/lex/lex.ml", "compiler_layers/parse/parse.ml", "compiler_layers/check/check.ml"} do
+  local refusal = nil
+  for path in {"compiler_layers/lex/lex.ml", "compiler_layers/parse/parse.ml", "compiler_layers/check/refusal.ml"} do
     local file = ocaml_file(path)
     for m in unexercised(file, "refusal", "refusal_text", refused_texts, {}) do push(missing, m) end
-    if path == "compiler_layers/check/check.ml" then
-      none_missing(missing, "refusals no .refused holds")
-      ok("every refusal in some .refused")
-      none_missing(unexercised(ocaml_file("compiler_layers/vocabulary/vocabulary.ml"), "trap", "trap_text", oracle_texts(".trap"), UNTESTED_TRAPS), "traps no .trap holds")
-      ok("every trap in some .trap")
-      check = file
-    end
+    refusal = file
   end
-  return check
+  none_missing(missing, "refusals no .refused holds")
+  ok("every refusal in some .refused")
+  none_missing(unexercised(ocaml_file("compiler_layers/vocabulary/vocabulary.ml"), "trap", "trap_text", oracle_texts(".trap"), UNTESTED_TRAPS), "traps no .trap holds")
+  ok("every trap in some .trap")
+  return {check = ocaml_file("compiler_layers/check/check.ml"), refusal = refusal}
 end
 
 -- The names check.ml's builtins binds before a program begins, in order: its
@@ -261,13 +261,15 @@ end
 
 -- Each builtin INFLUENCES.md names in no backtick span of its own (the name,
 -- or the name called, `line(x1, ...)`), and each no .refused holds a
--- refusal of, for a wrong argument count and for a second binding.
-function builtins_unexercised(file, refused_texts)
+-- refusal of, for a wrong argument count and for a second binding: the
+-- builtins check.ml binds, the refusals' texts refusal.ml's.
+function builtins_unexercised(files, refused_texts)
+  local file = files.refusal
   local cases = function_cases(file, "refusal_text")
   local spans = {}
   for m in re_find_all(read("INFLUENCES.md"), "`[^`]+`") do push(spans, sub(m.text, 2, #m.text - 1)) end
   local missing = {}
-  for name in builtin_names(file) do
+  for name in builtin_names(files.check) do
     local named = false
     for s in spans do
       if s == name or starts_with(s, name .. "(") then named = true end
@@ -279,7 +281,7 @@ function builtins_unexercised(file, refused_texts)
       for o in refused_texts do
         if not seen and holds_literals(o, literals) then seen = true end
       end
-      if not seen then push(missing, file.path .. ": builtin " .. name .. ", refused as " .. ctor .. " by no .refused") end
+      if not seen then push(missing, files.check.path .. ": builtin " .. name .. ", refused as " .. ctor .. " by no .refused") end
     end
   end
   none_missing(missing, "builtins undocumented or untested")

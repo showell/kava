@@ -117,8 +117,9 @@ end
 
 -- Each value a structure binds, as {path, name, line, first, last}, by its
 -- module's path (Check, Check.Local), and each module it names another by
--- (module U8 = Unsigned (...)), and each module it opens (open Vocabulary),
--- whose values its unqualified names then reach, into the file's record.
+-- (module U8 = Unsigned (...)), and each module it opens or includes (open
+-- Vocabulary, include Refusal), whose values its unqualified names then
+-- reach, into the file's record; an include's values are its module's too.
 function structure_values(file, s, path)
   local nodes = file.nodes
   push(file.scopes, {path = path, first = s, last = file.ends[s]})
@@ -134,13 +135,14 @@ function structure_values(file, s, path)
           push(file.values, {path = path, name = v.name, line = v.line, first = vb, last = file.ends[vb], file = file.path})
         end
       end
-    elseif n.kind == "Pstr_open" then
+    elseif n.kind == "Pstr_open" or n.kind == "Pstr_include" then
       local named = nil
       for j = item, file.ends[item] do
         if named == nil and nodes[j].kind == "Pmod_ident" then named = nodes[j].name end
       end
-      if named == nil then gate_fail(file.path .. ":" .. n.line .. ": an open the check doesn't read") end
+      if named == nil then gate_fail(file.path .. ":" .. n.line .. ": an open or include the check doesn't read") end
       push(file.opens, named)
+      if n.kind == "Pstr_include" then push(file.includes, {path = path, named = named}) end
     elseif n.kind == "Pstr_module" then
       local mb = nodes[n.kids[1]]
       local inner = structure_of(nodes, mb.kids[1])
@@ -228,7 +230,7 @@ for pattern in split(SOURCES, ",") do
         push(interfaces, {path = v.path, name = v.name, line = v.line, file = p})
       end
     else
-      local file = {path = p, nodes = t.nodes, ends = subtree_ends(t.nodes), values = {}, scopes = {}, aliases = {}, opens = {}}
+      local file = {path = p, nodes = t.nodes, ends = subtree_ends(t.nodes), values = {}, scopes = {}, aliases = {}, opens = {}, includes = {}}
       file.locals = local_names(file)
       structure_values(file, 1, module_name(p))
       push(files, file)
@@ -239,6 +241,17 @@ end
 local defined = {}
 for file in files do
   for v in file.values do push_at(defined, v.path .. "#" .. v.name, v) end
+end
+
+-- Each value a module has by including another (Check's refusal_text, by
+-- include Refusal), by the key it is named by, to its own definition's key.
+local included = {}
+for file in files do
+  for inc in file.includes do
+    for key in keys(defined) do
+      if starts_with(key, inc.named .. "#") then included[inc.path .. sub(key, #inc.named + 1)] = key end
+    end
+  end
 end
 
 local used = {}
@@ -252,6 +265,9 @@ for file in files do
     if has_key(defined, qualifier .. "#" .. name) and split(qualifier, ".")[1] ~= own then
       used_elsewhere[qualifier .. "#" .. name] = true
       used[qualifier .. "#" .. name] = true
+    elseif has_key(included, qualifier .. "#" .. name) and split(qualifier, ".")[1] ~= own then
+      used_elsewhere[qualifier .. "#" .. name] = true
+      used[included[qualifier .. "#" .. name]] = true
     elseif qualifier ~= "" or not bound_locally(file, name, u.at) then
       local scope = split(scope_of(file, u.at), ".")
       local k = #scope
