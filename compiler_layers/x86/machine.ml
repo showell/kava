@@ -467,3 +467,45 @@ let blocks_of steps =
   let b = builder () in
   List.iter (function Op i -> added b i | Mark l -> marked b l) steps;
   built b
+
+let made_into r = function Constant bits -> Mov_imm (r, bits) | Inline_elements k -> Lea_elements (r, k)
+
+type ('r, 'x) shape =
+  | Integer_move of 'r * 'r
+  | Float_move of 'x * 'x
+  | Makes of 'r * known
+  | Defines_only of 'r
+  | Argument_loaded of 'r * int
+  | Calls_defined
+  | Other
+
+let shape = function
+  | Mov (d, s) -> Integer_move (d, s)
+  | Movsd (d, s) -> Float_move (d, s)
+  | Mov_imm (r, bits) -> Makes (r, Constant bits)
+  | Lea_elements (r, k) -> Makes (r, Inline_elements k)
+  | Lea_array (r, _) | Load_global (r, _) | Load_memory (r, _) -> Defines_only r
+  | Load_argument (r, k) -> Argument_loaded (r, k)
+  | Call (Defined _) -> Calls_defined
+  | Call (Routine _)
+  | Load _ | Store _ | Load_xmm _ | Store_xmm _ | Store_global _ | Store_memory _ | Cmp_memory _ | Load_element _ | Store_element _ | Load_f64_element _
+  | Store_f64_element _ | Add _ | Sub _ | Imul _ | Imul_imm _ | Cmov _ | Add32 _ | Sub32 _ | Mul32 _ | Add_imm _ | Sub_imm _ | And_imm _ | Cmp _
+  | Cmp_imm _ | Test _ | Zero _ | Inc _ | Dec _ | Neg _ | Cqo | Idiv _ | Mul _ | Div _ | Push _ | Pop _ | Lea_stack _ | Load_stack _ | Lea_message _
+  | Jump _ | Jump_equality _ | Trap_if _ | Movq_to_xmm _ | Movq_from_xmm _ | Addsd _ | Subsd _ | Mulsd _ | Divsd _ | Sqrtsd _ | Ucomisd _ | Cvtsi2sd _ | Roundsd _
+  | Cvttsd2si _ | Shr_imm _ | Or _ | Xor _ | And _ | Store_stack _ | Load_limb _ | Store_limb _ | Load_byte _ | Store_byte _ | Ret | Syscall | Grow_stack _
+  | Shrink_stack _ | Enter_frame _ | Enter_main_frame _ | Leave_frame ->
+      Other
+
+let label_index blocks =
+  let index = Hashtbl.create 64 in
+  Array.iteri (fun k { name; body = _; ends = _ } -> Hashtbl.replace index name k) blocks;
+  index
+
+let successors index k ends =
+  let at l = match Hashtbl.find_opt index l with Some j -> j | None -> invalid_arg "successors: a jump to a label no block has" in
+  match ends with Falls_into l | Jumps_to l -> [ at l ] | Branches (_, l) -> [ at l; k + 1 ] | Falls_off | Returns -> []
+
+let back_edges blocks =
+  let index = label_index blocks in
+  List.concat
+    (List.mapi (fun k { name = _; body = _; ends } -> List.filter_map (fun j -> if j <= k then Some (j, k) else None) (successors index k ends)) (Array.to_list blocks))
