@@ -240,7 +240,7 @@ let lower ({ Check.functions; main } as checked) : code =
   let valued_of f =
     let parameters, base, slots = header f in
     match f with
-    | Check.Valued { id = _; body = Check.Valued_returns_anywhere body } -> [ Valued_function { parameters; slots; block = valued_block base body } ]
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere returning } -> [ Valued_function { parameters; slots; block = valued_block base returning } ]
     | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements; gives } } ->
         [ Valued_function { parameters; slots; block = { statements = List.concat_map (statement base [] Vocabulary.never) statements; ending = Returns (expr gives) } } ]
     | Check.Void _ -> []

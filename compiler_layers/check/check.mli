@@ -137,13 +137,12 @@ and 'returns statement = Bind of store | Step of 'returns step
 type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
 type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step option }
 
+type 'r returning_block = { earlier : 'r statement list; last : 'r block_end }
+and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : comparison; chosen : 'r returning_block; otherwise : 'r returning_block }
+
 type 'k valued_body =
-  | Valued_returns_anywhere of 'k returning_block
+  | Valued_returns_anywhere of 'k expr returning_block
   | Valued_returns_at_end of { statements : nothing statement list; gives : 'k expr }
-and 'k returning_block = { earlier : 'k expr statement list; last : 'k returning_step }
-and 'k returning_step =
-  | Ends_with_return of 'k expr
-  | Ends_with_if of { condition : comparison; chosen : 'k returning_block; otherwise : 'k returning_block }
 
 type void_body = Void_returns_anywhere of unit statement list | Void_returns_at_end of nothing statement list
 
@@ -156,7 +155,7 @@ type top =
   | Statement : nothing statement -> top
 type checked = { functions : func list; main : top list }
 
-val returning_statements : 'k returning_block -> 'k expr statement list
+val returning_statements : 'r returning_block -> 'r statement list
 val arithmetic_scalar : 'k arithmetic -> 'k scalar
 val expr_scalar : 'k expr -> 'k scalar
 

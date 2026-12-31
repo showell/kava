@@ -235,13 +235,12 @@ and 'returns statement = Bind of store | Step of 'returns step
 type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
 type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step option }
 
+type 'r returning_block = { earlier : 'r statement list; last : 'r block_end }
+and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : comparison; chosen : 'r returning_block; otherwise : 'r returning_block }
+
 type 'k valued_body =
-  | Valued_returns_anywhere of 'k returning_block
+  | Valued_returns_anywhere of 'k expr returning_block
   | Valued_returns_at_end of { statements : nothing statement list; gives : 'k expr }
-and 'k returning_block = { earlier : 'k expr statement list; last : 'k returning_step }
-and 'k returning_step =
-  | Ends_with_return of 'k expr
-  | Ends_with_if of { condition : comparison; chosen : 'k returning_block; otherwise : 'k returning_block }
 
 type void_body = Void_returns_anywhere of unit statement list | Void_returns_at_end of nothing statement list
 
@@ -1012,32 +1011,18 @@ let printed scope printer ending e =
       let* value = untyped (expr scope i64_scalar e) (branch_literal e) in
       Ok (Print { ending; value }))
 
-type 'returns finish = Finishes_with_return of 'returns | Returns_on_every_path | Can_reach_its_end
-
-let rec step_finish = function
-  | Return r -> Finishes_with_return r
-  | If { condition = _; chosen; otherwise } ->
-      if statements_return chosen && statements_return otherwise then Returns_on_every_path else Can_reach_its_end
-  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Loop _ -> Can_reach_its_end
-
-and step_returns s = match step_finish s with Finishes_with_return _ | Returns_on_every_path -> true | Can_reach_its_end -> false
-
-and statements_return statements = latest_statement_returns (List.rev statements)
-
-and statement_returns = function Step s -> step_returns s | Bind _ -> false
-
-and latest_statement_returns = function last :: _ -> statement_returns last | [] -> false
-
-let rec returning_block statements =
+let rec returning_block_of statements =
   match List.rev statements with
   | Step (Return value) :: earlier -> Some { earlier = List.rev earlier; last = Ends_with_return value }
   | Step (If { condition; chosen; otherwise }) :: earlier -> (
-      match (returning_block chosen, returning_block otherwise) with
+      match (returning_block_of chosen, returning_block_of otherwise) with
       | Some chosen, Some otherwise -> Some { earlier = List.rev earlier; last = Ends_with_if { condition; chosen; otherwise } }
       | None, _ | _, None -> None)
   | Step (Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Loop _) :: _ | Bind _ :: _ | [] -> None
 
-let latest_looped_returns = function Each last :: _ -> step_returns last | Bind_each _ :: _ | [] -> false
+let returns_on_every_path statements = Option.is_some (returning_block_of statements)
+let latest_statement_returns latest_first = returns_on_every_path (List.rev latest_first)
+let latest_looped_returns = function Each last :: _ -> returns_on_every_path [ Step last ] | Bind_each _ :: _ | [] -> false
 let looped_returns body = latest_looped_returns (List.rev body)
 
 let step_at = function
@@ -1857,7 +1842,7 @@ let rec checked_items ({ scope; local; global; array; func; functions; main; let
             in
             let* body = block inner returning (List.length locals) body in
             let* body =
-              match returning_block body with
+              match returning_block_of body with
               | None -> Error (Missing_return named)
               | Some ({ earlier; last = Ends_with_return gives } as block) -> (
                   match Walk_function_body_to_retype_it_as_returning_nothing_if_it_holds_no_return.walk earlier with
@@ -1874,10 +1859,9 @@ let rec checked_items ({ scope; local; global; array; func; functions; main; let
             let returning = { value = (fun _ at _ -> Error (Return_value_in_void at)); nothing = (fun _ -> Ok ()); values = (fun () -> []) } in
             let* body = block inner returning (List.length locals) body in
             let before_its_end =
-              match List.rev body with
-              | Step last :: earlier -> (
-                  match step_finish last with Finishes_with_return () -> List.rev earlier | Returns_on_every_path | Can_reach_its_end -> body)
-              | Bind _ :: _ | [] -> body
+              match returning_block_of body with
+              | Some { earlier; last = Ends_with_return () } -> earlier
+              | Some { earlier = _; last = Ends_with_if _ } | None -> body
             in
             let body =
               match Walk_function_body_to_retype_it_as_returning_nothing_if_it_holds_no_return.walk before_its_end with
@@ -2554,15 +2538,15 @@ module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = str
     | Set_array_global { global; elements } -> Set_array_global { global; elements = List.map (expr literals) elements }
     | Statement s -> Statement (statement literals never s)
 
-  let rec returning_block literals { earlier; last } =
+  let rec mapped_block literals { earlier; last } =
     let earlier = List.map (statement literals (expr literals)) earlier in
     match last with
     | Ends_with_return value -> { earlier; last = Ends_with_return (expr literals value) }
     | Ends_with_if { condition; chosen; otherwise } ->
-        { earlier; last = Ends_with_if { condition = comparison literals condition; chosen = returning_block literals chosen; otherwise = returning_block literals otherwise } }
+        { earlier; last = Ends_with_if { condition = comparison literals condition; chosen = mapped_block literals chosen; otherwise = mapped_block literals otherwise } }
 
   let func literals = function
-    | Valued { id; body = Valued_returns_anywhere block } -> Valued { id; body = Valued_returns_anywhere (returning_block literals block) }
+    | Valued { id; body = Valued_returns_anywhere block } -> Valued { id; body = Valued_returns_anywhere (mapped_block literals block) }
     | Valued { id; body = Valued_returns_at_end { statements; gives } } ->
         Valued { id; body = Valued_returns_at_end { statements = List.map (statement literals never) statements; gives = expr literals gives } }
     | Void { id; body = Void_returns_anywhere statements } -> Void { id; body = Void_returns_anywhere (List.map (statement literals Fun.id) statements) }

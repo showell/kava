@@ -1,0 +1,9 @@
+// Both branches of the last if must return.
+function pick(n: u8): u8 {
+  if (n < 2) {
+    return n;
+  } else {
+    print_line(n);
+  }
+}
+print_line(pick(1));
