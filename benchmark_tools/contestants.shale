@@ -513,9 +513,10 @@ end
 -- doesn't settle, or when it is slower than the bar's by more than
 -- SLOWER_PERCENT, unless the race was given slower=accepted, which its
 -- commit then explains; any slowdown at all is printed as SLOWER, and a
--- slower median within the noise leaves its bar where it was, so the bar
--- never creeps slower one quiet slowdown at a time; slower=accepted records
--- it (Steve 12-31, "agree"). The
+-- slower median within the noise keeps the bar's figure, recorded for the
+-- new code so its row names the code frozen beside it, and the bar never
+-- creeps slower one quiet slowdown at a time; slower=accepted records the
+-- median (Steve 12-31, "agree"). The
 -- frozen code is the race's own build, so the frozen x86's sha256 is the
 -- one its bar row holds, and no other tool writes it (Steve 12-29: "We
 -- can't just refreeze the bytes generated for benchmark programs without
@@ -537,6 +538,7 @@ function race_recorded(who, tool, name, contestants, n, runs, what, wanted, wall
         local was = perf_was(tool, c.name, n, figure)
         if was.found and s.median > was.value then
           entry.slower = true
+          entry.bar = was.value
           print("SLOWER: " .. c.name .. " " .. s.median .. " ms against the bar's " .. was.value .. " ms, " .. ((s.median - was.value) * 100 // was.value) .. "% slower")
           if s.median * 100 > was.value * (100 + SLOWER_PERCENT) and not accepted then
             push(stops, c.name .. " is slower than the bar by more than the box's noise of " .. SLOWER_PERCENT .. "%")
@@ -551,7 +553,8 @@ function race_recorded(who, tool, name, contestants, n, runs, what, wanted, wall
   end
   for x in settled do
     if x.slower and not accepted then
-      print("not recorded: " .. x.c.name .. "'s slower median leaves the bar where it was; slower=accepted records it, and its commit says why")
+      print("kept the bar's figure: " .. x.c.name .. "'s new code holds its bar of " .. x.bar .. " ms, its slower median " .. x.s.median .. " ms within the noise; slower=accepted records the median, and its commit says why")
+      perf_record(tool, x.c.name, n, x.c.image, {{name = figure, value = "" .. x.bar}})
     elseif x.s.settled then
       perf_record(tool, x.c.name, n, x.c.image, {{name = figure, value = "" .. x.s.median}})
     end
