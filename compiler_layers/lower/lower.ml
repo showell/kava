@@ -184,7 +184,7 @@ type 'returns statement =
 type parameter = Scalar_parameter : 'k Value.t -> parameter | Array_parameter : 'k Header.t -> parameter
 
 type 'k valued_body = { earlier : 'k Value.t statement list; last : 'k valued_end }
-and 'k valued_end = Gives of 'k Value.t | Gives_by_branch of { condition : comparison; chosen : 'k valued_body; otherwise : 'k valued_body }
+and 'k valued_end = Ends_with_return of 'k Value.t | Ends_with_if of { condition : comparison; chosen : 'k valued_body; otherwise : 'k valued_body }
 
 type func =
   | Valued : { id : 'k scalar Func.t; parameters : parameter list; body : 'k valued_body } -> func
@@ -708,12 +708,13 @@ let rec valued_body : type k. env -> k Check.expr Check.returning_block -> k val
   match last with
   | Check.Ends_with_return value ->
       let given = expr env defs value in
-      { earlier = code @ computes defs; last = Gives given }
+      { earlier = code @ computes defs; last = Ends_with_return given }
   | Check.Ends_with_if { condition; chosen; otherwise } ->
       let condition = comparison env defs condition in
       let chosen = valued_body (nested env) chosen in
       let otherwise = valued_body (nested env) otherwise in
-      { earlier = code @ computes defs; last = Gives_by_branch { condition; chosen; otherwise } }
+      { earlier = code @ computes defs; last = Ends_with_if { condition; chosen; otherwise } }
+
 let empty inlined fixed =
   {
     inlined;
@@ -757,7 +758,7 @@ let func inlined hoisting fixed f =
       let code, env = block env never_returned statements in
       let defs = ref [] in
       let given = expr env defs gives in
-      Valued { id = func_of env id; parameters; body = { earlier = computes entry @ code @ computes defs; last = Gives given } }
+      Valued { id = func_of env id; parameters; body = { earlier = computes entry @ code @ computes defs; last = Ends_with_return given } }
   | Check.Void { id; body = Check.Void_returns_anywhere statements } ->
       Void { id = func_of env id; parameters; body = computes entry @ fst (block env (fun _ _ () -> ()) statements) }
   | Check.Void { id; body = Check.Void_returns_at_end statements } ->
@@ -848,10 +849,13 @@ and statement_named : type r. string list -> r statement -> string list =
   | Range { counter = _; lo = _; hi = _; proved = _; body } -> statements_named found body
   | Set _ | Set_element _ | Push _ | Print _ | Draw_line _ | Expect _ | Run _ | Return _ -> found
 
+let valued_end_name : type k. k valued_end -> string = function Ends_with_return _ -> "Ends_with_return" | Ends_with_if _ -> "Ends_with_if"
+
 let rec valued_named : type k. string list -> k valued_body -> string list =
  fun found { earlier; last } ->
   let found = statements_named found earlier in
-  match last with Gives _ -> found | Gives_by_branch { condition = _; chosen; otherwise } -> valued_named (valued_named found chosen) otherwise
+  let found = valued_end_name last :: found in
+  match last with Ends_with_return _ -> found | Ends_with_if { condition = _; chosen; otherwise } -> valued_named (valued_named found chosen) otherwise
 
 let constructors_held { functions; main; globals = _ } =
   let in_function found = function

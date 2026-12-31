@@ -112,7 +112,7 @@ type 'returns statement =
 type parameter = Scalar_parameter : 'k Value.t -> parameter | Array_parameter : 'k Header.t -> parameter
 
 type 'k valued_body = { earlier : 'k Value.t statement list; last : 'k valued_end }
-and 'k valued_end = Gives of 'k Value.t | Gives_by_branch of { condition : comparison; chosen : 'k valued_body; otherwise : 'k valued_body }
+and 'k valued_end = Ends_with_return of 'k Value.t | Ends_with_if of { condition : comparison; chosen : 'k valued_body; otherwise : 'k valued_body }
 
 type func =
   | Valued : { id : 'k scalar Func.t; parameters : parameter list; body : 'k valued_body } -> func

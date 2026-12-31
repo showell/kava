@@ -948,8 +948,8 @@ let rec valued : type k. selection -> k Lower.valued_body -> unit =
  fun s { Lower.earlier; last } ->
   List.iter (statement s returned_value) earlier;
   match last with
-  | Lower.Gives v -> returned_value s v
-  | Lower.Gives_by_branch { condition; chosen; otherwise } ->
+  | Lower.Ends_with_return v -> returned_value s v
+  | Lower.Ends_with_if { condition; chosen; otherwise } ->
       let k = label s in
       unless s condition (Otherwise k);
       valued s chosen;

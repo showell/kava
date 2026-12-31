@@ -716,8 +716,8 @@ let rec valued_code : type k. frame -> k Lower.valued_body -> instr list =
  fun f { Lower.earlier; last } ->
   let code = List.concat_map (statement f returned_value) earlier in
   match last with
-  | Lower.Gives v -> code @ returned_value f v
-  | Lower.Gives_by_branch { condition; chosen; otherwise } ->
+  | Lower.Ends_with_return v -> code @ returned_value f v
+  | Lower.Ends_with_if { condition; chosen; otherwise } ->
       let tested = comparison f condition in
       let chosen_code = valued_code f chosen in
       let otherwise_code = valued_code f otherwise in
