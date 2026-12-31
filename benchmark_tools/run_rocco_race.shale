@@ -12,10 +12,10 @@
 -- checksum is held to the known one, -42564921633626 (roc-js-interpreter's
 -- rocco.js and rocco.roc, checked independently); below it, the oracle is
 -- Roc's own checksum, from one untimed run of Roc's contestant before the
--- race. The run prints the race's asymmetry: Roc's twin reads ROUNDS, NODES
--- and POINTS from its arguments at run time, so Roc's compiler can't
--- specialise on them, while kava's are constants in rocco.kava, since kava
--- has no arguments.
+-- race. The run prints the race's one asymmetry: Roc's twin reads ROUNDS
+-- from its argument at run time, so Roc's compiler can't run the race at
+-- compile time, while kava's is a constant in rocco.kava, since kava has no
+-- arguments; NODES and POINTS are constants in both.
 
 use("./contestants.shale")
 
@@ -39,7 +39,7 @@ if rounds ~= FULL_RACES.rocco.n then
   oracle_is = "Roc's own, from an untimed run"
 end
 print("race: rocco, " .. rounds .. " rounds, checksum " .. wanted .. " (" .. oracle_is .. "), " .. runs .. " run(s)")
-print("race: Roc reads ROUNDS, NODES and POINTS at run time; kava's are constants, since kava has no arguments")
+print("race: Roc reads ROUNDS at run time, kava's is a constant, since kava has no arguments; NODES and POINTS are constants in both")
 local since = cpu1_jiffies()
 local walls = timed_walls(WHO, contestants, runs, "checksum", wanted)
 race_recorded(WHO, race_tool("rocco"), "rocco", contestants, rounds, runs, "checksum", wanted, walls, since)

@@ -4,9 +4,13 @@
 # frame of Rocco's 3D game math, Braeden Foster's engine, run ROUNDS times
 # over NODES poses in a binary tree and POINTS points; it prints the checksum
 # alone, the sum of every frame's betweens' four components and moved points'
-# three, times a million, truncated toward zero. ROUNDS, NODES and POINTS are
-# the run's arguments, since Roc runs at compile time any call whose arguments
-# are all known then.
+# three, times a million, truncated toward zero. ROUNDS is the run's
+# argument, since Roc runs at compile time any call whose arguments are all
+# known then; NODES and POINTS are constants, as kava's are, which the race
+# holds to rocco.kava's before it times. A bounds failure crashes with plain
+# "oob": text built from the place kept LLVM from inlining the routines
+# around it (Gemini's fairness audit, kava-rust 002b907; Steve 12-31: "yes,
+# rewrite the Roc twins").
 #
 # Like kava's, it has no records: a vector is 3 F64s at a stride of 3 and a
 # rotation 4 at a stride of 4 (x, y, z, then w at offset W), and a routine that
@@ -116,7 +120,7 @@ at : List(F64), U64 -> F64
 at = |memory, place|
 	match memory.get(place) {
 		Ok(number) => number
-		Err(_) => crash "no number at ${place.to_str()}"
+		Err(_) => crash "oob"
 	}
 
 ## `memory` with `number` at `place`, which must be there.
@@ -124,7 +128,7 @@ put : List(F64), U64, F64 -> List(F64)
 put = |memory, place, number|
 	match memory.set(place, number) {
 		Ok(written) => written
-		Err(OutOfBounds) => crash "no number at ${place.to_str()} to set"
+		Err(OutOfBounds) => crash "oob"
 	}
 
 # RoccoVector: Rocco's Vec3.
@@ -424,15 +428,15 @@ size_given = |arguments, place|
 		Ok(word) =>
 			match U64.from_str(word) {
 				Ok(given) if given >= 1 => given
-				_ => crash "usage: rocco ROUNDS NODES POINTS, each at least 1"
+				_ => crash "usage: rocco ROUNDS, at least 1"
 			}
-		Err(_) => crash "usage: rocco ROUNDS NODES POINTS, each at least 1"
+		Err(_) => crash "usage: rocco ROUNDS, at least 1"
 	}
 
 main! = |arguments| {
 	rounds = size_given(arguments, 0)
-	nodes = size_given(arguments, 1)
-	points = size_given(arguments, 2)
+	nodes = 63
+	points = 1000
 	var $memory = scene(nodes, points)
 	var $total = 0.0
 	var $r = 0

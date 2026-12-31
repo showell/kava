@@ -1,8 +1,12 @@
 # fibonacci_bignum.roc: the fib race's Roc twin of kava's
 # kava_programs/benchmarks/fibonacci_bignum.kava, cribbed from
 # roc-js-interpreter's FibonacciBignum.roc: F(N) as base-10^7 U32 limbs,
-# least significant first, each step adding the smaller into the larger in
-# place, then F(N) printed in decimal, alone. N is the run's argument, since
+# least significant first, each step adding the smaller and the larger into
+# a new list made with List.with_capacity and append, then F(N) printed in
+# decimal, alone. kava adds in place; Roc's List.set pays a uniqueness check
+# on every limb, and the idiomatic new list runs twice as fast (Gemini's
+# fairness audit, kava-rust fc10fe0; Steve 12-31: "yes, rewrite the Roc
+# twins"). N is the run's argument, since
 # Roc runs at compile time any call whose arguments are all known then.
 
 base : U32
@@ -17,39 +21,39 @@ limb = |limbs, place|
 
 add_into : List(U32), List(U32) -> List(U32)
 add_into = |total_limbs, addend_limbs| {
-	total_length = total_limbs.len()
-	addend_length = addend_limbs.len()
-	var $total = total_limbs
+	common = total_limbs.len()
+	addend_len = addend_limbs.len()
+	var $out = List.with_capacity(addend_len + 1)
 	var $carry = 0
 	var $place = 0
-	while $place < total_length {
-		limb_sum = limb($total, $place) + limb(addend_limbs, $place) + $carry
-		$carry = if limb_sum >= base {
-			1
-		} else {
-			0
+	while $place < common {
+		a = match total_limbs.get($place) {
+			Ok(v) => v
+			Err(_) => crash "oob"
 		}
-		$total = match $total.set($place, limb_sum - $carry * base) {
-			Ok(next) => next
-			Err(_) => crash "fibonacci_bignum: a limb past the end"
+		b = match addend_limbs.get($place) {
+			Ok(v) => v
+			Err(_) => crash "oob"
 		}
+		limb_sum = a + b + $carry
+		$carry = if limb_sum >= base { 1 } else { 0 }
+		$out = $out.append(limb_sum - $carry * base)
 		$place = $place + 1
 	}
-	while $place < addend_length {
-		limb_sum = limb(addend_limbs, $place) + $carry
-		$carry = if limb_sum >= base {
-			1
-		} else {
-			0
+	while $place < addend_len {
+		b = match addend_limbs.get($place) {
+			Ok(v) => v
+			Err(_) => crash "oob"
 		}
-		$total = $total.append(limb_sum - $carry * base)
+		limb_sum = b + $carry
+		$carry = if limb_sum >= base { 1 } else { 0 }
+		$out = $out.append(limb_sum - $carry * base)
 		$place = $place + 1
 	}
 	if $carry > 0 {
-		$total.append($carry)
-	} else {
-		$total
+		$out = $out.append($carry)
 	}
+	$out
 }
 
 digits_of : List(U32) -> List(U8)

@@ -25,10 +25,11 @@
 -- compiler is this checkout's and fibonacci_bignum still prints F(1000).
 --
 -- rocco's is kava_programs/benchmarks/rocco.kava, its one copy, with its
--- ROUNDS line, read from it as NODES and POINTS are, given the race's rounds, compiled to x86 and to wasm. Roc's is
--- kava_programs/benchmarks/rocco.roc, built as fib's twin is, with ROUNDS,
--- NODES and POINTS its arguments, NODES and POINTS read from rocco.kava's
--- consts, their one home.
+-- ROUNDS line given the race's rounds, compiled to x86 and to wasm. Roc's is
+-- kava_programs/benchmarks/rocco.roc, built as fib's twin is, with ROUNDS its
+-- argument; its NODES and POINTS are constants, as kava's are (Steve 12-31:
+-- "yes, rewrite the Roc twins"), and twin_const_held holds each to
+-- rocco.kava's const before a race times anything.
 
 use("repos:kava/quality_assurance/programs.shale")
 
@@ -185,6 +186,15 @@ function fib_contestants(n, dir)
 end
 
 
+-- A Roc twin's constant held to its kava program's: the twin's line
+-- `<name> = <value>`, value the kava const's, or a stop.
+function twin_const_held(roc_source, name, kava_source, text, const_name)
+  local value = program_const(kava_source, text, const_name)
+  if not contains(read(roc_source), "\t" .. name .. " = " .. value .. "\n") then
+    contestants_fail(roc_source .. " has no line '" .. name .. " = " .. value .. "', " .. kava_source .. "'s " .. const_name .. ": the twin's constant must be kava's")
+  end
+end
+
 -- The rocco race's contestants for rounds frames, built in dir: kava's, and
 -- Roc's, whose listing is "elf".
 function rocco_contestants(rounds, dir)
@@ -192,30 +202,33 @@ function rocco_contestants(rounds, dir)
   gate_first()
   mkdir(dir)
   local text = read(ROCCO_SOURCE)
+  twin_const_held(ROCCO_ROC_SOURCE, "nodes", ROCCO_SOURCE, text, "NODES")
+  twin_const_held(ROCCO_ROC_SOURCE, "points", ROCCO_SOURCE, text, "POINTS")
   local source = dir .. "/rocco.kava"
   replace(source, race_text("rocco", rounds))
   local x86 = kava_compiled("x86", source, dir .. "/rocco.x86")
   local wasm = kava_compiled("wasm", source, dir .. "/rocco.wasm")
   local roc = roc_built(ROCCO_ROC_SOURCE, dir .. "/rocco_roc")
   local all = kava_contestants(x86, wasm)
-  push(all, {name = "roc", argv = {roc, "" .. rounds, program_const(ROCCO_SOURCE, text, "NODES"), program_const(ROCCO_SOURCE, text, "POINTS")}, want = "race: Roc's contestant", image = roc, listing = "elf"})
+  push(all, {name = "roc", argv = {roc, "" .. rounds}, want = "race: Roc's contestant", image = roc, listing = "elf"})
   return all
 end
 
 -- The cross_scratch_arrays race's contestants for rounds rounds, built in
--- dir: kava's, and its Roc twin's, which reads ROUNDS and POINTS from its
--- arguments, POINTS from the kava program's const, its one home.
+-- dir: kava's, and its Roc twin's, which reads ROUNDS from its arguments; its
+-- POINTS, the constant count, is held to the kava program's.
 function cross_scratch_contestants(rounds, dir)
   gate_first()
   mkdir(dir)
   local text = read(CROSS_SCRATCH_SOURCE)
+  twin_const_held(CROSS_SCRATCH_ROC_SOURCE, "count", CROSS_SCRATCH_SOURCE, text, "POINTS")
   local source = dir .. "/cross_scratch_arrays.kava"
   replace(source, race_text("cross_scratch_arrays", rounds))
   local x86 = kava_compiled("x86", source, dir .. "/cross_scratch_arrays.x86")
   local wasm = kava_compiled("wasm", source, dir .. "/cross_scratch_arrays.wasm")
   local roc = roc_built(CROSS_SCRATCH_ROC_SOURCE, dir .. "/cross_scratch_arrays_roc")
   local all = kava_contestants(x86, wasm)
-  push(all, {name = "roc", argv = {roc, "" .. rounds, program_const(CROSS_SCRATCH_SOURCE, text, "POINTS")}, want = "race: Roc's contestant", image = roc, listing = "elf"})
+  push(all, {name = "roc", argv = {roc, "" .. rounds}, want = "race: Roc's contestant", image = roc, listing = "elf"})
   return all
 end
 

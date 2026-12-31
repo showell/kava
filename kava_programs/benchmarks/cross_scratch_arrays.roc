@@ -3,8 +3,11 @@
 # case study for the rocco race's gap (q480). As rocco.roc is rocco.kava's,
 # its arrays are regions of one list, memory, which each routine takes and
 # gives back, so each write is in place and each read and write is
-# bounds-checked, as kava's are. ROUNDS and POINTS are the run's arguments,
-# since Roc runs at compile time any call whose arguments are all known then.
+# bounds-checked, as kava's are, a failure crashing with plain "oob". ROUNDS
+# is the run's argument, since Roc runs at compile time any call whose
+# arguments are all known then; POINTS is a constant, as kava's is, which the
+# race holds to cross_scratch_arrays.kava's before it times (Gemini's fairness
+# audit, kava-rust 002b907; Steve 12-31: "yes, rewrite the Roc twins").
 
 ## The regions: the scratch cross, the axis, then the points.
 crossed : U64
@@ -21,7 +24,7 @@ at : List(F64), U64 -> F64
 at = |memory, place|
 	match memory.get(place) {
 		Ok(number) => number
-		Err(_) => crash "no number at ${place.to_str()}"
+		Err(_) => crash "oob"
 	}
 
 ## `memory` with `number` at `place`, which must be there.
@@ -29,7 +32,7 @@ put : List(F64), U64, F64 -> List(F64)
 put = |memory, place, number|
 	match memory.set(place, number) {
 		Ok(written) => written
-		Err(OutOfBounds) => crash "no number at ${place.to_str()} to set"
+		Err(OutOfBounds) => crash "oob"
 	}
 
 ## Right-handed: the cross of x and y is z.
@@ -65,14 +68,14 @@ size_given = |arguments, place|
 		Ok(word) =>
 			match U64.from_str(word) {
 				Ok(given) if given >= 1 => given
-				_ => crash "usage: cross_scratch_arrays ROUNDS POINTS, each at least 1"
+				_ => crash "usage: cross_scratch_arrays ROUNDS, at least 1"
 			}
-		Err(_) => crash "usage: cross_scratch_arrays ROUNDS POINTS, each at least 1"
+		Err(_) => crash "usage: cross_scratch_arrays ROUNDS, at least 1"
 	}
 
 main! = |arguments| {
 	rounds = size_given(arguments, 0)
-	count = size_given(arguments, 1)
+	count = 1000
 	var $memory = [0.0, 0.0, 0.0, 0.6, 0.0, 0.8]
 	var $k = 0
 	while $k < count * 3 {
