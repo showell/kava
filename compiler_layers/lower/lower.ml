@@ -780,14 +780,147 @@ let main inlined fixed tops =
   in
   snd (List.fold_left lowered_top (empty inlined fixed, []) tops)
 
+module Ints = Set.Make (Int)
+
+module Walk_lowered_program_to_verify_each_value_is_defined_once_and_before_its_use = struct
+  type verifying = { mutable ever : Ints.t }
+
+  let defined s visible index =
+    if Ints.mem index s.ever then invalid_arg ("Lower: value " ^ string_of_int index ^ " is defined twice");
+    s.ever <- Ints.add index s.ever;
+    Ints.add index visible
+
+  let used visible index = if not (Ints.mem index visible) then invalid_arg ("Lower: value " ^ string_of_int index ^ " is used outside its definition's scope")
+  let value visible v = used visible (Value.index v)
+  let header visible h = used visible (Header.index h)
+  let elements visible e = used visible (Elements.index e)
+  let bounded visible b = used visible (Bounded.index b)
+  let comparison visible (Compare (_, left, right)) = value visible left; value visible right
+
+  let argument visible = function Scalar_argument v -> value visible v | Array_argument h -> header visible h
+
+  let defined_index : type t. t -> t operation -> int =
+   fun found -> function
+    | Constant _ -> Value.index found
+    | F64_constant _ -> Value.index found
+    | Get _ -> Value.index found
+    | Read_global _ -> Value.index found
+    | Arithmetic _ -> Value.index found
+    | Negate _ -> Value.index found
+    | Call _ -> Value.index found
+    | Sqrt _ -> Value.index found
+    | To_f64 _ -> Value.index found
+    | Widened _ -> Value.index found
+    | Rounded_to_i64 _ -> Value.index found
+    | Choose _ -> Value.index found
+    | Length _ -> Value.index found
+    | Element_at _ -> Value.index found
+    | Offset _ -> Value.index found
+    | Global_header _ -> Header.index found
+    | Choose_header _ -> Header.index found
+    | Elements_pointer _ -> Elements.index found
+    | Fixed_elements _ -> Elements.index found
+    | Bounds_checked _ -> Bounded.index found
+    | Known_in_bounds _ -> Bounded.index found
+
+  let rec operation : type t. verifying -> Ints.t -> t operation -> unit =
+   fun s visible -> function
+    | Constant _ | F64_constant _ | Get _ | Read_global _ | Global_header _ | Fixed_elements _ -> ()
+    | Arithmetic { operator = _; left; right } -> value visible left; value visible right
+    | Negate v -> value visible v
+    | Call { func = _; arguments } -> List.iter (argument visible) arguments
+    | Sqrt v -> value visible v
+    | To_f64 v -> value visible v
+    | Widened { argument = v; wider = _ } -> value visible v
+    | Rounded_to_i64 { argument = v; rounding = _ } -> value visible v
+    | Choose { condition; chosen; otherwise } ->
+        comparison visible condition;
+        value (definitions s visible chosen.computed) chosen.gives;
+        value (definitions s visible otherwise.computed) otherwise.gives
+    | Choose_header { condition; chosen; otherwise } ->
+        comparison visible condition;
+        header (definitions s visible chosen.computed) chosen.gives;
+        header (definitions s visible otherwise.computed) otherwise.gives
+    | Length h -> header visible h
+    | Elements_pointer h -> header visible h
+    | Bounds_checked { index; header = h } -> value visible index; header visible h
+    | Known_in_bounds v -> value visible v
+    | Element_at { elements = e; at } -> elements visible e; bounded visible at
+    | Offset { index; by = _ } -> bounded visible index
+
+  and definition s visible (Define (found, op)) =
+    operation s visible op;
+    defined s visible (defined_index found op)
+
+  and definitions s visible found = List.fold_left (definition s) visible found
+
+  let rec statements : type r. verifying -> (Ints.t -> r -> unit) -> Ints.t -> r statement list -> Ints.t =
+   fun s returned visible found -> List.fold_left (statement s returned) visible found
+
+  and statement : type r. verifying -> (Ints.t -> r -> unit) -> Ints.t -> r statement -> Ints.t =
+   fun s returned visible -> function
+    | Compute d -> definition s visible d
+    | Set (_, v) -> value visible v; visible
+    | Set_element { elements = e; at; value = v } -> elements visible e; bounded visible at; value visible v; visible
+    | Push { header = h; value = v } -> header visible h; value visible v; visible
+    | Print { ending = _; value = v } -> value visible v; visible
+    | Draw_line { x1; y1; x2; y2 } -> List.iter (value visible) [ x1; y1; x2; y2 ]; visible
+    | Expect { at = _; relation = _; actual; expected } -> value visible actual; value visible expected; visible
+    | Run { func = _; arguments } -> List.iter (argument visible) arguments; visible
+    | If { condition; chosen; otherwise } ->
+        comparison visible condition;
+        ignore (statements s returned visible chosen);
+        ignore (statements s returned visible otherwise);
+        visible
+    | While { computed; condition; body } ->
+        let inner = definitions s visible computed in
+        comparison inner condition;
+        ignore (statements s returned inner body);
+        visible
+    | Range { counter; lo; hi; proved; body } ->
+        value visible lo;
+        value visible hi;
+        let inner = List.fold_left (fun inner b -> defined s inner (Bounded.index b)) (defined s visible (Value.index counter)) proved in
+        ignore (statements s returned inner body);
+        visible
+    | Return r -> returned visible r; visible
+
+  let rec valued_body : type k. verifying -> Ints.t -> k valued_body -> unit =
+   fun s visible { earlier; last } ->
+    let visible = statements s value visible earlier in
+    match last with
+    | Ends_with_return v -> value visible v
+    | Ends_with_if { condition; chosen; otherwise } ->
+        comparison visible condition;
+        valued_body s visible chosen;
+        valued_body s visible otherwise
+
+  let parameter s visible = function Scalar_parameter v -> defined s visible (Value.index v) | Array_parameter h -> defined s visible (Header.index h)
+
+  let func = function
+    | Valued { id = _; parameters; body } ->
+        let s = { ever = Ints.empty } in
+        valued_body s (List.fold_left (parameter s) Ints.empty parameters) body
+    | Void { id = _; parameters; body } ->
+        let s = { ever = Ints.empty } in
+        ignore (statements s (fun _ () -> ()) (List.fold_left (parameter s) Ints.empty parameters) body)
+
+  let top s visible = function
+    | Set_global { global = _; value = v } -> value visible v; visible
+    | Set_array_global { global = _; elements = found } -> List.iter (value visible) found; visible
+    | Main_statement found -> statement s (fun _ n -> never n) visible found
+
+  let walk { functions; main; globals = _ } =
+    List.iter func functions;
+    ignore (List.fold_left (top { ever = Ints.empty }) Ints.empty main)
+end
+
 let program ~hoisting inlined =
   let ({ Check.functions; main = tops } as checked) = Check.Inlined.program inlined in
   let fixed = List.fold_left (fun found { Check.global; length } -> Slots.add global length found) Slots.empty (Check.fixed_lengths checked) in
-  {
-    functions = List.map (func inlined hoisting fixed) functions;
-    main = main inlined fixed tops;
-    globals = Check.main_globals checked;
-  }
+  let lowered = { functions = List.map (func inlined hoisting fixed) functions; main = main inlined fixed tops; globals = Check.main_globals checked } in
+  Walk_lowered_program_to_verify_each_value_is_defined_once_and_before_its_use.walk lowered;
+  lowered
 
 let operation_name : type t. t operation -> string = function
   | Constant _ -> "Constant"
