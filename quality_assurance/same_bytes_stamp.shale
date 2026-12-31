@@ -4,6 +4,7 @@
 -- (q505; Steve 12-29: "Agree with your lean.").
 --
 --   use("./same_bytes_stamp.shale")
+--   commit_name(who, rev)    a name's commit, 12 hex digits, or a stop
 --   local head, tree = head_commit(who), working_tree_hash(who)   before it builds
 --   write_same_bytes_stamp(base, head, tree, held, differs)    as it ends
 --   same_bytes_record(who, commit)    the stamp's lines, or a stop: none, or stale
@@ -19,8 +20,9 @@
 -- stamp's and its base is HEAD, the commit the change goes on: an edit, a
 -- new file or a removed one since makes it another tree's, and a run with
 -- base= further back holds the change to another commit; the brief refuses
--- either. A pushed commit's review (commit= a commit, which must be HEAD,
--- the tree clean) instead wants the run with base= its parent.
+-- either, and refuses a tree with no change from HEAD, which holds nothing.
+-- A commit's review (commit=, which must be HEAD, with one parent and a
+-- clean tree) instead wants the run with base= its parent.
 
 const SAME_BYTES_STAMP = "_build/same_bytes.stamp"
 
@@ -28,11 +30,24 @@ function stamp_fail(who, what)
   fail(who .. ": " .. what)
 end
 
--- HEAD, as same_bytes names a commit (12 hex digits).
+-- The commit a name gives, as same_bytes names a commit (12 hex digits).
+function commit_name(who, rev)
+  local r = run({"git", "rev-parse", "--short=12", "--verify", rev .. "^{commit}"}, {timeout_ms = 10000, whole = 1000})
+  if r.ended ~= "exit" or r.code ~= 0 then stamp_fail(who, rev .. " names no commit: " .. trim(r.out)) end
+  return trim(r.out)
+end
+
 function head_commit(who)
-  local head = run({"git", "rev-parse", "--short=12", "HEAD"}, {timeout_ms = 10000, whole = 1000})
-  if head.ended ~= "exit" or head.code ~= 0 then stamp_fail(who, "git rev-parse HEAD: " .. trim(head.out)) end
-  return trim(head.out)
+  return commit_name(who, "HEAD")
+end
+
+-- git status's lines for the working tree, untracked files included.
+function tree_changes(who)
+  local r = run({"git", "status", "--porcelain", "--untracked-files=all"}, {timeout_ms = 10000, whole = 1000000})
+  if r.ended ~= "exit" or r.code ~= 0 then stamp_fail(who, "git status: " .. trim(r.out)) end
+  local out = {}
+  for l in lines(r.out) do if l ~= "" then push(out, l) end end
+  return out
 end
 
 -- A hash of the working tree's difference from HEAD, its untracked files'
@@ -72,13 +87,8 @@ function write_same_bytes_stamp(base, head, tree, held, differs)
   return nil
 end
 
--- The stamp's lines while it is current, else a stop saying why.
-function short_commit(who, rev)
-  local r = run({"git", "rev-parse", "--short=12", rev}, {timeout_ms = 10000, whole = 1000, want = "nonzero:a name git may not know"})
-  if r.ended ~= "exit" or r.code ~= 0 then stamp_fail(who, "git rev-parse " .. rev .. ": " .. trim(r.out)) end
-  return trim(r.out)
-end
-
+-- The stamp's lines while it is current, else a stop saying why; commit=""
+-- for the uncommitted change, or the commit under review.
 function same_bytes_record(who, commit)
   if not exists(SAME_BYTES_STAMP) then stamp_fail(who, "no " .. SAME_BYTES_STAMP .. ": run shale quality_assurance/same_bytes.shale on the change first") end
   local got = {}
@@ -92,10 +102,15 @@ function same_bytes_record(who, commit)
   local head = head_commit(who)
   if got.head ~= head then stamp_fail(who, SAME_BYTES_STAMP .. " is of HEAD " .. got.head .. ", and HEAD is " .. head .. ": run same_bytes.shale again") end
   if commit == "" then
+    if #tree_changes(who) == 0 then stamp_fail(who, "the working tree has no change from HEAD " .. head .. ", so there is nothing to review: a commit's review takes commit=") end
     if got.base ~= got.head then stamp_fail(who, SAME_BYTES_STAMP .. " held the change to " .. got.base .. ", not to HEAD " .. got.head .. ", the commit it goes on: run same_bytes.shale again with no base=") end
   else
-    if short_commit(who, commit) ~= head then stamp_fail(who, "commit=" .. commit .. " is not HEAD " .. head .. ": a pushed commit is reviewed while it is HEAD") end
-    local parent = short_commit(who, head .. "^")
+    if commit_name(who, commit) ~= head then stamp_fail(who, "commit=" .. commit .. " is not HEAD " .. head .. ": a commit is reviewed while it is HEAD") end
+    local changes = tree_changes(who)
+    if #changes > 0 then stamp_fail(who, "commit= wants a clean tree, and git status shows " .. #changes .. " changes beside " .. commit .. ": the stamp would hold them too") end
+    local parents = run({"git", "rev-list", "--parents", "-n", "1", "HEAD"}, {timeout_ms = 10000, whole = 1000})
+    if #words(trim(parents.out)) ~= 2 then stamp_fail(who, "commit=" .. commit .. " is a merge or a root commit: its review has no one parent to hold it to") end
+    local parent = commit_name(who, head .. "^")
     if got.base ~= parent then stamp_fail(who, SAME_BYTES_STAMP .. " held the tree to " .. got.base .. ", not to " .. parent .. ", the parent of " .. commit .. ": run same_bytes.shale base=" .. parent) end
   end
   if got.tree ~= working_tree_hash(who) then stamp_fail(who, SAME_BYTES_STAMP .. " is of another working tree than this one (an edit since it ran): run same_bytes.shale again") end

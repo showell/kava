@@ -17,10 +17,11 @@
 -- is the column's types note; slots is the session's filled slots (the
 -- program, the standing calls applied, what to read first, known unknowns,
 -- out of scope), written for this column; commit= makes a diff review's
--- input a pushed commit, HEAD, in place of the uncommitted diff (q522; Steve
+-- input one commit, HEAD, in place of the uncommitted diff (q522; Steve
 -- 12-31: "Each agent should use their own sub agents for immediate
 -- reviews"); a diff review's brief adds
--- same_bytes.shale's stamp of the working tree as slot 7's record, and
+-- same_bytes.shale's stamp of the change (the working tree's, or commit='s
+-- held to its parent) as slot 7's record, and
 -- refuses to be written without a current one (same_bytes_stamp.shale).
 -- role=task is work outside a
 -- column (a tool, a recipe, a lint): the preamble, then the task file whole. Nothing about the box is copied
@@ -58,7 +59,7 @@ if role ~= "diff_review" and role ~= "task" and note == "" then brief_fail(role 
 if (role == "types_review" or role == "diff_review") and slots == "" then brief_fail(role .. " needs slots=, the session's filled slots") end
 local commit = arg("commit", "")
 if commit ~= "" and role ~= "diff_review" then brief_fail("commit= is a diff review's: the pushed commit it reviews") end
-if commit ~= "" then commit = short_commit(WHO, commit) end
+if commit ~= "" then commit = commit_name(WHO, commit) end
 local pattern = arg("pattern", "")
 if role == "implementer" and pattern == "" then brief_fail("implementer needs pattern=, the commit WORKING calls the last column's worked pattern") end
 if note ~= "" and not exists(note) then brief_fail("note= " .. note .. " does not exist") end
@@ -76,7 +77,7 @@ elseif role == "implementer" then
 elseif role == "types_review" then
   push(parts, "This is the types review. Its input is the types note: " .. real(note) .. ". Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program.\n")
 elseif commit ~= "" then
-  push(parts, "This is the diff review. Its input is commit " .. commit .. " in " .. kava .. ", already pushed (git show " .. commit .. ", through Shale). Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program: check each expected output by reading its program.\n")
+  push(parts, "This is the diff review. Its input is commit " .. commit .. " in " .. kava .. " (git show " .. commit .. ", through Shale). Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program: check each expected output by reading its program.\n")
 else
   push(parts, "This is the diff review. Its input is the uncommitted diff in " .. kava .. " (git diff, and git status for new files, through Shale). Answer slot 1 first. Write nothing, commit nothing, and never run the build, a gate or a compiled program: check each expected output by reading its program.\n")
 end

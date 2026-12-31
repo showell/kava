@@ -117,9 +117,7 @@ function outputs()
   return each
 end
 
-local resolved = run({"git", "rev-parse", "--short=12", "--verify", BASE .. "^{commit}"}, {timeout_ms = 10000, whole = 1000})
-if resolved.ended ~= "exit" or resolved.code ~= 0 then same_fail("base=" .. BASE .. " names no commit: " .. trim(resolved.out)) end
-local commit = trim(resolved.out)
+local commit = commit_name(WHO, BASE)
 local status = run({"git", "status", "--porcelain", "--untracked-files=all"}, {timeout_ms = 10000, whole = 1000000})
 local changed = 0
 local untracked = 0
@@ -130,7 +128,7 @@ local stamp_head = head_commit(WHO)
 local stamp_tree = working_tree_hash(WHO)
 local tree = "the working tree at " .. stamp_head .. " with " .. changed .. " changed and " .. untracked .. " untracked files"
 
-local ms = resolved.ms + status.ms
+local ms = status.ms
 if exists(OUT) then remove_tree(OUT) end
 mkdir(BASE_TREE)
 local tar = OUT .. "/base.tar"
