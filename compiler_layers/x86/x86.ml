@@ -451,15 +451,16 @@ let closed b ends =
 
 let added b i = match transfer i with Some ends -> closed b ends | None -> b.open_body <- i :: b.open_body
 
+let nothing_open b = match (b.open_name, b.open_body) with None, [] -> true | Some _, _ | None, _ :: _ -> false
+
 let marked b l =
-  match (b.open_name, b.open_body) with
-  | None, [] -> b.open_name <- Some l
-  | Some _, [] | (Some _ | None), _ :: _ ->
-      closed b (Falls_into l);
-      b.open_name <- Some l
+  if not (nothing_open b) then closed b (Falls_into l);
+  b.open_name <- Some l
 
 let built b =
-  (match (b.open_name, b.open_body) with None, [] -> () | Some _, _ | None, _ :: _ -> closed b Falls_off);
+  (match b.finished with
+  | { name = _; body = _; ends = Branches _ } :: _ -> closed b Falls_off
+  | { name = _; body = _; ends = Falls_into _ | Jumps_to _ | Returns | Falls_off } :: _ | [] -> if not (nothing_open b) then closed b Falls_off);
   List.rev b.finished
 
 let blocks_of steps =
