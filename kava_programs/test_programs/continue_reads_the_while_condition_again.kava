@@ -1,0 +1,17 @@
+// A continue goes back to a while's condition whole, so the condition reads
+// again what it reads: here the element at the index the body has just moved
+// on, counting the odd elements before the first of ten or more.
+const numbers: i64[] = [4, 7, 6, 9, 12, 5];
+const TEN: i64 = 10;
+let i: i64 = 0;
+let odd: i64 = 0;
+while (numbers[i] < TEN) {
+  const seen: i64 = numbers[i];
+  i = i + 1;
+  if (seen % 2 == 0) {
+    continue;
+  }
+  odd = odd + 1;
+}
+print_line(i);
+print_line(odd);

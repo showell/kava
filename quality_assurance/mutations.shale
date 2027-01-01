@@ -37,6 +37,10 @@ const MUTATIONS = {
    old = [=[| And (left, right) -> holds_test depth frame left && holds_test depth frame right]=],
    new = [=[| And (left, right) -> (fun l r -> l && r) (holds_test depth frame left) (holds_test depth frame right)]=],
    why = "the VM runs an and's right operand when its left already failed"},
+  {name = "vm_continue_breaks", file = "compiler_layers/vm/vm.ml",
+   old = [=[| exception Jumped Vocabulary.Continue -> statement depth frame returned jumped loop]=],
+   new = [=[| exception Jumped Vocabulary.Continue -> ()]=],
+   why = "the VM's continue leaves its loop, as a break does"},
   {name = "vocabulary_depth_limit", file = "compiler_layers/vocabulary/vocabulary.ml",
    old = [=[let depth_limit = 1000]=],
    new = [=[let depth_limit = 999]=],
@@ -155,6 +159,10 @@ const MUTATIONS = {
       List.iter (definition s) right.Lower.computed;
       jumps_if s right.Lower.gives target]=],
    why = "x86's and skips its branch when its right operand holds, not when it fails"},
+  {name = "x86_continue_breaks", file = "compiler_layers/x86/select.ml",
+   old = [=[put s (Jump (Always, Loop_next k))]=],
+   new = [=[put s (Jump (Always, Loop_exit k))]=],
+   why = "x86's continue leaves its loop, as a break does"},
   {name = "x86_erratum_padding", file = "compiler_layers/x86/x86.ml",
    old = [=[let own_padding at k = if unit_transfers units.(k) && in_loop k then]=],
    new = [=[let own_padding at k = if false && unit_transfers units.(k) && in_loop k then]=],
@@ -231,7 +239,7 @@ const MUTATIONS = {
       let condition = condition env defs tested in
       let computed = List.rev !defs in
       [ While { computed; condition; body = looped_block env returned body } ]]=],
-   why = "Lower keeps a bounds check made in a while loop's body after the loop, where a loop that never ran never made it (either nesting alone holds it: the condition runs last before the loop exits, so the checks of its leftmost comparison stand after it; a right operand's stay inside it)"},
+   why = "Lower keeps a bounds check made in a while loop's body after the loop, where a loop that never ran never made it (either nesting alone holds it: the condition runs before every way out of the loop, its own failure or a break, so the checks of its leftmost comparison stand after it; a right operand's stay inside it)"},
   {name = "check_inliner_renames_each_local_once", file = "compiler_layers/check/inline.ml",
    old = [=[        renamed := Renamed (found, fresh) :: !renamed;]=],
    new = [=[        renamed := Renamed (fresh, fresh) :: !renamed;]=],
@@ -248,6 +256,18 @@ const MUTATIONS = {
    old = [=[And (left, giving env (fun env defs -> condition env defs right))]=],
    new = [=[And (left, { computed = []; gives = condition env defs right })]=],
    why = "Lower computes an and's right operand before its left, so it runs when the left already failed"},
+  {name = "wasm_continue_breaks", file = "compiler_layers/wasm/wasm.ml",
+   old = [=[| Vocabulary.Continue -> stepped @ [ Br (ifs + 1) ]]=],
+   new = [=[| Vocabulary.Continue -> stepped @ [ Br ifs ]]=],
+   why = "wasm's continue branches to its loop's body block, one level short of the loop, and so leaves the loop"},
+  {name = "pascal_continue_breaks", file = "pascal_backend/pascal/pascal.ml",
+   old = [=[| Vocabulary.Continue -> stepped () @ [ Continue ]]=],
+   new = [=[| Vocabulary.Continue -> stepped () @ [ Break ]]=],
+   why = "Pascal's continue leaves its loop, as a break does"},
+  {name = "check_mixed_exits_named_by_the_first", file = "compiler_layers/check/check.ml",
+   old = [=[| Some chosen, Some otherwise -> Some (if chosen = otherwise then chosen else Branched)]=],
+   new = [=[| Some chosen, Some _ -> Some chosen]=],
+   why = "an if whose arms end in different exits is named by its first arm's exit, not as a terminating branch"},
 }
 
 -- One line for each mutation that breaks the rule, naming it and its file.

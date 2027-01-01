@@ -28,6 +28,8 @@ type statement =
   | Push of { reference : value; value : value }
   | Give of value
   | Leave
+  | Break
+  | Continue
 
 type gives = Gives_value | Gives_nothing
 
@@ -192,7 +194,10 @@ let assigned counter slot value =
 
 let initialized counter (Check.Store { local; init }) = assigned counter (local_slot local) init
 
-let rec step counter returning = function
+let loop_jumped stepped = function Vocabulary.Break -> [ Break ] | Vocabulary.Continue -> stepped () @ [ Continue ]
+
+let rec step : type a j. temporaries -> (a -> statement list) -> (j -> statement list) -> (a, j) Check.step -> statement list =
+ fun counter returning jumping -> function
   | Check.Print { ending; value } ->
       let number = Vocabulary.Some_scalar (Check.expr_scalar value) in
       let before, v = expr counter value in
@@ -231,41 +236,46 @@ let rec step counter returning = function
       @ [ If
             {
               condition;
-              chosen = List.concat_map (statement counter returning) chosen;
-              otherwise = List.concat_map (statement counter returning) otherwise;
+              chosen = List.concat_map (statement counter returning jumping) chosen;
+              otherwise = List.concat_map (statement counter returning jumping) otherwise;
             } ]
   | Check.Run { func; arguments } ->
       let before, values = argument_values counter arguments in
       before @ [ Run { func = Check.Func.index func; arguments = values } ]
   | Check.Return r -> returning r
+  | Check.Loop_jump jump -> jumping jump
   | Check.Loop found -> loop counter returning found
 
-and looped counter returning = function
+and looped : type a j. temporaries -> (a -> statement list) -> (j -> statement list) -> (a, j) Check.looped -> statement list =
+ fun counter returning jumping -> function
   | Check.Bind_each found -> initialized counter found
-  | Check.Each s -> step counter returning s
+  | Check.Each s -> step counter returning jumping s
 
-and loop counter returning = function
+and loop : type a. temporaries -> (a -> statement list) -> a Check.loop -> statement list =
+ fun counter returning -> function
   | Check.While { condition = tested; body } ->
       let test, condition = condition counter tested in
-      [ While { test; condition; body = List.concat_map (looped counter returning) body } ]
+      [ While { test; condition; body = List.concat_map (looped counter returning (loop_jumped (fun () -> []))) body } ]
   | Check.Range { counter = c; limit; lo; hi; body; lengths = _; guard = _ } ->
       let { Check.set_counter; set_limit; condition; body; step } = Check.range_loop ~counter:c ~limit ~lo ~hi body in
       let test, condition = comparison counter condition in
-      let looped_body = List.concat_map (looped counter returning) body in
       let { Check.counter = stepped_counter; next } = step in
-      let stepped = assigned counter (local_slot stepped_counter) next in
+      let step_code () = assigned counter (local_slot stepped_counter) next in
+      let looped_body = List.concat_map (looped counter returning (loop_jumped step_code)) body in
+      let stepped = step_code () in
       initialized counter set_counter @ initialized counter set_limit @ [ While { test; condition; body = looped_body @ stepped } ]
 
-and statement counter returning = function
+and statement : type a j. temporaries -> (a -> statement list) -> (j -> statement list) -> (a, j) Check.statement -> statement list =
+ fun counter returning jumping -> function
   | Check.Bind found -> initialized counter found
-  | Check.Step s -> step counter returning s
+  | Check.Step s -> step counter returning jumping s
 
 let top counter = function
   | Check.Set_global { global; init } -> assigned counter (Global (Check.Global.index global)) init
   | Check.Set_array_global { global; elements } ->
       let before, values = left_to_right (expr counter) elements in
       before @ [ Make_array { global = Check.Array_global.index global; kind = array_kind (Vocabulary.Some_scalar (Check.held_scalar (Check.Global_held global))); elements = values } ]
-  | Check.Statement s -> statement counter Vocabulary.never s
+  | Check.Statement s -> statement counter Vocabulary.never Vocabulary.never s
 
 let kava_function f =
   let counter = { next = 0 } in
@@ -276,12 +286,12 @@ let kava_function f =
   in
   let gives, body =
     match f with
-    | Check.Valued { id = _; body = Check.Valued_returns_anywhere returning } -> (Gives_value, List.concat_map (statement counter give) (Check.returning_statements returning))
-    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> (Gives_nothing, List.concat_map (statement counter (fun () -> [ Leave ])) body @ [ Leave ])
+    | Check.Valued { id = _; body = Check.Valued_returns_anywhere returning } -> (Gives_value, List.concat_map (statement counter give Vocabulary.never) (Check.returning_statements returning))
+    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> (Gives_nothing, List.concat_map (statement counter (fun () -> [ Leave ]) Vocabulary.never) body @ [ Leave ])
     | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements = body; gives } } ->
-        let body = List.concat_map (statement counter Vocabulary.never) body in
+        let body = List.concat_map (statement counter Vocabulary.never Vocabulary.never) body in
         (Gives_value, body @ give gives)
-    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> (Gives_nothing, List.concat_map (statement counter Vocabulary.never) body @ [ Leave ])
+    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> (Gives_nothing, List.concat_map (statement counter Vocabulary.never Vocabulary.never) body @ [ Leave ])
   in
   { index = Check.function_index f; parameters; locals = Check.function_locals f; temporaries = counter.next; gives; body }
 
@@ -422,6 +432,8 @@ let rec statement_lines indent s =
   | Push { reference; value } -> line (call "Push" ([ value_text reference; value_text value ] @ trap_arguments Vocabulary.Out_of_memory) ^ ";")
   | Give v -> line "Leave_call;" @ line ("Result := " ^ value_text v ^ ";") @ line "Exit;"
   | Leave -> line "Leave_call;" @ line "Exit;"
+  | Break -> line "Break;"
+  | Continue -> line "Continue;"
 
 let declarations names = match names with [] -> [] | _ -> "var" :: List.map (fun name -> "  " ^ name ^ ": Int64;") names
 let names prefix first count = List.init (count - first) (fun k -> prefix ^ string_of_int (first + k))

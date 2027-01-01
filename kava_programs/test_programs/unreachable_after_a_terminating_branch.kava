@@ -1,0 +1,11 @@
+// Code after an if whose arms end in different exits, one a break and one a
+// continue, never runs; kava-rust calls that a terminating branch.
+const FOUR: i64 = 4;
+for (const i of range(0, FOUR)) {
+  if (i == 2) {
+    break;
+  } else {
+    continue;
+  }
+  print_line(i);
+}

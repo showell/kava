@@ -1,0 +1,16 @@
+// A continue before a range body's closing return still steps the counter,
+// so the loop moves past the elements it skips: the first positive element,
+// or 0 when there is none.
+function first_positive(xs: i64[]): i64 {
+  for (const i of range(0, xs.length)) {
+    if (xs[i] <= 0) {
+      continue;
+    }
+    return xs[i];
+  }
+  return 0;
+}
+const mixed: i64[] = [-3, 0, -1, 7, 2];
+const none_positive: i64[] = [-2, -4];
+print_line(first_positive(mixed));
+print_line(first_positive(none_positive));

@@ -70,7 +70,7 @@ end = struct
 end
 
 type type_word = U8_word | U32_word | I32_word | U64_word | I64_word | F64_word
-type keyword = Let | Const | Function | Return | While | For | Of | If | Else | Expect | Void | And | Or | Not
+type keyword = Let | Const | Function | Return | Break | Continue | While | For | Of | If | Else | Expect | Void | And | Or | Not
 type kind = Keyword of keyword | Type of type_word | Name of string | Integer of Magnitude.t | F64_literal of F64.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
@@ -119,6 +119,8 @@ let keyword_text = function
   | Const -> "const"
   | Function -> "function"
   | Return -> "return"
+  | Break -> "break"
+  | Continue -> "continue"
   | While -> "while"
   | For -> "for"
   | Of -> "of"
@@ -162,6 +164,8 @@ let word = function
   | "const" -> Keyword Const
   | "function" -> Keyword Function
   | "return" -> Keyword Return
+  | "break" -> Keyword Break
+  | "continue" -> Keyword Continue
   | "while" -> Keyword While
   | "for" -> Keyword For
   | "of" -> Keyword Of

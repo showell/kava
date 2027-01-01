@@ -37,7 +37,8 @@ module Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can
     | And (left, right) | Or (left, right) -> condition left @ condition right
     | Not negated -> condition negated
 
-  let rec step values = function
+  let rec step : type r k j. (r -> k expr list) -> (r, j) step -> touch list =
+   fun values -> function
     | Print { ending = _; value } -> expr value
     | Draw_line { x1; y1; x2; y2 } -> expr x1 @ expr y1 @ expr x2 @ expr y2
     | Assign { local = _; value } -> expr value
@@ -49,13 +50,16 @@ module Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can
         condition tested @ List.concat_map (statement values) chosen @ List.concat_map (statement values) otherwise
     | Run { func = _; arguments } -> List.concat_map argument arguments @ [ Changes_length ]
     | Return r -> List.concat_map expr (values r)
+    | Loop_jump _ -> []
     | Loop (While { condition = tested; body }) -> condition tested @ List.concat_map (looped values) body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) ->
         arithmetic lo @ arithmetic hi @ List.concat_map (looped values) body
 
-  and looped values = function Bind_each (Store { local = _; init }) -> expr init | Each s -> step values s
+  and looped : type r k j. (r -> k expr list) -> (r, j) looped -> touch list =
+   fun values -> function Bind_each (Store { local = _; init }) -> expr init | Each s -> step values s
 
-  and statement values = function Bind (Store { local = _; init }) -> expr init | Step s -> step values s
+  and statement : type r k j. (r -> k expr list) -> (r, j) statement -> touch list =
+   fun values -> function Bind (Store { local = _; init }) -> expr init | Step s -> step values s
 
   let walk values ?gives statements =
     let touches = List.concat_map (statement values) statements @ match gives with Some given -> expr given | None -> [] in
@@ -113,7 +117,8 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
     | And (left, right) | Or (left, right) -> condition counter left @ condition counter right
     | Not negated -> condition counter negated
 
-  let rec step counter = function
+  let rec step : type r j. integer_valued Local.t -> (r, j) step -> some_held list =
+   fun counter -> function
     | Print { ending = _; value } -> expr counter value
     | Draw_line { x1; y1; x2; y2 } -> expr counter x1 @ expr counter y1 @ expr counter x2 @ expr counter y2
     | Assign { local = _; value } -> expr counter value
@@ -126,13 +131,16 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
         condition counter tested @ List.concat_map (statement counter) chosen @ List.concat_map (statement counter) otherwise
     | Run { func = _; arguments } -> List.concat_map (argument counter) arguments
     | Return _ -> []
+    | Loop_jump _ -> []
     | Loop (While { condition = tested; body }) -> condition counter tested @ List.concat_map (looped counter) body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) ->
         arithmetic counter lo @ arithmetic counter hi @ List.concat_map (looped counter) body
 
-  and looped counter = function Bind_each (Store { local = _; init }) -> expr counter init | Each s -> step counter s
+  and looped : type r j. integer_valued Local.t -> (r, j) looped -> some_held list =
+   fun counter -> function Bind_each (Store { local = _; init }) -> expr counter init | Each s -> step counter s
 
-  and statement counter = function Bind (Store { local = _; init }) -> expr counter init | Step s -> step counter s
+  and statement : type r j. integer_valued Local.t -> (r, j) statement -> some_held list =
+   fun counter -> function Bind (Store { local = _; init }) -> expr counter init | Step s -> step counter s
 
   let walk proof body =
     match List.filter (fun held -> not (same_array held (Some_held (Proof.held proof)))) (List.concat_map (looped (Proof.counter proof)) body) with
@@ -211,7 +219,8 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
     | Or (left, right) -> Or (condition counter guarded left, condition counter guarded right)
     | Not negated -> Not (condition counter guarded negated)
 
-  let rec step counter guarded = function
+  let rec step : type r j. integer_valued Local.t -> some_held -> (r, j) step -> (r, j) step =
+   fun counter guarded -> function
     | Print { ending; value } -> Print { ending; value = expr counter guarded value }
     | Draw_line { x1; y1; x2; y2 } ->
         Draw_line
@@ -239,6 +248,7 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
           }
     | Run { func; arguments } -> Run { func; arguments = List.map (argument counter guarded) arguments }
     | Return _ as r -> r
+    | Loop_jump _ as jumped -> jumped
     | Loop (While { condition = tested; body }) ->
         Loop (While { condition = condition counter guarded tested; body = List.map (looped counter guarded) body })
     | Loop (Range { counter = inner; limit; lo; hi; body; lengths; guard }) ->
@@ -254,11 +264,13 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
                guard;
              })
 
-  and looped counter guarded = function
+  and looped : type r j. integer_valued Local.t -> some_held -> (r, j) looped -> (r, j) looped =
+   fun counter guarded -> function
     | Bind_each (Store { local; init }) -> Bind_each (Store { local; init = expr counter guarded init })
     | Each s -> Each (step counter guarded s)
 
-  and statement counter guarded = function
+  and statement : type r j. integer_valued Local.t -> some_held -> (r, j) statement -> (r, j) statement =
+   fun counter guarded -> function
     | Bind (Store { local; init }) -> Bind (Store { local; init = expr counter guarded init })
     | Step s -> Step (step counter guarded s)
 
@@ -280,16 +292,16 @@ let range_loop ~counter ~limit ~lo ~hi body =
   }
 
 module Walk_fixed_loop_body_to_mark_each_range_loop_inside_as_fixed_outside = struct
-  let rec step = function
+  let rec step : type r j. (r, j) step -> (r, j) step = function
     | If { condition; chosen; otherwise } -> If { condition; chosen = List.map statement chosen; otherwise = List.map statement otherwise }
     | Loop (While { condition; body }) -> Loop (While { condition; body = List.map looped body })
     | Loop (Range { counter; limit; lo; hi; body; lengths = _; guard }) ->
         Loop (Range { counter; limit; lo; hi; body = List.map looped body; lengths = Lengths_fixed_outside; guard })
-    | (Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _) as s -> s
+    | (Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ | Loop_jump _) as s -> s
 
-  and looped = function Bind_each _ as b -> b | Each s -> Each (step s)
+  and looped : type r j. (r, j) looped -> (r, j) looped = function Bind_each _ as b -> b | Each s -> Each (step s)
 
-  and statement = function Bind _ as b -> b | Step s -> Step (step s)
+  and statement : type r j. (r, j) statement -> (r, j) statement = function Bind _ as b -> b | Step s -> Step (step s)
 
   let walk body = List.map looped body
 end
@@ -366,7 +378,8 @@ module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
     | And (left, right) | Or (left, right) -> condition (condition found left) right
     | Not negated -> condition found negated
 
-  let rec step values found = function
+  let rec step : type r k j. (r -> k expr list) -> reach list -> (r, j) step -> reach list =
+   fun values found -> function
     | Print { ending = _; value } -> expr found value
     | Draw_line { x1; y1; x2; y2 } -> expr (expr (expr (expr found x1) y1) x2) y2
     | Assign { local = _; value } -> expr found value
@@ -377,11 +390,14 @@ module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
     | If { condition = tested; chosen; otherwise } -> List.fold_left (statement values) (List.fold_left (statement values) (condition found tested) chosen) otherwise
     | Run { func; arguments } -> List.fold_left (argument (Func.index func)) found arguments
     | Return r -> List.fold_left expr found (values r)
+    | Loop_jump _ -> found
     | Loop (While { condition = tested; body }) -> List.fold_left (looped values) (condition found tested) body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) -> List.fold_left (looped values) (arithmetic (arithmetic found lo) hi) body
 
-  and looped values found = function Bind_each (Store { local = _; init }) -> expr found init | Each s -> step values found s
-  and statement values found = function Bind (Store { local = _; init }) -> expr found init | Step s -> step values found s
+  and looped : type r k j. (r -> k expr list) -> reach list -> (r, j) looped -> reach list =
+   fun values found -> function Bind_each (Store { local = _; init }) -> expr found init | Each s -> step values found s
+  and statement : type r k j. (r -> k expr list) -> reach list -> (r, j) statement -> reach list =
+   fun values found -> function Bind (Store { local = _; init }) -> expr found init | Step s -> step values found s
 
   let top found = function
     | Set_global { global = _; init } -> expr found init

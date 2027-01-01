@@ -207,43 +207,44 @@ type body_lengths = Some_length_may_change | Every_length_fixed of some_held lis
 type lengths = Lengths_of_its_body of body_lengths | Lengths_fixed_outside
 type guard = Unguarded | Guarded_by of Guard.t
 
-type 'returns step =
-  | Print : { ending : ending; value : 'k expr } -> 'returns step
-  | Draw_line : { x1 : f64_valued expr; y1 : f64_valued expr; x2 : f64_valued expr; y2 : f64_valued expr } -> 'returns step
-  | Assign : { local : 'k Let_local.t; value : 'k expr } -> 'returns step
-  | Assign_index : { held : 'k held; index : integer_valued arithmetic; value : 'k expr } -> 'returns step
-  | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
-  | Push : { held : 'k held; value : 'k expr } -> 'returns step
-  | Expect : { at : position; relation : relation; actual : 'k arithmetic; expected : 'k arithmetic } -> 'returns step
-  | If : { condition : condition; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns step
-  | Run : { func : unit Func.t; arguments : argument list } -> 'returns step
-  | Return : 'returns -> 'returns step
-  | Loop : 'returns loop -> 'returns step
-and 'returns looped = Bind_each of store | Each of 'returns step
+type ('returns, 'jumps) step =
+  | Print : { ending : ending; value : 'k expr } -> ('returns, 'jumps) step
+  | Draw_line : { x1 : f64_valued expr; y1 : f64_valued expr; x2 : f64_valued expr; y2 : f64_valued expr } -> ('returns, 'jumps) step
+  | Assign : { local : 'k Let_local.t; value : 'k expr } -> ('returns, 'jumps) step
+  | Assign_index : { held : 'k held; index : integer_valued arithmetic; value : 'k expr } -> ('returns, 'jumps) step
+  | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> ('returns, 'jumps) step
+  | Push : { held : 'k held; value : 'k expr } -> ('returns, 'jumps) step
+  | Expect : { at : position; relation : relation; actual : 'k arithmetic; expected : 'k arithmetic } -> ('returns, 'jumps) step
+  | If : { condition : condition; chosen : ('returns, 'jumps) statement list; otherwise : ('returns, 'jumps) statement list } -> ('returns, 'jumps) step
+  | Run : { func : unit Func.t; arguments : argument list } -> ('returns, 'jumps) step
+  | Return : 'returns -> ('returns, 'jumps) step
+  | Loop : 'returns loop -> ('returns, 'jumps) step
+  | Loop_jump : 'jumps -> ('returns, 'jumps) step
+and ('returns, 'jumps) looped = Bind_each of store | Each of ('returns, 'jumps) step
 and 'returns loop =
-  | While of { condition : condition; body : 'returns looped list }
+  | While of { condition : condition; body : ('returns, jump) looped list }
   | Range of {
       counter : integer_valued Local.t;
       limit : integer_valued Local.t;
       lo : integer_valued arithmetic;
       hi : integer_valued arithmetic;
-      body : 'returns looped list;
+      body : ('returns, jump) looped list;
       lengths : lengths;
       guard : guard;
     }
-and 'returns statement = Bind of store | Step of 'returns step
+and ('returns, 'jumps) statement = Bind of store | Step of ('returns, 'jumps) step
 
 type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
-type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step }
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : ('returns, jump) looped list; step : counter_step }
 
-type 'r returning_block = { earlier : 'r statement list; last : 'r block_end }
+type 'r returning_block = { earlier : ('r, nothing) statement list; last : 'r block_end }
 and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : condition; chosen : 'r returning_block; otherwise : 'r returning_block }
 
 type 'k valued_body =
   | Valued_returns_anywhere of 'k expr returning_block
-  | Valued_returns_at_end of { statements : nothing statement list; gives : 'k expr }
+  | Valued_returns_at_end of { statements : (nothing, nothing) statement list; gives : 'k expr }
 
-type void_body = Void_returns_anywhere of unit statement list | Void_returns_at_end of nothing statement list
+type void_body = Void_returns_anywhere of (unit, nothing) statement list | Void_returns_at_end of (nothing, nothing) statement list
 
 type func =
   | Valued : { id : 'k scalar Func.t; body : 'k valued_body } -> func
@@ -251,7 +252,7 @@ type func =
 type top =
   | Set_global : { global : 'k Global.t; init : 'k expr } -> top
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
-  | Statement : nothing statement -> top
+  | Statement : (nothing, nothing) statement -> top
 type checked = { functions : func list; main : top list }
 
 let rec returning_statements { earlier; last } = earlier @ [ Step (step_of_ending last) ]
@@ -291,18 +292,18 @@ let as_literal : type k. k expr -> k operand option = function
       | Constant _ | F64_constant _ -> Some o
       | Read _ | Read_global _ | Call _ | Index _ | Index_proved _ | Length _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _ | Negate _ | Chosen _ -> None)
 
-let rec step_binds = function
+let rec step_binds : type r j. (r, j) step -> int = function
   | If { condition = _; chosen; otherwise } -> binds chosen + binds otherwise
   | Loop (While { condition = _; body }) -> looped_binds body
   | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> 2 + looped_binds body
-  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> 0
+  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ | Loop_jump _ -> 0
 
-and looped_binds body =
-  List.fold_left (fun count item -> match item with Bind_each _ -> count + 1 | Each s -> count + step_binds s) 0 body
+and looped_binds : type r j. (r, j) looped list -> int =
+ fun body -> List.fold_left (fun count item -> match item with Bind_each _ -> count + 1 | Each s -> count + step_binds s) 0 body
 
-and statement_binds = function Bind _ -> 1 | Step s -> step_binds s
+and statement_binds : type r j. (r, j) statement -> int = function Bind _ -> 1 | Step s -> step_binds s
 
-and binds statements = List.fold_left (fun count statement -> count + statement_binds statement) 0 statements
+and binds : type r j. (r, j) statement list -> int = fun statements -> List.fold_left (fun count statement -> count + statement_binds statement) 0 statements
 
 let main_statements main = List.filter_map (function Statement s -> Some s | Set_global _ | Set_array_global _ -> None) main
 
@@ -312,17 +313,17 @@ let indexed_count = function
   | Lengths_of_its_body (Every_length_fixed held) -> List.length held
   | Lengths_of_its_body Some_length_may_change | Lengths_fixed_outside -> 0
 
-let rec step_most_indexed = function
+let rec step_most_indexed : type r j. (r, j) step -> int = function
   | If { condition = _; chosen; otherwise } -> max (most_indexed chosen) (most_indexed otherwise)
   | Loop (While { condition = _; body }) -> looped_most_indexed body
   | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths; guard = _ }) -> max (indexed_count lengths) (looped_most_indexed body)
-  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> 0
+  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ | Loop_jump _ -> 0
 
-and looped_most_indexed body =
-  List.fold_left (fun most item -> match item with Bind_each _ -> most | Each s -> max most (step_most_indexed s)) 0 body
+and looped_most_indexed : type r j. (r, j) looped list -> int =
+ fun body -> List.fold_left (fun most item -> match item with Bind_each _ -> most | Each s -> max most (step_most_indexed s)) 0 body
 
-and most_indexed statements =
-  List.fold_left (fun most statement -> match statement with Step s -> max most (step_most_indexed s) | Bind _ -> most) 0 statements
+and most_indexed : type r j. (r, j) statement list -> int =
+ fun statements -> List.fold_left (fun most statement -> match statement with Step s -> max most (step_most_indexed s) | Bind _ -> most) 0 statements
 
 let main_most_indexed { main; functions = _ } = most_indexed (main_statements main)
 
@@ -371,10 +372,7 @@ let rec returning_block_of statements =
       | Some chosen, Some otherwise -> Some { earlier = List.rev earlier; last = Ends_with_if { condition; chosen; otherwise } }
       | None, _ | _, None -> None)
   | Step (Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Loop _) :: _ | Bind _ :: _ | [] -> None
-
-let returns_on_every_path statements = Option.is_some (returning_block_of statements)
-let latest_statement_returns latest_first = returns_on_every_path (List.rev latest_first)
-let latest_looped_returns = function Each last :: _ -> returns_on_every_path [ Step last ] | Bind_each _ :: _ | [] -> false
+  | Step (Loop_jump _) :: _ -> .
 
 let looped_of = function Bind store -> Bind_each store | Step s -> Each s
 let statement_of = function Bind_each store -> Bind store | Each s -> Step s

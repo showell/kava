@@ -161,40 +161,41 @@ and definition = Define : 't * 't operation -> definition
 and argument = Scalar_argument : 'k Value.t -> argument | Array_argument : 'k Header.t -> argument
 and condition = Compared of comparison | And of condition * condition giving | Or of condition * condition giving | Not of condition
 
-type 'returns statement =
-  | Compute : definition -> 'returns statement
-  | Set : 'k Var.t * 'k Value.t -> 'returns statement
-  | Set_element : { elements : 'k Elements.t; at : Bounded.t; value : 'k Value.t } -> 'returns statement
-  | Push : { header : 'k Header.t; value : 'k Value.t } -> 'returns statement
-  | Print : { ending : ending; value : 'k Value.t } -> 'returns statement
-  | Draw_line : { x1 : f64_valued Value.t; y1 : f64_valued Value.t; x2 : f64_valued Value.t; y2 : f64_valued Value.t } -> 'returns statement
-  | Expect : { at : position; relation : relation; actual : 'k Value.t; expected : 'k Value.t } -> 'returns statement
-  | Run : { func : unit Func.t; arguments : argument list } -> 'returns statement
-  | If : { condition : condition; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns statement
-  | While : { computed : definition list; condition : condition; body : 'returns statement list } -> 'returns statement
+type ('returns, 'jumps) statement =
+  | Compute : definition -> ('returns, 'jumps) statement
+  | Set : 'k Var.t * 'k Value.t -> ('returns, 'jumps) statement
+  | Set_element : { elements : 'k Elements.t; at : Bounded.t; value : 'k Value.t } -> ('returns, 'jumps) statement
+  | Push : { header : 'k Header.t; value : 'k Value.t } -> ('returns, 'jumps) statement
+  | Print : { ending : ending; value : 'k Value.t } -> ('returns, 'jumps) statement
+  | Draw_line : { x1 : f64_valued Value.t; y1 : f64_valued Value.t; x2 : f64_valued Value.t; y2 : f64_valued Value.t } -> ('returns, 'jumps) statement
+  | Expect : { at : position; relation : relation; actual : 'k Value.t; expected : 'k Value.t } -> ('returns, 'jumps) statement
+  | Run : { func : unit Func.t; arguments : argument list } -> ('returns, 'jumps) statement
+  | If : { condition : condition; chosen : ('returns, 'jumps) statement list; otherwise : ('returns, 'jumps) statement list } -> ('returns, 'jumps) statement
+  | While : { computed : definition list; condition : condition; body : ('returns, jump) statement list } -> ('returns, 'jumps) statement
   | Range : {
       counter : integer_valued Value.t;
       lo : integer_valued Value.t;
       hi : integer_valued Value.t;
       proved : Bounded.t list;
-      body : 'returns statement list;
+      body : ('returns, jump) statement list;
     }
-      -> 'returns statement
-  | Return : 'returns -> 'returns statement
+      -> ('returns, 'jumps) statement
+  | Return : 'returns -> ('returns, 'jumps) statement
+  | Loop_jump : 'jumps -> ('returns, 'jumps) statement
 
 type parameter = Scalar_parameter : 'k Value.t -> parameter | Array_parameter : 'k Header.t -> parameter
 
-type 'k valued_body = { earlier : 'k Value.t statement list; last : 'k valued_end }
+type 'k valued_body = { earlier : ('k Value.t, nothing) statement list; last : 'k valued_end }
 and 'k valued_end = Ends_with_return of 'k Value.t | Ends_with_if of { condition : condition; chosen : 'k valued_body; otherwise : 'k valued_body }
 
 type func =
   | Valued : { id : 'k scalar Func.t; parameters : parameter list; body : 'k valued_body } -> func
-  | Void : { id : unit Func.t; parameters : parameter list; body : unit statement list } -> func
+  | Void : { id : unit Func.t; parameters : parameter list; body : (unit, nothing) statement list } -> func
 
 type top =
   | Set_global : { global : 'k Global.t; value : 'k Value.t } -> top
   | Set_array_global : { global : 'k Array_global.t; elements : 'k Value.t list } -> top
-  | Main_statement : nothing statement -> top
+  | Main_statement : (nothing, nothing) statement -> top
 
 type program = { functions : func list; main : top list; globals : int }
 type hoisting = Per_range | Function_wide
@@ -600,10 +601,10 @@ let bind env (Check.Store { local; init }) =
       let var = Var.make (fresh_variable env.numbering) (Check.Local.scalar local) in
       (computes defs @ [ Set (var, value) ], { env with lets = Lets.add let_local var env.lets })
 
-let assignment : type k r. env -> k Check.Let_local.t -> k Value.t -> r statement =
+let assignment : type k r j. env -> k Check.Let_local.t -> k Value.t -> (r, j) statement =
  fun env local value -> match Lets.find local env.lets with Some var -> Set (var, value) | None -> invalid_arg "Lower: an assignment before its let"
 
-let rec block : type a r. env -> (env -> defs -> a -> r) -> a Check.statement list -> r statement list * env =
+let rec block : type a r j. env -> (env -> defs -> a -> r) -> (a, j) Check.statement list -> (r, j) statement list * env =
  fun env returned statements ->
   match statements with
   | [] -> ([], env)
@@ -616,7 +617,7 @@ let rec block : type a r. env -> (env -> defs -> a -> r) -> a Check.statement li
       let more, env = block env returned rest in
       (code @ more, env)
 
-and looped_block : type a r. env -> (env -> defs -> a -> r) -> a Check.looped list -> r statement list =
+and looped_block : type a r j. env -> (env -> defs -> a -> r) -> (a, j) Check.looped list -> (r, j) statement list =
  fun env returned body ->
   match body with
   | [] -> []
@@ -627,7 +628,7 @@ and looped_block : type a r. env -> (env -> defs -> a -> r) -> a Check.looped li
       let code = step env returned s in
       code @ looped_block env returned rest
 
-and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r statement list =
+and step : type a r j. env -> (env -> defs -> a -> r) -> (a, j) Check.step -> (r, j) statement list =
  fun env returned found ->
   match found with
   | Check.Print { ending; value } -> lowered (fun defs -> [ Print { ending; value = expr env defs value } ])
@@ -672,6 +673,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           let arguments = List.map (argument env defs) arguments in
           [ Run { func = func_of env func; arguments } ])
   | Check.Return r -> lowered (fun defs -> [ Return (returned env defs r) ])
+  | Check.Loop_jump jump -> [ Loop_jump jump ]
   | Check.Loop (Check.While { condition = tested; body }) ->
       let env = nested env in
       let defs = ref [] in
@@ -876,10 +878,10 @@ module Walk_lowered_program_to_verify_each_value_is_defined_once_and_used_in_sco
         condition (definitions s right.computed) right.gives
     | Not negated -> condition s negated
 
-  let rec statements : type r. (scope -> r -> unit) -> scope -> r statement list -> scope =
+  let rec statements : type r j. (scope -> r -> unit) -> scope -> (r, j) statement list -> scope =
    fun returned s found -> List.fold_left (statement returned) s found
 
-  and statement : type r. (scope -> r -> unit) -> scope -> r statement -> scope =
+  and statement : type r j. (scope -> r -> unit) -> scope -> (r, j) statement -> scope =
    fun returned s -> function
     | Compute d -> definition s d
     | Set (_, v) -> value s v; s
@@ -906,6 +908,7 @@ module Walk_lowered_program_to_verify_each_value_is_defined_once_and_used_in_sco
         ignore (statements returned inner body);
         s
     | Return r -> returned s r; s
+    | Loop_jump _ -> s
 
   let rec valued_body : type k. scope -> k valued_body -> unit =
    fun s { earlier; last } ->
@@ -967,7 +970,7 @@ let operation_name : type t. t operation -> string = function
   | Element_at _ -> "Element_at"
   | Offset _ -> "Offset"
 
-let statement_name : type r. r statement -> string = function
+let statement_name : type r j. (r, j) statement -> string = function
   | Compute _ -> "Compute"
   | Set _ -> "Set"
   | Set_element _ -> "Set_element"
@@ -980,6 +983,7 @@ let statement_name : type r. r statement -> string = function
   | While _ -> "While"
   | Range _ -> "Range"
   | Return _ -> "Return"
+  | Loop_jump _ -> "Loop_jump"
 
 let condition_name = function Compared _ -> "Compared" | And _ -> "And" | Or _ -> "Or" | Not _ -> "Not"
 
@@ -1001,9 +1005,9 @@ and condition_named found condition =
   | And (left, right) | Or (left, right) -> condition_named (definitions_named (condition_named found left) right.computed) right.gives
   | Not negated -> condition_named found negated
 
-let rec statements_named : type r. string list -> r statement list -> string list = fun found statements -> List.fold_left statement_named found statements
+let rec statements_named : type r j. string list -> (r, j) statement list -> string list = fun found statements -> List.fold_left statement_named found statements
 
-and statement_named : type r. string list -> r statement -> string list =
+and statement_named : type r j. string list -> (r, j) statement -> string list =
  fun found s ->
   let found = statement_name s :: found in
   match s with
@@ -1011,7 +1015,7 @@ and statement_named : type r. string list -> r statement -> string list =
   | If { condition; chosen; otherwise } -> statements_named (statements_named (condition_named found condition) chosen) otherwise
   | While { computed; condition; body } -> statements_named (condition_named (definitions_named found computed) condition) body
   | Range { counter = _; lo = _; hi = _; proved = _; body } -> statements_named found body
-  | Set _ | Set_element _ | Push _ | Print _ | Draw_line _ | Expect _ | Run _ | Return _ -> found
+  | Set _ | Set_element _ | Push _ | Print _ | Draw_line _ | Expect _ | Run _ | Return _ | Loop_jump _ -> found
 
 let valued_end_name : type k. k valued_end -> string = function Ends_with_return _ -> "Ends_with_return" | Ends_with_if _ -> "Ends_with_if"
 

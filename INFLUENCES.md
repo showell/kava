@@ -95,6 +95,15 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   `range(lo, x.length)`, lo a literal or a length, needs no bounds check, as Rust's and Go's compilers
   drop one for `0..v.len()`; kava reads that off the loop's syntax
   instead of inferring it.
+- **`break` and `continue`**: JavaScript's and C's, taken as kava-rust has
+  them. Each belongs to the loop it is written in, so an inner loop's jumps
+  leave the outer loop running; a `continue` in a range loop still steps
+  the counter, as a C `for` runs its step; and neither takes a label. Each
+  is only valid inside a loop, and a function's body is outside every loop,
+  even when the function is called from one. Code after a `return`, a
+  `break` or a `continue`, or after an `if` whose arms all end in one, is
+  refused as unreachable, in kava-rust's words, as Java refuses an
+  unreachable statement.
 - **`print` beside `print_line`**: Rust's `print!` and `println!`, the
   newline in the name.
 - **`line(x1, y1, x2, y2)`**: p5.js's `line`, as kava's earlier playground had it; the canvas's

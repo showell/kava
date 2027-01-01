@@ -1,0 +1,8 @@
+// Code after a break never runs, so kava refuses it; kava-rust's words, at
+// the statement's first token.
+let n: i64 = 0;
+while (n < 2) {
+  n = n + 1;
+  break;
+  print_line(n);
+}

@@ -21,7 +21,7 @@ and number =
 and held = Parameter of int | Global_array of int | Chosen_array of { test : test; chosen : held; otherwise : held }
 and argument = Number_argument of number | Array_argument of held
 
-type 'r statement =
+type ('r, 'j) statement =
   | Store of { slot : int; value : number }
   | Store_global of { global : int; value : number }
   | New_array of { index : int; number : Vocabulary.some_scalar; elements : number list }
@@ -32,22 +32,23 @@ type 'r statement =
   | Line of { x1 : number; y1 : number; x2 : number; y2 : number }
   | Run of { func : int; arguments : argument list }
   | Expect of { number : Vocabulary.some_scalar; relation : Vocabulary.relation; at : Vocabulary.position; actual : number; expected : number }
-  | If of { test : test; chosen : 'r statement list; otherwise : 'r statement list }
-  | While of { checks : 'r statement list; test : test; body : 'r statement list }
+  | If of { test : test; chosen : ('r, 'j) statement list; otherwise : ('r, 'j) statement list }
+  | While of { checks : ('r, Vocabulary.nothing) statement list; test : test; body : ('r, Vocabulary.jump) statement list }
   | Return of 'r
+  | Loop_jump of 'j
 
 type ending = Returns of number | Branches of { test : test; chosen : valued_block; otherwise : valued_block }
-and valued_block = { statements : number statement list; ending : ending }
+and valued_block = { statements : (number, Vocabulary.nothing) statement list; ending : ending }
 
 type kind = Number_parameter | Array_parameter
 type valued_function = Valued_function of { parameters : kind list; slots : int; block : valued_block }
-type void_function = Void_function of { parameters : kind list; slots : int; statements : unit statement list }
+type void_function = Void_function of { parameters : kind list; slots : int; statements : (unit, Vocabulary.nothing) statement list }
 
 type code = {
   valued : valued_function list;
   void : void_function list;
   main_slots : int;
-  main : Vocabulary.nothing statement list;
+  main : (Vocabulary.nothing, Vocabulary.nothing) statement list;
   globals : int;
   arrays : int;
 }
@@ -178,9 +179,10 @@ let lower ({ Check.functions; main } as checked) : code =
   let initialized (Check.Store { local; init }) = store local init
    in
 
-  let rec step base enclosing returning = function
+  let rec step : type a r j. int -> Check.some_held list -> (a -> r) -> (j -> (r, j) statement list) -> (a, j) Check.step -> (r, j) statement list =
+   fun base enclosing returning jumped -> function
     | Check.If { condition; chosen; otherwise } ->
-        [ If { test = test condition; chosen = List.concat_map (statement base enclosing returning) chosen; otherwise = List.concat_map (statement base enclosing returning) otherwise } ]
+        [ If { test = test condition; chosen = List.concat_map (statement base enclosing returning jumped) chosen; otherwise = List.concat_map (statement base enclosing returning jumped) otherwise } ]
     | Check.Print { ending; value } -> [ Print { number = Vocabulary.Some_scalar (Check.expr_scalar value); ending; value = expr value } ]
     | Check.Draw_line { x1; y1; x2; y2 } -> [ Line { x1 = expr x1; y1 = expr y1; x2 = expr x2; y2 = expr y2 } ]
     | Check.Assign { local; value } -> [ store (Check.Let_local.local local) value ]
@@ -191,17 +193,23 @@ let lower ({ Check.functions; main } as checked) : code =
     | Check.Expect { at; relation; actual; expected } ->
         [ Expect { number = Vocabulary.Some_scalar (Check.arithmetic_scalar actual); relation; at; actual = arithmetic actual; expected = arithmetic expected } ]
     | Check.Run { func; arguments } -> [ Run { func = place.(Check.Func.index func); arguments = List.map argument arguments } ]
-    | Check.Return r -> [ returning r ]
+    | Check.Return r -> [ Return (returning r) ]
+    | Check.Loop_jump jump -> jumped jump
     | Check.Loop found -> loop base enclosing returning found
   
-  and looped base enclosing returning = function
+  and looped : type a r j. int -> Check.some_held list -> (a -> r) -> (j -> (r, j) statement list) -> (a, j) Check.looped -> (r, j) statement list =
+   fun base enclosing returning jumped -> function
     | Check.Bind_each found -> [ initialized found ]
-    | Check.Each s -> step base enclosing returning s
+    | Check.Each s -> step base enclosing returning jumped s
   
-  and while_loop base enclosing returning checks tested body stepped =
-    [ While { checks; test = tested; body = List.concat_map (looped base enclosing returning) body @ stepped } ]
+  and while_loop : type a r j.
+      int -> Check.some_held list -> (a -> r) -> (r, Vocabulary.nothing) statement list -> test -> (a, Vocabulary.jump) Check.looped list -> (r, Vocabulary.jump) statement list -> (r, j) statement list =
+   fun base enclosing returning checks tested body stepped ->
+    let jumped = function Vocabulary.Break -> [ Loop_jump Vocabulary.Break ] | Vocabulary.Continue -> stepped @ [ Loop_jump Vocabulary.Continue ] in
+    [ While { checks; test = tested; body = List.concat_map (looped base enclosing returning jumped) body @ stepped } ]
   
-  and loop base enclosing returning = function
+  and loop : type a r j. int -> Check.some_held list -> (a -> r) -> a Check.loop -> (r, j) statement list =
+   fun base enclosing returning -> function
     | Check.While { condition; body } -> while_loop base enclosing returning [] (test condition) body []
     | Check.Range { counter; limit; lo; hi; body; lengths; guard = _ } ->
         let recording, fixed =
@@ -221,16 +229,14 @@ let lower ({ Check.functions; main } as checked) : code =
         let checked = range body in
         [ initialized checked.Check.set_counter; initialized checked.Check.set_limit ] @ recorded @ lowered checked
   
-  and statement base enclosing returning = function
+  and statement : type a r j. int -> Check.some_held list -> (a -> r) -> (j -> (r, j) statement list) -> (a, j) Check.statement -> (r, j) statement list =
+   fun base enclosing returning jumped -> function
     | Check.Bind found -> [ initialized found ]
-    | Check.Step s -> step base enclosing returning s
-   in
-
-  let returned value = Return (expr value)
+    | Check.Step s -> step base enclosing returning jumped s
    in
 
   let rec valued_block base { Check.earlier; last } =
-    let statements = List.concat_map (statement base [] returned) earlier in
+    let statements = List.concat_map (statement base [] expr Vocabulary.never) earlier in
     match last with
     | Check.Ends_with_return value -> { statements; ending = Returns (expr value) }
     | Check.Ends_with_if { condition; chosen; otherwise } ->
@@ -240,7 +246,7 @@ let lower ({ Check.functions; main } as checked) : code =
   let top base = function
     | Check.Set_global { global; init } -> [ Store_global { global = Check.Global.index global; value = expr init } ]
     | Check.Set_array_global { global; elements } -> [ New_array { index = Check.Array_global.index global; number = Vocabulary.Some_scalar (Check.held_scalar (Check.Global_held global)); elements = List.map expr elements } ]
-    | Check.Statement s -> statement base [] Vocabulary.never s in
+    | Check.Statement s -> statement base [] Vocabulary.never Vocabulary.never s in
   let header f =
     let parameters = List.map kind (Check.function_parameters f) in
     let base = Check.function_locals f in
@@ -251,14 +257,14 @@ let lower ({ Check.functions; main } as checked) : code =
     match f with
     | Check.Valued { id = _; body = Check.Valued_returns_anywhere returning } -> [ Valued_function { parameters; slots; block = valued_block base returning } ]
     | Check.Valued { id = _; body = Check.Valued_returns_at_end { statements; gives } } ->
-        [ Valued_function { parameters; slots; block = { statements = List.concat_map (statement base [] Vocabulary.never) statements; ending = Returns (expr gives) } } ]
+        [ Valued_function { parameters; slots; block = { statements = List.concat_map (statement base [] Vocabulary.never Vocabulary.never) statements; ending = Returns (expr gives) } } ]
     | Check.Void _ -> []
   in
   let void_of f =
     let parameters, base, slots = header f in
     match f with
-    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> [ Void_function { parameters; slots; statements = List.concat_map (statement base [] (fun () -> Return ())) body } ]
-    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> [ Void_function { parameters; slots; statements = List.concat_map (statement base [] Vocabulary.never) body } ]
+    | Check.Void { id = _; body = Check.Void_returns_anywhere body } -> [ Void_function { parameters; slots; statements = List.concat_map (statement base [] Fun.id Vocabulary.never) body } ]
+    | Check.Void { id = _; body = Check.Void_returns_at_end body } -> [ Void_function { parameters; slots; statements = List.concat_map (statement base [] Vocabulary.never Vocabulary.never) body } ]
     | Check.Valued _ -> []
   in
   {
@@ -312,6 +318,8 @@ type statement_op =
   | Op_if
   | Op_while
   | Op_return
+  | Op_break
+  | Op_continue
 
 type ending_op =
   | Op_returns
@@ -361,6 +369,8 @@ let statement_op_byte = function
   | Op_if -> '\030'
   | Op_while -> '\031'
   | Op_return -> '\032'
+  | Op_break -> '\038'
+  | Op_continue -> '\039'
 
 let ending_op_byte = function
   | Op_returns -> '\033'
@@ -414,7 +424,9 @@ let statement_op_after = function
   | Op_expect -> Some Op_if
   | Op_if -> Some Op_while
   | Op_while -> Some Op_return
-  | Op_return -> None
+  | Op_return -> Some Op_break
+  | Op_break -> Some Op_continue
+  | Op_continue -> None
 
 let ending_op_after = function
   | Op_returns -> Some Op_branches
@@ -524,8 +536,12 @@ and encode_test bytes = function
       tag bytes (Test_op Op_not);
       encode_test bytes negated
 
-let rec encode_statement : type r. (Buffer.t -> r -> unit) -> Buffer.t -> r statement -> unit =
- fun encode_returned bytes -> function
+let jump_op = function Vocabulary.Break -> Op_break | Vocabulary.Continue -> Op_continue
+let encode_jump bytes jump = tag bytes (Statement_op (jump_op jump))
+let never_jumped _ n = Vocabulary.never n
+
+let rec encode_statement : type r j. (Buffer.t -> r -> unit) -> (Buffer.t -> j -> unit) -> Buffer.t -> (r, j) statement -> unit =
+ fun encode_returned encode_jumped bytes -> function
   | Store { slot; value } ->
       tag bytes (Statement_op Op_store);
       u32 bytes slot;
@@ -575,19 +591,20 @@ let rec encode_statement : type r. (Buffer.t -> r -> unit) -> Buffer.t -> r stat
   | If { test; chosen; otherwise } ->
       tag bytes (Statement_op Op_if);
       encode_test bytes test;
-      counted bytes (encode_statement encode_returned) chosen;
-      counted bytes (encode_statement encode_returned) otherwise
+      counted bytes (encode_statement encode_returned encode_jumped) chosen;
+      counted bytes (encode_statement encode_returned encode_jumped) otherwise
   | While { checks; test; body } ->
       tag bytes (Statement_op Op_while);
-      counted bytes (encode_statement encode_returned) checks;
+      counted bytes (encode_statement encode_returned never_jumped) checks;
       encode_test bytes test;
-      counted bytes (encode_statement encode_returned) body
+      counted bytes (encode_statement encode_returned encode_jump) body
   | Return r ->
       tag bytes (Statement_op Op_return);
       encode_returned bytes r
+  | Loop_jump jump -> encode_jumped bytes jump
 
 let rec encode_block bytes { statements; ending } =
-  counted bytes (encode_statement encode_number) statements;
+  counted bytes (encode_statement encode_number never_jumped) statements;
   match ending with
   | Returns value ->
       tag bytes (Ending_op Op_returns);
@@ -612,8 +629,8 @@ let encode { valued; void; main_slots; main; globals; arrays } =
   counted bytes (fun bytes (Void_function { parameters; slots; statements = _ }) -> encode_header bytes parameters slots) void;
   u32 bytes main_slots;
   List.iter (fun (Valued_function { parameters = _; slots = _; block }) -> encode_block bytes block) valued;
-  List.iter (fun (Void_function { parameters = _; slots = _; statements }) -> counted bytes (encode_statement (fun _ () -> ())) statements) void;
-  counted bytes (encode_statement (fun _ n -> Vocabulary.never n)) main;
+  List.iter (fun (Void_function { parameters = _; slots = _; statements }) -> counted bytes (encode_statement (fun _ () -> ()) never_jumped) statements) void;
+  counted bytes (encode_statement (fun _ n -> Vocabulary.never n) never_jumped) main;
   Buffer.contents bytes
 
 let run checked = encode (lower checked)
@@ -829,8 +846,9 @@ let decode bytes =
         let right = number scope in
         Compared { number = n; relation; left; right }
   in
-  let rec statement : type r. scope -> (int -> r) -> r statement =
-   fun scope returned ->
+  let jump_refused start _ = fail_at start in
+  let rec statement : type r j. scope -> (int -> r) -> (int -> Vocabulary.jump -> j) -> (r, j) statement =
+   fun scope returned jumped ->
     match opcode () with
     | Statement_op Op_store, _ ->
         let slot = number_slot scope in
@@ -877,20 +895,22 @@ let decode bytes =
         Expect { number = n; relation; at = { Vocabulary.line; column }; actual; expected }
     | Statement_op Op_if, _ ->
         let test = test_of scope in
-        let chosen = counted (fun () -> statement scope returned) in
-        let otherwise = counted (fun () -> statement scope returned) in
+        let chosen = counted (fun () -> statement scope returned jumped) in
+        let otherwise = counted (fun () -> statement scope returned jumped) in
         If { test; chosen; otherwise }
     | Statement_op Op_while, _ ->
-        let checks = counted (fun () -> statement scope returned) in
+        let checks = counted (fun () -> statement scope returned jump_refused) in
         let test = test_of scope in
-        let body = counted (fun () -> statement scope returned) in
+        let body = counted (fun () -> statement scope returned (fun _ jump -> jump)) in
         While { checks; test; body }
     | Statement_op Op_return, start -> Return (returned start)
+    | Statement_op Op_break, start -> Loop_jump (jumped start Vocabulary.Break)
+    | Statement_op Op_continue, start -> Loop_jump (jumped start Vocabulary.Continue)
     | (Number_op _ | Array_op _ | Ending_op _ | Test_op _), start ->
         fail_at start
   in
   let rec block scope =
-    let statements = counted (fun () -> statement scope (fun _ -> number scope)) in
+    let statements = counted (fun () -> statement scope (fun _ -> number scope) jump_refused) in
     match opcode () with
     | Ending_op Op_returns, _ -> { statements; ending = Returns (number scope) }
     | Ending_op Op_branches, _ ->
@@ -904,10 +924,10 @@ let decode bytes =
   let scope_of { parameters; slots } = { held = Array.of_list parameters; room = slots } in
   let valued = each (fun ({ parameters; slots } as found) -> Valued_function { parameters; slots; block = block (scope_of found) }) (Array.to_list valued_headers) in
   let void =
-    each (fun ({ parameters; slots } as found) -> Void_function { parameters; slots; statements = counted (fun () -> statement (scope_of found) (fun _ -> ())) }) (Array.to_list void_headers)
+    each (fun ({ parameters; slots } as found) -> Void_function { parameters; slots; statements = counted (fun () -> statement (scope_of found) (fun _ -> ()) jump_refused) }) (Array.to_list void_headers)
   in
   let main_scope = { held = [||]; room = main_slots } in
-  let statements = counted (fun () -> statement main_scope fail_at) in
+  let statements = counted (fun () -> statement main_scope fail_at jump_refused) in
   if !at <> length then fail_at !at
   else ({ valued; void; main_slots; main = statements; globals; arrays }, List.rev !seen)
 
@@ -916,6 +936,7 @@ let opcodes_in bytes = match decode bytes with _, seen -> Ok seen | exception Un
 
 exception Returned of Int64.t
 exception Left
+exception Jumped of Vocabulary.jump
 
 let overflow integer = raise (Trap (Vocabulary.Overflow integer))
 
@@ -1099,14 +1120,14 @@ let execute ~emit { valued; void; main_slots; main; globals; arrays } =
     | Or (left, right) -> holds_test depth frame left || holds_test depth frame right
     | Not negated -> not (holds_test depth frame negated)
   and given depth frame { statements; ending } =
-    run depth frame (fun value -> raise (Returned (number depth frame value))) statements;
+    run depth frame (fun value -> raise (Returned (number depth frame value))) Vocabulary.never statements;
     match ending with
     | Returns value -> number depth frame value
     | Branches { test; chosen; otherwise } -> given depth frame (if holds_test depth frame test then chosen else otherwise)
-  and run : type r. int -> Int64.t array -> (r -> unit) -> r statement list -> unit =
-   fun depth frame returned statements -> List.iter (statement depth frame returned) statements
-  and statement : type r. int -> Int64.t array -> (r -> unit) -> r statement -> unit =
-   fun depth frame returned -> function
+  and run : type r j. int -> Int64.t array -> (r -> unit) -> (j -> unit) -> (r, j) statement list -> unit =
+   fun depth frame returned jumped statements -> List.iter (statement depth frame returned jumped) statements
+  and statement : type r j. int -> Int64.t array -> (r -> unit) -> (j -> unit) -> (r, j) statement -> unit =
+   fun depth frame returned jumped -> function
     | Store { slot; value } -> frame.(slot) <- number depth frame value
     | Store_global { global; value } -> globals.(global) <- number depth frame value
     | New_array { index; number = n; elements } ->
@@ -1142,22 +1163,25 @@ let execute ~emit { valued; void; main_slots; main; globals; arrays } =
         let values = passed depth frame arguments in
         let (Void_function { parameters = _; slots; statements }) = void.(func) in
         let callee = entered depth slots values in
-        match run (depth + 1) callee (fun () -> raise Left) statements with () -> () | exception Left -> ())
+        match run (depth + 1) callee (fun () -> raise Left) Vocabulary.never statements with () -> () | exception Left -> ())
     | Expect { number = n; relation; at; actual; expected } ->
         let a = number depth frame actual in
         let e = number depth frame expected in
         if not (holds n relation a e) then
           let piece = function Vocabulary.Text text -> text | Vocabulary.Got -> shown n a | Vocabulary.Expected -> shown n e in
           raise (Expect_failure (String.concat "" (List.map piece (Vocabulary.expect_message at relation))))
-    | If { test; chosen; otherwise } -> run depth frame returned (if holds_test depth frame test then chosen else otherwise)
-    | While { checks; test; body } as loop ->
-        run depth frame returned checks;
-        if holds_test depth frame test then (
-          run depth frame returned body;
-          statement depth frame returned loop)
+    | If { test; chosen; otherwise } -> run depth frame returned jumped (if holds_test depth frame test then chosen else otherwise)
+    | While { checks; test; body } as loop -> (
+        run depth frame returned Vocabulary.never checks;
+        if holds_test depth frame test then
+          match run depth frame returned (fun jump -> raise (Jumped jump)) body with
+          | () -> statement depth frame returned jumped loop
+          | exception Jumped Vocabulary.Continue -> statement depth frame returned jumped loop
+          | exception Jumped Vocabulary.Break -> ())
     | Return r -> returned r
+    | Loop_jump jump -> jumped jump
   in
-  match run 0 (Array.make main_slots 0L) Vocabulary.never main with
+  match run 0 (Array.make main_slots 0L) Vocabulary.never Vocabulary.never main with
   | () -> Finished
   | exception Trap trap -> Trapped trap
   | exception Expect_failure message -> Failed message

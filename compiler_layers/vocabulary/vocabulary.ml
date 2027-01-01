@@ -233,6 +233,8 @@ type nothing = |
 
 let never (n : nothing) = match n with _ -> .
 
+type jump = Break | Continue
+
 type ending = Newline | Same_line
 
 let endings = listed (function Newline -> Some Same_line | Same_line -> None) Newline
@@ -296,6 +298,8 @@ let relation_of = function
   | Parse.Greater_equal -> Greater_equal
   | Parse.Equal -> Equal
   | Parse.Not_equal -> Not_equal
+
+let jump_of = function Parse.Break -> Break | Parse.Continue -> Continue
 
 let position_of at = { line = Parse.line_of at; column = Parse.column_of at }
 

@@ -89,40 +89,41 @@ and definition = Define : 't * 't operation -> definition
 and argument = Scalar_argument : 'k Value.t -> argument | Array_argument : 'k Header.t -> argument
 and condition = Compared of comparison | And of condition * condition giving | Or of condition * condition giving | Not of condition
 
-type 'returns statement =
-  | Compute : definition -> 'returns statement
-  | Set : 'k Var.t * 'k Value.t -> 'returns statement
-  | Set_element : { elements : 'k Elements.t; at : Bounded.t; value : 'k Value.t } -> 'returns statement
-  | Push : { header : 'k Header.t; value : 'k Value.t } -> 'returns statement
-  | Print : { ending : ending; value : 'k Value.t } -> 'returns statement
-  | Draw_line : { x1 : f64_valued Value.t; y1 : f64_valued Value.t; x2 : f64_valued Value.t; y2 : f64_valued Value.t } -> 'returns statement
-  | Expect : { at : position; relation : relation; actual : 'k Value.t; expected : 'k Value.t } -> 'returns statement
-  | Run : { func : unit Func.t; arguments : argument list } -> 'returns statement
-  | If : { condition : condition; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns statement
-  | While : { computed : definition list; condition : condition; body : 'returns statement list } -> 'returns statement
+type ('returns, 'jumps) statement =
+  | Compute : definition -> ('returns, 'jumps) statement
+  | Set : 'k Var.t * 'k Value.t -> ('returns, 'jumps) statement
+  | Set_element : { elements : 'k Elements.t; at : Bounded.t; value : 'k Value.t } -> ('returns, 'jumps) statement
+  | Push : { header : 'k Header.t; value : 'k Value.t } -> ('returns, 'jumps) statement
+  | Print : { ending : ending; value : 'k Value.t } -> ('returns, 'jumps) statement
+  | Draw_line : { x1 : f64_valued Value.t; y1 : f64_valued Value.t; x2 : f64_valued Value.t; y2 : f64_valued Value.t } -> ('returns, 'jumps) statement
+  | Expect : { at : position; relation : relation; actual : 'k Value.t; expected : 'k Value.t } -> ('returns, 'jumps) statement
+  | Run : { func : unit Func.t; arguments : argument list } -> ('returns, 'jumps) statement
+  | If : { condition : condition; chosen : ('returns, 'jumps) statement list; otherwise : ('returns, 'jumps) statement list } -> ('returns, 'jumps) statement
+  | While : { computed : definition list; condition : condition; body : ('returns, jump) statement list } -> ('returns, 'jumps) statement
   | Range : {
       counter : integer_valued Value.t;
       lo : integer_valued Value.t;
       hi : integer_valued Value.t;
       proved : Bounded.t list;
-      body : 'returns statement list;
+      body : ('returns, jump) statement list;
     }
-      -> 'returns statement
-  | Return : 'returns -> 'returns statement
+      -> ('returns, 'jumps) statement
+  | Return : 'returns -> ('returns, 'jumps) statement
+  | Loop_jump : 'jumps -> ('returns, 'jumps) statement
 
 type parameter = Scalar_parameter : 'k Value.t -> parameter | Array_parameter : 'k Header.t -> parameter
 
-type 'k valued_body = { earlier : 'k Value.t statement list; last : 'k valued_end }
+type 'k valued_body = { earlier : ('k Value.t, nothing) statement list; last : 'k valued_end }
 and 'k valued_end = Ends_with_return of 'k Value.t | Ends_with_if of { condition : condition; chosen : 'k valued_body; otherwise : 'k valued_body }
 
 type func =
   | Valued : { id : 'k scalar Func.t; parameters : parameter list; body : 'k valued_body } -> func
-  | Void : { id : unit Func.t; parameters : parameter list; body : unit statement list } -> func
+  | Void : { id : unit Func.t; parameters : parameter list; body : (unit, nothing) statement list } -> func
 
 type top =
   | Set_global : { global : 'k Global.t; value : 'k Value.t } -> top
   | Set_array_global : { global : 'k Array_global.t; elements : 'k Value.t list } -> top
-  | Main_statement : nothing statement -> top
+  | Main_statement : (nothing, nothing) statement -> top
 
 type program = { functions : func list; main : top list; globals : int }
 

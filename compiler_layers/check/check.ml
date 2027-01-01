@@ -555,6 +555,7 @@ let step_at = function
   | Parse.If { at; condition = _; chosen = _; otherwise = _ } -> at
   | Parse.Return { at; value = _ } -> at
   | Parse.Return_nothing { at } -> at
+  | Parse.Jump { at; jump = _ } -> at
   | Parse.Loop (Parse.While { at; condition = _; body = _ }) -> at
   | Parse.Loop (Parse.Range { counter; lo = _; hi = _; body = _ }) -> counter.Parse.at
 
@@ -572,17 +573,28 @@ let statement_at = function
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> named.Parse.at
   | Parse.Step s -> step_at s
 
+let rec exit_of = function
+  | Parse.Return _ | Parse.Return_nothing _ -> Some Returned
+  | Parse.Jump { at = _; jump } -> Some (Jumped jump)
+  | Parse.If { at = _; condition = _; chosen; otherwise } -> (
+      let last steps = match List.rev steps with found :: _ -> exit_of found | [] -> None in
+      match (last chosen, last otherwise) with
+      | Some chosen, Some otherwise -> Some (if chosen = otherwise then chosen else Branched)
+      | None, (Some _ | None) | Some _, None -> None)
+  | Parse.Assign _ | Parse.Assign_index _ | Parse.Push _ | Parse.Invoke _ | Parse.Expect _ | Parse.Loop _ -> None
+
 module Walk_block_to_list_every_local_it_assigns = struct
-  let rec step found = function
+  let rec step : type r j. some_local list -> (r, j) step -> some_local list =
+   fun found -> function
     | Assign { local; value = _ } -> Some_local (Let_local.local local) :: found
     | If { condition = _; chosen; otherwise } -> List.fold_left statement (List.fold_left statement found chosen) otherwise
     | Loop (While { condition = _; body }) -> List.fold_left looped found body
     | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> List.fold_left looped found body
-    | Print _ | Draw_line _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> found
+    | Print _ | Draw_line _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ | Loop_jump _ -> found
 
-  and looped found = function Bind_each _ -> found | Each s -> step found s
+  and looped : type r j. some_local list -> (r, j) looped -> some_local list = fun found -> function Bind_each _ -> found | Each s -> step found s
 
-  and statement found = function Bind _ -> found | Step s -> step found s
+  and statement : type r j. some_local list -> (r, j) statement -> some_local list = fun found -> function Bind _ -> found | Step s -> step found s
 
   let walk statements = List.fold_left statement [] statements
 end
@@ -622,11 +634,16 @@ let looped_at = function Parse.Const_each b -> binding_at b | Parse.Each s -> st
 
 include Loop_facts
 
-let rec step scope returning local = function
+let outside_any_loop at jump = Error (Jump_outside_loop { jump; at })
+let inside_a_loop _ jump = Ok (jump_of jump)
+
+let rec step : type r k j.
+    (string * bound) list -> (r, k) returning -> (Parse.position -> Parse.jump -> (j, refusal) result) -> int -> Parse.step -> ((r, j) step * int, refusal) result =
+ fun scope returning jumping local -> function
   | Parse.If { at = _; condition = tested; chosen; otherwise } ->
       let* condition = condition scope tested in
-      let* chosen, local = steps scope returning local [] chosen in
-      let* otherwise, local = steps scope returning local [] otherwise in
+      let* chosen, local = steps scope returning jumping local chosen in
+      let* otherwise, local = steps scope returning jumping local otherwise in
       Ok (If { condition; chosen; otherwise }, local)
   | Parse.Loop found ->
       let* found, local = loop scope returning local found in
@@ -637,6 +654,9 @@ let rec step scope returning local = function
   | Parse.Return_nothing { at } ->
       let* nothing = returning.nothing at in
       Ok (Return nothing, local)
+  | Parse.Jump { at; jump } ->
+      let* jump = jumping at jump in
+      Ok (Loop_jump jump, local)
   | Parse.Invoke { callee; arguments } ->
       let* found =
         match lookup scope callee with
@@ -712,15 +732,23 @@ let rec step scope returning local = function
           let* value = declared scope (held_scalar held) value in
           Ok (Push { held; value }, local))
 
-and steps scope returning local acc = function
-  | [] -> Ok (List.rev acc, local)
-  | found :: rest -> (
-      if latest_statement_returns acc then Error (Unreachable (step_at found))
-      else
-        let* found, local = step scope returning local found in
-        steps scope returning local (Step found :: acc) rest)
+and steps : type r k j.
+    (string * bound) list -> (r, k) returning -> (Parse.position -> Parse.jump -> (j, refusal) result) -> int -> Parse.step list -> ((r, j) statement list * int, refusal) result =
+ fun scope returning jumping local parsed ->
+  let rec go local acc exited = function
+    | [] -> Ok (List.rev acc, local)
+    | found :: rest -> (
+        match exited with
+        | Some exit -> Error (Unreachable { exit; at = step_at found })
+        | None ->
+            let exits = exit_of found in
+            let* found, local = step scope returning jumping local found in
+            go local (Step found :: acc) exits rest)
+  in
+  go local [] None parsed
 
-and loop scope returning local = function
+and loop : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.loop -> (r loop * int, refusal) result =
+ fun scope returning local -> function
   | Parse.While { at = _; condition = tested; body } ->
       let* condition = condition scope tested in
       let* body, local = looped_body scope returning local body in
@@ -741,21 +769,24 @@ and loop scope returning local = function
                 let* body, local = looped_body ((named.Parse.spelling, Bound_counter range_proof) :: scope) returning (local + 2) body in
                 Ok (range_with_lengths_and_guard returning.values ~counter ~limit ~lo ~hi range_proof body, local)))
 
-and looped_body scope returning local body =
-  let rec go scope local acc = function
+and looped_body : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.looped list -> ((r, jump) looped list * int, refusal) result =
+ fun scope returning local body ->
+  let rec go scope local acc exited = function
     | [] -> Ok (List.rev acc, local)
     | found :: rest -> (
-        if latest_looped_returns acc then Error (Unreachable (looped_at found))
-        else
-          match found with
-          | Parse.Const_each b ->
-              let* id, store = bind scope local b in
-              go (((binding_name b).Parse.spelling, bound_local id) :: scope) (local + 1) (Bind_each store :: acc) rest
-          | Parse.Each s ->
-              let* s, local = step scope returning local s in
-              go scope local (Each s :: acc) rest)
+        match exited with
+        | Some exit -> Error (Unreachable { exit; at = looped_at found })
+        | None -> (
+            match found with
+            | Parse.Const_each b ->
+                let* id, store = bind scope local b in
+                go (((binding_name b).Parse.spelling, bound_local id) :: scope) (local + 1) (Bind_each store :: acc) None rest
+            | Parse.Each s ->
+                let exits = exit_of s in
+                let* s, local = step scope returning inside_a_loop local s in
+                go scope local (Each s :: acc) exits rest))
   in
-  go scope local [] body
+  go scope local [] None body
 
 let statement scope returning local = function
   | Parse.Const b ->
@@ -765,20 +796,22 @@ let statement scope returning local = function
       let* id, store = bind_scalar scope local Let found in
       Ok ((bound.Parse.spelling, bound_local id) :: scope, local + 1, Bind store, Some (bound, id))
   | Parse.Step found ->
-      let* found, local = step scope returning local found in
+      let* found, local = step scope returning outside_any_loop local found in
       Ok (scope, local, Step found, None)
   | Parse.Function { named; parameters = _; gives = _; body = _ } -> Error (Nested_function named)
 
 let block scope returning local body =
-  let rec go scope local acc lets = function
+  let rec go scope local acc lets exited = function
     | [] -> Ok (List.rev acc, List.rev lets)
     | found :: rest -> (
-        if latest_statement_returns acc then Error (Unreachable (statement_at found))
-        else
-          let* scope, local, found, bound = statement scope returning local found in
-          go scope local (found :: acc) (Option.to_list bound @ lets) rest)
+        match exited with
+        | Some exit -> Error (Unreachable { exit; at = statement_at found })
+        | None ->
+            let exits = match found with Parse.Step s -> exit_of s | Parse.Const _ | Parse.Let _ | Parse.Function _ -> None in
+            let* scope, local, found, bound = statement scope returning local found in
+            go scope local (found :: acc) (Option.to_list bound @ lets) exits rest)
   in
-  let* body, lets = go scope local [] [] body in
+  let* body, lets = go scope local [] [] None body in
   let* () = assigned lets (Walk_block_to_list_every_local_it_assigns.walk body) in
   Ok body
 
@@ -790,7 +823,7 @@ let rec each_rebuilt rebuilt = function
       | None -> None)
 
 module Walk_function_body_to_retype_it_as_returning_nothing_if_it_holds_no_return = struct
-  let rec step : 'returns step -> nothing step option = function
+  let rec step : type r j. (r, j) step -> (nothing, j) step option = function
     | Print { ending; value } -> Some (Print { ending; value })
     | Draw_line { x1; y1; x2; y2 } -> Some (Draw_line { x1; y1; x2; y2 })
     | Assign { local; value } -> Some (Assign { local; value })
@@ -800,6 +833,7 @@ module Walk_function_body_to_retype_it_as_returning_nothing_if_it_holds_no_retur
     | Expect { at; relation; actual; expected } -> Some (Expect { at; relation; actual; expected })
     | Run { func; arguments } -> Some (Run { func; arguments })
     | Return _ -> None
+    | Loop_jump jump -> Some (Loop_jump jump)
     | If { condition; chosen; otherwise } -> (
         match (each_rebuilt statement chosen, each_rebuilt statement otherwise) with
         | Some chosen, Some otherwise -> Some (If { condition; chosen; otherwise })
@@ -808,11 +842,11 @@ module Walk_function_body_to_retype_it_as_returning_nothing_if_it_holds_no_retur
     | Loop (Range { counter; limit; lo; hi; body; lengths; guard }) ->
         Option.map (fun body -> Loop (Range { counter; limit; lo; hi; body; lengths; guard })) (each_rebuilt looped body)
 
-  and looped : 'returns looped -> nothing looped option = function
+  and looped : type r j. (r, j) looped -> (nothing, j) looped option = function
     | Bind_each found -> Some (Bind_each found)
     | Each s -> Option.map (fun s -> Each s) (step s)
 
-  and statement : 'returns statement -> nothing statement option = function
+  and statement : type r j. (r, j) statement -> (nothing, j) statement option = function
     | Bind found -> Some (Bind found)
     | Step s -> Option.map (fun s -> Step s) (step s)
 
@@ -894,6 +928,7 @@ module Walk_parsed_program_to_list_the_library_functions_and_globals_it_reaches 
     | Parse.If { at = _; condition = tested; chosen; otherwise } -> condition tested @ List.concat_map step chosen @ List.concat_map step otherwise
     | Parse.Return { at = _; value } -> expr value
     | Parse.Return_nothing { at = _ } -> []
+    | Parse.Jump { at = _; jump = _ } -> []
     | Parse.Loop (Parse.While { at = _; condition = tested; body }) -> condition tested @ List.concat_map looped body
     | Parse.Loop (Parse.Range { counter; lo; hi; body }) ->
         (counter.Parse.spelling :: arithmetic lo) @ arithmetic hi @ List.concat_map looped body

@@ -1,5 +1,7 @@
 open Vocabulary
 
+type exit = Returned | Jumped of Parse.jump | Branched
+
 type refusal =
   | Unknown_name of Parse.name
   | Bound_twice of Parse.name
@@ -19,8 +21,9 @@ type refusal =
   | Argument_count of { at : Parse.name; wanted : int; found : int }
   | Nested_function of Parse.name
   | Missing_return of Parse.name
-  | Unreachable of Parse.position
+  | Unreachable of { exit : exit; at : Parse.position }
   | Return_outside_function of Parse.position
+  | Jump_outside_loop of { jump : Parse.jump; at : Parse.position }
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
   | Array_where_scalar of { at : Parse.position; wanted : some_scalar }
@@ -40,6 +43,8 @@ type refusal =
 
 let scalar_text = function Some_scalar (Integer_scalar integer) -> integer_text integer | Some_scalar F64_scalar -> "f64"
 let scalar_article_text = function Some_scalar (Integer_scalar _) -> "an integer" | Some_scalar F64_scalar -> "an f64"
+
+let exit_text = function Returned -> Parse.return_text | Jumped jump -> Parse.jump_text jump | Branched -> "terminating branch"
 
 let refusal_text = function
   | Unknown_name name -> Parse.refused_at (Printf.sprintf "`%s` is not bound" name.Parse.spelling) name.Parse.at
@@ -71,8 +76,9 @@ let refusal_text = function
   | Nested_function name ->
       Parse.refused_at (Printf.sprintf "`%s` is defined inside a function; kava functions are defined at the top level" name.Parse.spelling) name.Parse.at
   | Missing_return name -> Parse.refused_at (Printf.sprintf "`%s` can reach its end without a return" name.Parse.spelling) name.Parse.at
-  | Unreachable at -> Parse.refused_at ("unreachable code after " ^ Parse.return_text) at
+  | Unreachable { exit; at } -> Parse.refused_at ("unreachable code after " ^ exit_text exit) at
   | Return_outside_function at -> Parse.refused_at (Printf.sprintf "`%s` is only valid inside a function" Parse.return_text) at
+  | Jump_outside_loop { jump; at } -> Parse.refused_at (Printf.sprintf "`%s` is only valid inside a loop" (Parse.jump_text jump)) at
   | Return_without_value at -> Parse.refused_at "this return gives no value, but its function gives one" at
   | Return_value_in_void at -> Parse.refused_at "this return gives a value, but its function is void" at
   | Array_where_scalar { at; wanted } -> Parse.refused_at ("an array is here where " ^ scalar_article_text wanted ^ " is wanted") at

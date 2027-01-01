@@ -1,0 +1,23 @@
+// In a while loop, continue goes back to the condition, skipping the rest of
+// the body, and break leaves the loop at once: from 19 down, the body adds
+// each multiple of three it reaches and breaks at the first below twelve.
+const THREE: i64 = 3;
+const TWELVE: i64 = 12;
+const TWENTY: i64 = 20;
+let left: i64 = TWENTY;
+let total: i64 = 0;
+let passes: i64 = 0;
+while (left > 0) {
+  left = left - 1;
+  passes = passes + 1;
+  if (left % THREE != 0) {
+    continue;
+  }
+  if (left < TWELVE) {
+    break;
+  }
+  total = total + left;
+}
+print_line(total);
+print_line(left);
+print_line(passes);

@@ -1,0 +1,25 @@
+// A range loop over one array that reads another by its counter is guarded:
+// it runs with no bounds checks when the other array is at least as long,
+// and checked when it is shorter. A break ends either run early: at the
+// shorter array's end, before the counter indexes past it, the checked run
+// ends with no trap, and at a zero weight the unchecked run ends too.
+function weighted_total(weights: i64[], scores: i64[]): i64 {
+  let total: i64 = 0;
+  for (const i of range(0, weights.length)) {
+    if (i == scores.length) {
+      break;
+    }
+    if (weights[i] == 0) {
+      break;
+    }
+    total = total + weights[i] * scores[i];
+  }
+  return total;
+}
+const three_weights: i64[] = [1, 2, 3];
+const zero_second: i64[] = [1, 0, 3];
+const four_scores: i64[] = [10, 20, 30, 40];
+const two_scores: i64[] = [10, 20];
+print_line(weighted_total(three_weights, four_scores));
+print_line(weighted_total(three_weights, two_scores));
+print_line(weighted_total(zero_second, four_scores));

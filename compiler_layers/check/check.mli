@@ -109,43 +109,44 @@ type body_lengths = Some_length_may_change | Every_length_fixed of some_held lis
 type lengths = Lengths_of_its_body of body_lengths | Lengths_fixed_outside
 type guard = Unguarded | Guarded_by of Guard.t
 
-type 'returns step =
-  | Print : { ending : ending; value : 'k expr } -> 'returns step
-  | Draw_line : { x1 : f64_valued expr; y1 : f64_valued expr; x2 : f64_valued expr; y2 : f64_valued expr } -> 'returns step
-  | Assign : { local : 'k Let_local.t; value : 'k expr } -> 'returns step
-  | Assign_index : { held : 'k held; index : integer_valued arithmetic; value : 'k expr } -> 'returns step
-  | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
-  | Push : { held : 'k held; value : 'k expr } -> 'returns step
-  | Expect : { at : position; relation : relation; actual : 'k arithmetic; expected : 'k arithmetic } -> 'returns step
-  | If : { condition : condition; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns step
-  | Run : { func : unit Func.t; arguments : argument list } -> 'returns step
-  | Return : 'returns -> 'returns step
-  | Loop : 'returns loop -> 'returns step
-and 'returns looped = Bind_each of store | Each of 'returns step
+type ('returns, 'jumps) step =
+  | Print : { ending : ending; value : 'k expr } -> ('returns, 'jumps) step
+  | Draw_line : { x1 : f64_valued expr; y1 : f64_valued expr; x2 : f64_valued expr; y2 : f64_valued expr } -> ('returns, 'jumps) step
+  | Assign : { local : 'k Let_local.t; value : 'k expr } -> ('returns, 'jumps) step
+  | Assign_index : { held : 'k held; index : integer_valued arithmetic; value : 'k expr } -> ('returns, 'jumps) step
+  | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> ('returns, 'jumps) step
+  | Push : { held : 'k held; value : 'k expr } -> ('returns, 'jumps) step
+  | Expect : { at : position; relation : relation; actual : 'k arithmetic; expected : 'k arithmetic } -> ('returns, 'jumps) step
+  | If : { condition : condition; chosen : ('returns, 'jumps) statement list; otherwise : ('returns, 'jumps) statement list } -> ('returns, 'jumps) step
+  | Run : { func : unit Func.t; arguments : argument list } -> ('returns, 'jumps) step
+  | Return : 'returns -> ('returns, 'jumps) step
+  | Loop : 'returns loop -> ('returns, 'jumps) step
+  | Loop_jump : 'jumps -> ('returns, 'jumps) step
+and ('returns, 'jumps) looped = Bind_each of store | Each of ('returns, 'jumps) step
 and 'returns loop =
-  | While of { condition : condition; body : 'returns looped list }
+  | While of { condition : condition; body : ('returns, jump) looped list }
   | Range of {
       counter : integer_valued Local.t;
       limit : integer_valued Local.t;
       lo : integer_valued arithmetic;
       hi : integer_valued arithmetic;
-      body : 'returns looped list;
+      body : ('returns, jump) looped list;
       lengths : lengths;
       guard : guard;
     }
-and 'returns statement = Bind of store | Step of 'returns step
+and ('returns, 'jumps) statement = Bind of store | Step of ('returns, 'jumps) step
 
 type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
-type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step }
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : ('returns, jump) looped list; step : counter_step }
 
-type 'r returning_block = { earlier : 'r statement list; last : 'r block_end }
+type 'r returning_block = { earlier : ('r, nothing) statement list; last : 'r block_end }
 and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : condition; chosen : 'r returning_block; otherwise : 'r returning_block }
 
 type 'k valued_body =
   | Valued_returns_anywhere of 'k expr returning_block
-  | Valued_returns_at_end of { statements : nothing statement list; gives : 'k expr }
+  | Valued_returns_at_end of { statements : (nothing, nothing) statement list; gives : 'k expr }
 
-type void_body = Void_returns_anywhere of unit statement list | Void_returns_at_end of nothing statement list
+type void_body = Void_returns_anywhere of (unit, nothing) statement list | Void_returns_at_end of (nothing, nothing) statement list
 
 type func =
   | Valued : { id : 'k scalar Func.t; body : 'k valued_body } -> func
@@ -153,12 +154,14 @@ type func =
 type top =
   | Set_global : { global : 'k Global.t; init : 'k expr } -> top
   | Set_array_global : { global : 'k Array_global.t; elements : 'k expr list } -> top
-  | Statement : nothing statement -> top
+  | Statement : (nothing, nothing) statement -> top
 type checked = { functions : func list; main : top list }
 
-val returning_statements : 'r returning_block -> 'r statement list
+val returning_statements : 'r returning_block -> ('r, nothing) statement list
 val arithmetic_scalar : 'k arithmetic -> 'k scalar
 val expr_scalar : 'k expr -> 'k scalar
+
+type exit = Returned | Jumped of Parse.jump | Branched
 
 type refusal =
   | Unknown_name of Parse.name
@@ -179,8 +182,9 @@ type refusal =
   | Argument_count of { at : Parse.name; wanted : int; found : int }
   | Nested_function of Parse.name
   | Missing_return of Parse.name
-  | Unreachable of Parse.position
+  | Unreachable of { exit : exit; at : Parse.position }
   | Return_outside_function of Parse.position
+  | Jump_outside_loop of { jump : Parse.jump; at : Parse.position }
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
   | Array_where_scalar of { at : Parse.position; wanted : some_scalar }
@@ -229,12 +233,12 @@ module Inlined : sig
 end
 
 val inlined : checked -> Inlined.t
-val guarded_loop : limit:integer_valued Local.t -> Guard.t -> 'returns looped list -> comparison * 'returns looped list
+val guarded_loop : limit:integer_valued Local.t -> Guard.t -> ('returns, jump) looped list -> comparison * ('returns, jump) looped list
 
 val range_loop :
   counter:integer_valued Local.t ->
   limit:integer_valued Local.t ->
   lo:integer_valued arithmetic ->
   hi:integer_valued arithmetic ->
-  'returns looped list ->
+  ('returns, jump) looped list ->
   'returns range_loop

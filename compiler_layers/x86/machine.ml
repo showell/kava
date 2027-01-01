@@ -70,6 +70,7 @@ type label =
   | Joined of int
   | Loop_top of int
   | Loop_exit of int
+  | Loop_next of int
   | Divides of int
   | Divided of int
   | Passed of int

@@ -390,8 +390,8 @@ and invoke s index arguments =
   put s (Call (Defined index));
   match arguments with [] -> () | _ :: _ -> put s (Shrink_stack (Stack_bytes.of_int (8 * List.length arguments)))
 
-let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.statement -> unit =
- fun s returned found ->
+let rec statement : type r j. selection -> (selection -> r -> unit) -> (j -> unit) -> (r, j) Lower.statement -> unit =
+ fun s returned jumped found ->
   match found with
   | Lower.Compute d -> definition s d
   | Lower.Set (var, value) -> moved_from s (var_in var) value
@@ -439,17 +439,17 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
   | Lower.If { condition; chosen; otherwise } ->
       let k = label s in
       unless s condition (Otherwise k);
-      List.iter (statement s returned) chosen;
+      List.iter (statement s returned jumped) chosen;
       put s (Jump (Always, Joined k));
       mark s (Otherwise k);
-      List.iter (statement s returned) otherwise;
+      List.iter (statement s returned jumped) otherwise;
       mark s (Joined k)
   | Lower.While { computed; condition; body } ->
       let k = label s in
       mark s (Loop_top k);
       List.iter (definition s) computed;
       unless s condition (Loop_exit k);
-      List.iter (statement s returned) body;
+      loop_body s returned k body;
       put s (Jump (Always, Loop_top k));
       mark s (Loop_exit k)
   | Lower.Range { counter; lo; hi; proved; body } ->
@@ -460,10 +460,23 @@ let rec statement : type r. selection -> (selection -> r -> unit) -> r Lower.sta
       mark s (Loop_top k);
       compared s counter hi;
       put s (Jump (holding (integer_of (Lower.Value.scalar counter)) Vocabulary.Greater_equal, Loop_exit k));
-      List.iter (statement s returned) body;
+      loop_body s returned k body;
       puts s [ Inc c; Jump (Always, Loop_top k) ];
       mark s (Loop_exit k)
   | Lower.Return r -> returned s r
+  | Lower.Loop_jump jump -> jumped jump
+
+and loop_body : type r. selection -> (selection -> r -> unit) -> int -> (r, Vocabulary.jump) Lower.statement list -> unit =
+ fun s returned k body ->
+  let continued = ref false in
+  let jumped = function
+    | Vocabulary.Break -> put s (Jump (Always, Loop_exit k))
+    | Vocabulary.Continue ->
+        continued := true;
+        put s (Jump (Always, Loop_next k))
+  in
+  List.iter (statement s returned jumped) body;
+  if !continued then mark s (Loop_next k)
 
 let never_returned _ n = Vocabulary.never n
 
@@ -501,7 +514,7 @@ let top s = function
         [ Lea_array (h, k); Mov_imm (rax, Int64.of_int length); Store_memory (Length_at h, rax); Mov_imm (rax, Int64.of_int slots);
           Store_memory (Capacity_at h, rax); Lea_elements (e, k); Store_memory (Elements_at h, e) ];
       List.iteri (stored_item s w k e) items
-  | Lower.Main_statement found -> statement s never_returned found
+  | Lower.Main_statement found -> statement s never_returned Vocabulary.never found
 
 let returned_value : type k. selection -> k Lower.Value.t -> unit =
  fun s value ->
@@ -512,7 +525,7 @@ let returned_nothing s () = closed s.code Returns
 
 let rec valued : type k. selection -> k Lower.valued_body -> unit =
  fun s { Lower.earlier; last } ->
-  List.iter (statement s returned_value) earlier;
+  List.iter (statement s returned_value Vocabulary.never) earlier;
   match last with
   | Lower.Ends_with_return v -> returned_value s v
   | Lower.Ends_with_if { condition; chosen; otherwise } ->
@@ -536,7 +549,7 @@ let select f =
     parameters;
   (match f with
   | Lower.Valued { id = _; parameters = _; body } -> valued s body
-  | Lower.Void { id = _; parameters = _; body } -> List.iter (statement s returned_nothing) body);
+  | Lower.Void { id = _; parameters = _; body } -> List.iter (statement s returned_nothing Vocabulary.never) body);
   selected s
 
 let select_main main =

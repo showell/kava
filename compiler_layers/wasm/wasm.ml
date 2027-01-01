@@ -664,9 +664,10 @@ and right_operand f { Lower.computed; gives } =
   let code = List.concat_map (definition f) computed in
   code @ condition f gives
 
-let rec statement : type r. frame -> (frame -> r -> instr list) -> r Lower.statement -> instr list =
- fun f returned found ->
-  let statements body = List.concat_map (statement f returned) body in
+let loop_jumped stepped ifs = function Vocabulary.Break -> [ Br ifs ] | Vocabulary.Continue -> stepped @ [ Br (ifs + 1) ]
+
+let rec statement : type r j. frame -> (frame -> r -> instr list) -> (int -> j -> instr list) -> (r, j) Lower.statement -> instr list =
+ fun f returned jumped found ->
   match found with
   | Lower.Compute d -> definition f d
   | Lower.Set (var, v) -> [ value f v; Local_set (variable f var) ]
@@ -696,32 +697,36 @@ let rec statement : type r. frame -> (frame -> r -> instr list) -> r Lower.state
       pushed @ [ Call (Kava (Lower.Func.index func)) ]
   | Lower.If { condition = found; chosen; otherwise } ->
       let tested = condition f found in
-      let chosen_code = statements chosen in
-      let otherwise_code = statements otherwise in
+      let inside = List.concat_map (statement f returned (fun ifs jump -> jumped (ifs + 1) jump)) in
+      let chosen_code = inside chosen in
+      let otherwise_code = inside otherwise in
       tested @ [ If (chosen_code, otherwise_code) ]
   | Lower.While { computed; condition = found; body } ->
       let code = List.concat_map (definition f) computed in
       let tested = condition f found in
-      let body_code = statements body in
+      let body_code = List.concat_map (statement f returned (loop_jumped [])) body in
       [ Loop (code @ tested @ [ when_true (body_code @ [ Br 1 ]) ]) ]
   | Lower.Range { counter; lo; hi; proved; body } -> (
       let start = value f lo in
       let c = local_for f (Lower.Value.index counter) in
       List.iter (fun at -> alias f (Lower.Bounded.index at) (Local c)) proved;
       let limit = value f hi in
-      let body_code = statements body in
+      let stepped = [ Local_get c; I64_const 1L; I64_add; Local_set c ] in
+      let body_code = List.concat_map (statement f returned (loop_jumped stepped)) body in
       match Lower.Value.scalar counter with
       | Vocabulary.Integer_scalar integer ->
           [ start; Local_set c;
             Loop
               [ Local_get c; limit; test integer Vocabulary.Less;
-                when_true (body_code @ [ Local_get c; I64_const 1L; I64_add; Local_set c; Br 1 ]) ] ])
+                when_true (body_code @ stepped @ [ Br 1 ]) ] ])
   | Lower.Return r -> returned f r
+  | Lower.Loop_jump jump -> jumped 0 jump
 
 let leave = [ Global_get Depth; I32_const 1l; I32_sub; Global_set Depth ]
 let returned_value f v = [ value f v ] @ leave @ [ Return ]
 let returned_nothing _ () = leave @ [ Return ]
 let never_returned _ n = Vocabulary.never n
+let never_jumped _ n = Vocabulary.never n
 
 let enter =
   [ Global_get Depth; I32_const 1l; I32_add; Global_set Depth;
@@ -730,7 +735,7 @@ let enter =
 
 let rec valued_code : type k. frame -> k Lower.valued_body -> instr list =
  fun f { Lower.earlier; last } ->
-  let code = List.concat_map (statement f returned_value) earlier in
+  let code = List.concat_map (statement f returned_value never_jumped) earlier in
   match last with
   | Lower.Ends_with_return v -> code @ [ value f v ]
   | Lower.Ends_with_if { condition = found; chosen; otherwise } ->
@@ -746,7 +751,7 @@ let kava_function = function
       (Lower.Func.index id, { arguments = List.length parameters; body = { locals = List.rev f.declared; code = enter @ code @ leave; ending = Gives } })
   | Lower.Void { id; parameters; body } ->
       let f = frame parameters in
-      let code = List.concat_map (statement f returned_nothing) body in
+      let code = List.concat_map (statement f returned_nothing never_jumped) body in
       (Lower.Func.index id, { arguments = List.length parameters; body = { locals = List.rev f.declared; code = enter @ code @ leave; ending = Falls_off } })
 
 let top f = function
@@ -765,7 +770,7 @@ let top f = function
                [ Element_address { elements = Inline_elements (Lower.Array_global.index global); index = Bits (Int64.of_int k); width = w };
                  value f item; stored w 0 ])
              items)
-  | Lower.Main_statement s -> statement f never_returned s
+  | Lower.Main_statement s -> statement f never_returned never_jumped s
 
 let assembled { Lower.functions; main; globals } =
   let f = frame [] in

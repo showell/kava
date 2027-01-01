@@ -1,0 +1,9 @@
+// Code after a continue never runs, so kava refuses it, here inside an if;
+// kava-rust's words.
+const FOUR: i64 = 4;
+for (const i of range(0, FOUR)) {
+  if (i == 1) {
+    continue;
+    print_line(i);
+  }
+}

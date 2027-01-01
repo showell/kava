@@ -1,0 +1,17 @@
+// A while whose body ends in a break runs its body at most once: once when
+// its condition holds, never when it doesn't; and one whose body is only a
+// break, last in the program, ends it.
+const ONE: i64 = 1;
+const TWO: i64 = 2;
+while (ONE < TWO) {
+  print_line(ONE);
+  break;
+}
+while (TWO < ONE) {
+  print_line(TWO);
+  break;
+}
+print_line(TWO);
+while (ONE == ONE) {
+  break;
+}

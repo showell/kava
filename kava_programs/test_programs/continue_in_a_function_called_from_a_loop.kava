@@ -1,0 +1,12 @@
+// A function's body is outside every loop, even when the function is called
+// from inside one, so a continue there is refused; kava-rust's words.
+function skip_one(n: i64): void {
+  if (n == 1) {
+    continue;
+  }
+  print_line(n);
+}
+const THREE: i64 = 3;
+for (const i of range(0, THREE)) {
+  skip_one(i);
+}

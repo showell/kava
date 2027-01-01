@@ -1,0 +1,29 @@
+// A break or continue in a function's loop belongs to that loop, as in main:
+// the first index of a value, or the array's length when it holds none, and
+// a count of the elements that skips one value.
+function index_of(xs: i64[], wanted: i64): i64 {
+  let found: i64 = xs.length;
+  for (const i of range(0, xs.length)) {
+    if (xs[i] == wanted) {
+      found = i;
+      break;
+    }
+  }
+  return found;
+}
+function count_except(xs: i64[], skipped: i64): i64 {
+  let count: i64 = 0;
+  let i: i64 = 0;
+  while (i < xs.length) {
+    i = i + 1;
+    if (xs[i - 1] == skipped) {
+      continue;
+    }
+    count = count + 1;
+  }
+  return count;
+}
+const digits: i64[] = [3, 1, 4, 1, 5, 9, 2, 6];
+print_line(index_of(digits, 5));
+print_line(index_of(digits, 7));
+print_line(count_except(digits, 1));

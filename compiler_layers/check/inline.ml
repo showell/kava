@@ -39,7 +39,8 @@ module Walk_program_to_list_the_functions_called_by_main_and_by_each_function = 
     | And (left, right) | Or (left, right) -> condition left @ condition right
     | Not negated -> condition negated
 
-  let rec step values = function
+  let rec step : type r k j. (r -> k expr list) -> (r, j) step -> int list =
+   fun values -> function
     | Print { ending = _; value } -> expr value
     | Draw_line { x1; y1; x2; y2 } -> expr x1 @ expr y1 @ expr x2 @ expr y2
     | Assign { local = _; value } -> expr value
@@ -51,13 +52,16 @@ module Walk_program_to_list_the_functions_called_by_main_and_by_each_function = 
         condition tested @ List.concat_map (statement values) chosen @ List.concat_map (statement values) otherwise
     | Run { func; arguments } -> Func.index func :: List.concat_map argument arguments
     | Return r -> List.concat_map expr (values r)
+    | Loop_jump _ -> []
     | Loop (While { condition = tested; body }) -> condition tested @ List.concat_map (looped values) body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) ->
         arithmetic lo @ arithmetic hi @ List.concat_map (looped values) body
 
-  and looped values = function Bind_each (Store { local = _; init }) -> expr init | Each s -> step values s
+  and looped : type r k j. (r -> k expr list) -> (r, j) looped -> int list =
+   fun values -> function Bind_each (Store { local = _; init }) -> expr init | Each s -> step values s
 
-  and statement values = function Bind (Store { local = _; init }) -> expr init | Step s -> step values s
+  and statement : type r k j. (r -> k expr list) -> (r, j) statement -> int list =
+   fun values -> function Bind (Store { local = _; init }) -> expr init | Step s -> step values s
 
   let top = function
     | Set_global { global = _; init } -> expr init
@@ -127,7 +131,7 @@ module Walk_block_to_count_the_operations_it_does = struct
     | And (left, right) | Or (left, right) -> 1 + condition left + condition right
     | Not negated -> 1 + condition negated
 
-  let rec step : nothing step -> int = function
+  let rec step : type j. (nothing, j) step -> int = function
     | Print { ending = _; value } -> 1 + expr value
     | Draw_line { x1; y1; x2; y2 } -> 1 + expr x1 + expr y1 + expr x2 + expr y2
     | Assign { local = _; value } -> 1 + expr value
@@ -138,12 +142,13 @@ module Walk_block_to_count_the_operations_it_does = struct
     | If { condition = tested; chosen; otherwise } -> condition tested + total statement chosen + total statement otherwise
     | Run { func = _; arguments } -> 1 + total argument arguments
     | Return _ -> .
+    | Loop_jump _ -> 1
     | Loop (While { condition = tested; body }) -> 1 + condition tested + total looped body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) -> 1 + arithmetic lo + arithmetic hi + total looped body
 
-  and looped = function Bind_each (Store { local = _; init }) -> expr init | Each s -> step s
+  and looped : type j. (nothing, j) looped -> int = function Bind_each (Store { local = _; init }) -> expr init | Each s -> step s
 
-  and statement = function Bind (Store { local = _; init }) -> expr init | Step s -> step s
+  and statement : type j. (nothing, j) statement -> int = function Bind (Store { local = _; init }) -> expr init | Step s -> step s
 
   let walk body = total statement body
 end
@@ -260,7 +265,8 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
 
   let stored renaming = function Store { local; init } -> Store { local = renamed_local renaming local; init = expr renaming init }
 
-  let rec step renaming : nothing step -> nothing step = function
+  let rec step : type j k. renaming -> (j -> k) -> (nothing, j) step -> (nothing, k) step =
+   fun renaming jumped -> function
     | Print { ending; value } -> Print { ending; value = expr renaming value }
     | Draw_line { x1; y1; x2; y2 } -> Draw_line { x1 = expr renaming x1; y1 = expr renaming y1; x2 = expr renaming x2; y2 = expr renaming y2 }
     | Assign { local; value } -> Assign { local = Let_local.renamed renaming.local local; value = expr renaming value }
@@ -270,25 +276,33 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
     | Push { held = found; value } -> Push { held = held renaming found; value = expr renaming value }
     | Expect { at; relation; actual; expected } -> Expect { at; relation; actual = arithmetic renaming actual; expected = arithmetic renaming expected }
     | If { condition = tested; chosen; otherwise } ->
-        If { condition = condition renaming tested; chosen = List.map (statement renaming) chosen; otherwise = List.map (statement renaming) otherwise }
+        If
+          {
+            condition = condition renaming tested;
+            chosen = List.map (statement renaming jumped) chosen;
+            otherwise = List.map (statement renaming jumped) otherwise;
+          }
     | Run { func; arguments } -> Run { func; arguments = List.map (argument renaming) arguments }
     | Return _ -> .
-    | Loop (While { condition = tested; body }) -> Loop (While { condition = condition renaming tested; body = List.map (looped renaming) body })
+    | Loop_jump jump -> Loop_jump (jumped jump)
+    | Loop (While { condition = tested; body }) -> Loop (While { condition = condition renaming tested; body = List.map (looped renaming Fun.id) body })
     | Loop (Range { counter; limit; lo; hi; body; lengths = _; guard = _ }) ->
         let counter = renamed_local renaming counter and lo = arithmetic renaming lo and hi = arithmetic renaming hi in
         Loop
           (range_with_lengths_and_guard never ~counter ~limit:(renamed_local renaming limit) ~lo ~hi (proof_of counter lo hi)
-             (List.map (looped renaming) body))
+             (List.map (looped renaming Fun.id) body))
 
-  and looped renaming = function Bind_each store -> Bind_each (stored renaming store) | Each s -> Each (step renaming s)
+  and looped : type j k. renaming -> (j -> k) -> (nothing, j) looped -> (nothing, k) looped =
+   fun renaming jumped -> function Bind_each store -> Bind_each (stored renaming store) | Each s -> Each (step renaming jumped s)
 
-  and statement renaming = function Bind store -> Bind (stored renaming store) | Step s -> Step (step renaming s)
+  and statement : type j k. renaming -> (j -> k) -> (nothing, j) statement -> (nothing, k) statement =
+   fun renaming jumped -> function Bind store -> Bind (stored renaming store) | Step s -> Step (step renaming jumped s)
 
-  let walk renaming body = List.map (statement renaming) body
+  let walk renaming body = List.map (statement renaming never) body
 end
 
 type _ returned = Returns_value : 'k expr -> 'k scalar returned | Returns_nothing : unit returned
-type 'g callee = { statements : nothing statement list; returned : 'g returned }
+type 'g callee = { statements : (nothing, nothing) statement list; returned : 'g returned }
 type inlinable = Inlinable : 'g Func.t * 'g callee -> inlinable
 type inlining = { callees : inlinable list }
 
@@ -301,7 +315,7 @@ let with_result_stored parameter_count statements gives =
   let result = Local.make (parameter_count + binds statements) (expr_scalar gives) Const in
   (statements @ [ Bind (Store { local = result; init = gives }) ], result)
 
-let callee_body : type g. int -> g callee -> nothing statement list =
+let callee_body : type g. int -> g callee -> (nothing, nothing) statement list =
  fun parameter_count { statements; returned } ->
   match returned with
   | Returns_value gives -> fst (with_result_stored parameter_count statements gives)
@@ -311,7 +325,7 @@ type 'a found =
   | Clear
   | Blocked
   | Calls : {
-      statements : nothing statement list;
+      statements : (nothing, nothing) statement list;
       gives : 'k expr;
       arguments : argument list;
       arrays : held_argument list;
@@ -390,7 +404,7 @@ module Walk_statement_to_find_the_call_it_does_first = struct
     | Not negated -> found_map (fun negated -> Not negated) (condition inlining negated)
     | And _ | Or _ -> Blocked
 
-  let step inlining : nothing step -> nothing step found = function
+  let step inlining : (nothing, 'j) step -> (nothing, 'j) step found = function
     | Print { ending; value } -> found_map (fun value -> Print { ending; value }) (expr inlining value)
     | Draw_line { x1; y1; x2; y2 } ->
         first_found
@@ -415,6 +429,7 @@ module Walk_statement_to_find_the_call_it_does_first = struct
         | Some callee, Some arrays -> Runs { callee; arguments; arrays }
         | Some _, None | None, (Some _ | None) -> found_map (fun arguments -> Run { func; arguments }) (argument_list inlining arguments))
     | Return _ -> .
+    | Loop_jump _ -> Clear
     | Loop (While _) -> Blocked
     | Loop (Range { counter; limit; lo; hi; body; lengths; guard }) ->
         first_found
@@ -439,7 +454,7 @@ and statement_holds_a_loop = function Bind _ -> false | Step s -> step_holds_a_l
 and step_holds_a_loop = function
   | Loop _ -> true
   | If { condition = _; chosen; otherwise } -> statements_hold_a_loop chosen || statements_hold_a_loop otherwise
-  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ -> false
+  | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ | Loop_jump _ -> false
 
 let with_callee_if_inlinable calls inlining f =
   let index = function_index f in
@@ -459,11 +474,13 @@ let with_callee_if_inlinable calls inlining f =
 
 module Walk_program_to_inline_each_call_the_rules_allow = struct
 
-  let rec looped inlining next body =
+  let rec looped : inlining -> int -> (nothing, jump) looped list -> (nothing, jump) looped list rewritten * int =
+   fun inlining next body ->
     let statements, next = block inlining next (List.map statement_of body) in
     ((match statements with Unchanged -> Unchanged | Rewritten statements -> Rewritten (List.map looped_of statements)), next)
 
-  and statement inlining next found =
+  and statement : type j. inlining -> int -> (nothing, j) statement -> (nothing, j) statement list rewritten * int =
+   fun inlining next found ->
     match Walk_statement_to_find_the_call_it_does_first.walk inlining found with
     | Runs { callee; arguments; arrays } ->
         let frame = callers_frame next arguments in
@@ -480,7 +497,8 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
         (Rewritten (inlined @ kept [ after ] rest), next)
     | Clear | Blocked -> descended inlining next found
 
-  and descended inlining next = function
+  and descended : type j. inlining -> int -> (nothing, j) statement -> (nothing, j) statement list rewritten * int =
+   fun inlining next -> function
     | Step (If { condition; chosen; otherwise }) -> (
         let chosen_now, next = block inlining next chosen in
         let otherwise_now, next = block inlining next otherwise in
@@ -496,9 +514,10 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
         match looped inlining next body with
         | Unchanged, next -> (Unchanged, next)
         | Rewritten body, next -> (Rewritten [ Step (Loop (range_with_lengths_and_guard never ~counter ~limit ~lo ~hi (proof_of counter lo hi) body)) ], next))
-    | Bind _ | Step (Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _) -> (Unchanged, next)
+    | Bind _ | Step (Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ | Loop_jump _) -> (Unchanged, next)
 
-  and block inlining next statements =
+  and block : type j. inlining -> int -> (nothing, j) statement list -> (nothing, j) statement list rewritten * int =
+   fun inlining next statements ->
     let results, next =
       List.fold_left
         (fun (results, next) found ->
@@ -509,7 +528,8 @@ module Walk_program_to_inline_each_call_the_rules_allow = struct
     if List.for_all (function _, Unchanged -> true | _, Rewritten _ -> false) results then (Unchanged, next)
     else (Rewritten (List.concat_map (fun (found, result) -> kept [ found ] result) results), next)
 
-  and body_inlined inlining frame arguments renaming body =
+  and body_inlined : type j. inlining -> callers_frame -> argument list -> renaming -> (nothing, nothing) statement list -> (nothing, j) statement list * int =
+   fun inlining frame arguments renaming body ->
     let renamed = Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_its_array_parameters_for_the_arguments.walk renaming body in
     let bound =
       List.filter_map
@@ -608,7 +628,7 @@ module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = str
 
   let stored literals = function Store { local; init } -> Store { local; init = expr literals init }
 
-  let rec step : type r. literal list -> (r -> r) -> r step -> r step =
+  let rec step : type r j. literal list -> (r -> r) -> (r, j) step -> (r, j) step =
    fun literals returned -> function
     | Print { ending; value } -> Print { ending; value = expr literals value }
     | Draw_line { x1; y1; x2; y2 } -> Draw_line { x1 = expr literals x1; y1 = expr literals y1; x2 = expr literals x2; y2 = expr literals y2 }
@@ -626,14 +646,15 @@ module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = str
           }
     | Run { func; arguments } -> Run { func; arguments = List.map (argument literals) arguments }
     | Return r -> Return (returned r)
+    | Loop_jump _ as jumped -> jumped
     | Loop (While { condition = tested; body }) -> Loop (While { condition = condition literals tested; body = List.map (looped literals returned) body })
     | Loop (Range { counter; limit; lo; hi; body; lengths; guard }) ->
         Loop (Range { counter; limit; lo = arithmetic literals lo; hi = arithmetic literals hi; body = List.map (looped literals returned) body; lengths; guard })
 
-  and looped : type r. literal list -> (r -> r) -> r looped -> r looped =
+  and looped : type r j. literal list -> (r -> r) -> (r, j) looped -> (r, j) looped =
    fun literals returned -> function Bind_each store -> Bind_each (stored literals store) | Each s -> Each (step literals returned s)
 
-  and statement : type r. literal list -> (r -> r) -> r statement -> r statement =
+  and statement : type r j. literal list -> (r -> r) -> (r, j) statement -> (r, j) statement =
    fun literals returned -> function Bind store -> Bind (stored literals store) | Step s -> Step (step literals returned s)
 
   let top literals = function

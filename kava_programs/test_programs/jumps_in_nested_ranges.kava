@@ -1,0 +1,17 @@
+// A break or continue belongs to the loop it is written in: the inner loop's
+// jumps leave the outer loop running, and each outer pass runs the inner
+// loop afresh, then goes on after it.
+const FOUR: i64 = 4;
+const TEN: i64 = 10;
+for (const i of range(1, FOUR)) {
+  for (const j of range(0, FOUR)) {
+    if (j == 1) {
+      continue;
+    }
+    if (j == i) {
+      break;
+    }
+    print_line(i * TEN + j);
+  }
+  print_line(i);
+}

@@ -1,0 +1,17 @@
+// In a range loop, continue moves on to the next counter, as the loop's own
+// step does, and break leaves the loop: the body prints the even counters
+// below eight, and counts every pass it begins.
+const EIGHT: i64 = 8;
+const TWENTY: i64 = 20;
+let passes: i64 = 0;
+for (const i of range(0, TWENTY)) {
+  passes = passes + 1;
+  if (i % 2 == 1) {
+    continue;
+  }
+  if (i == EIGHT) {
+    break;
+  }
+  print_line(i);
+}
+print_line(passes);

@@ -1,0 +1,17 @@
+// A continue in a while inside a range loop goes back to the while's
+// condition and leaves the range's counter as it is: each while counts down
+// from two above the counter, skipping the counter itself.
+const FOUR: i64 = 4;
+const HUNDRED: i64 = 100;
+let left: i64 = 0;
+for (const i of range(1, FOUR)) {
+  left = i + 2;
+  while (left > 0) {
+    left = left - 1;
+    if (left == i) {
+      continue;
+    }
+    print_line(i * HUNDRED + left);
+  }
+  print_line(i);
+}

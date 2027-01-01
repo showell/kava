@@ -1,0 +1,6 @@
+// A break is only valid inside a loop, and an if in main is none; kava-rust's
+// words.
+const ONE: i64 = 1;
+if (ONE == 1) {
+  break;
+}
