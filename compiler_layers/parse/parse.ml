@@ -155,6 +155,7 @@ type refusal =
   | Not_twice of position
   | Let_in_block of position
   | Empty_block of position
+  | Too_deeply_nested of position
 
 let wanted_name_text = function
   | Function_name -> "a function name"
@@ -194,6 +195,7 @@ let refusal_text = function
   | Not_twice at -> refused_at (Printf.sprintf "double `%s` (`not not x`) is not allowed; write `x`" (Lex.keyword_text Lex.Not)) at
   | Let_in_block at -> refused_at (Printf.sprintf "`%s` is not allowed inside `%s` or a loop" let_text (Lex.keyword_text Lex.If)) at
   | Empty_block at -> refused_at "empty block is not allowed" at
+  | Too_deeply_nested at -> refused_at "statement nesting exceeds limit" at
 
 let ( let* ) = Result.bind
 
@@ -653,7 +655,26 @@ let range end_at tokens =
   | Lex.Name _ | Lex.Keyword _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
       expected_token Range_expected token
 
-let rec step end_at tokens =
+module Nesting : sig
+  type t
+
+  val outermost : t
+  val deeper : position -> t -> (t, refusal) result
+end = struct
+  type t = int
+
+  let limit = 256
+  let outermost = 0
+  let deeper at depth = if depth >= limit then Error (Too_deeply_nested at) else Ok (depth + 1)
+end
+
+let entered end_at nesting tokens =
+  let at = match tokens with token :: _ -> token.Lex.at | [] -> end_at in
+  let* rest = opening_brace end_at tokens in
+  let* inner = Nesting.deeper at nesting in
+  Ok (inner, rest)
+
+let rec step end_at nesting tokens =
   let* token, rest = next Statement_expected end_at tokens in
   match token.Lex.kind with
   | Lex.Name spelling -> (
@@ -704,9 +725,9 @@ let rec step end_at tokens =
       let* rest = expect Lex.Open_paren end_at rest in
       let* condition, rest = condition end_at rest in
       let* rest = expect Lex.Close_paren end_at rest in
-      let* rest = opening_brace end_at rest in
-      let* chosen, rest = nested end_at rest [] in
-      let* otherwise, rest = alternative end_at rest in
+      let* inner, rest = entered end_at nesting rest in
+      let* chosen, rest = nested end_at inner rest [] in
+      let* otherwise, rest = alternative end_at inner rest in
       Ok (If { at = token.Lex.at; condition; chosen; otherwise }, rest)
   | Lex.Keyword Lex.Return -> (
       match semicolon end_at rest with
@@ -725,8 +746,8 @@ let rec step end_at tokens =
       let* rest = expect Lex.Open_paren end_at rest in
       let* condition, rest = condition end_at rest in
       let* rest = expect Lex.Close_paren end_at rest in
-      let* rest = opening_brace end_at rest in
-      let* body, rest = nested end_at rest [] in
+      let* inner, rest = entered end_at nesting rest in
+      let* body, rest = nested end_at inner rest [] in
       Ok (Loop (While { at = token.Lex.at; condition; body }), rest)
   | Lex.Keyword Lex.For ->
       let* rest = expect Lex.Open_paren end_at rest in
@@ -735,14 +756,14 @@ let rec step end_at tokens =
       let* rest = expect_keyword Lex.Of end_at rest in
       let* lo, hi, rest = range end_at rest in
       let* rest = expect Lex.Close_paren end_at rest in
-      let* rest = opening_brace end_at rest in
-      let* body, rest = nested end_at rest [] in
+      let* inner, rest = entered end_at nesting rest in
+      let* body, rest = nested end_at inner rest [] in
       Ok (Loop (Range { counter; lo; hi; body }), rest)
   | Lex.Keyword (Lex.Let | Lex.Const | Lex.Function | Lex.Of | Lex.Else | Lex.Void | Lex.And | Lex.Or | Lex.Not) | Lex.Type _
   | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
       expected_token Statement_expected token
 
-and alternative end_at tokens =
+and alternative end_at nesting tokens =
   match tokens with
   | [] -> Ok ([], tokens)
   | token :: rest -> (
@@ -751,14 +772,14 @@ and alternative end_at tokens =
           let* after, inside = next (Punctuation_expected Lex.Open_brace) end_at rest in
           match after.Lex.kind with
           | Lex.Keyword Lex.If ->
-              let* found, rest = step end_at rest in
+              let* found, rest = step end_at nesting rest in
               Ok ([ Nested_step found ], rest)
           | Lex.Keyword
               ( Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of
               | Lex.Else | Lex.Expect | Lex.Void | Lex.And | Lex.Or | Lex.Not )
           | Lex.Type _ | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ -> (
               match role after.Lex.kind with
-              | Opening Brace -> nested end_at inside []
+              | Opening Brace -> nested end_at nesting inside []
               | Opening (Paren | Bracket) | Closing _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
               | Connective _ | Question_mark | Plain ->
                   expected_token (Punctuation_expected Lex.Open_brace) after))
@@ -768,14 +789,14 @@ and alternative end_at tokens =
       | Lex.Type _ | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
           Ok ([], tokens))
 
-and nested end_at tokens acc =
+and nested end_at nesting tokens acc =
   match tokens with
   | [] -> expected_at (Punctuation_expected Lex.Close_brace) end_at
   | token :: rest -> (
       match token.Lex.kind with
       | Lex.Keyword Lex.Const ->
           let* found, rest = binding end_at token.Lex.at rest in
-          nested end_at rest (Nested_const found :: acc)
+          nested end_at nesting rest (Nested_const found :: acc)
       | Lex.Keyword Lex.Let -> Error (Let_in_block token.Lex.at)
       | Lex.Keyword
           ( Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else
@@ -785,8 +806,8 @@ and nested end_at tokens acc =
           | Closing Brace -> ( match acc with [] -> Error (Empty_block token.Lex.at) | _ :: _ -> Ok (List.rev acc, rest))
           | Closing (Paren | Bracket) | Opening _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
           | Connective _ | Question_mark | Plain ->
-              let* found, rest = step end_at tokens in
-              nested end_at rest (Nested_step found :: acc)))
+              let* found, rest = step end_at nesting tokens in
+              nested end_at nesting rest (Nested_step found :: acc)))
 
 let let_binding end_at at tokens =
   let* bound, rest = name Let_name end_at tokens in
@@ -808,7 +829,7 @@ let statement end_at tokens =
       ( Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else | Lex.Expect
       | Lex.Void | Lex.And | Lex.Or | Lex.Not )
   | Lex.Name _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
-      let* found, rest = step end_at tokens in
+      let* found, rest = step end_at Nesting.outermost tokens in
       Ok (Step found, rest)
 
 let rec block end_at tokens acc =

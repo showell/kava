@@ -1,0 +1,518 @@
+// An if with 255 else-ifs: each else-if nests its if one level deeper, so
+// this chain reaches the deepest kava nests (kava-rust's limit) and runs.
+const one: i64 = 1;
+if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else if (one == 0) {
+  print_line(one);
+} else {
+  print_line(one);
+}

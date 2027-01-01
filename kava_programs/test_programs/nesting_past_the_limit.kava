@@ -1,0 +1,520 @@
+// 257 blocks nested inside one another, one past the deepest kava nests
+// (kava-rust's limit), refused at the innermost block's opening brace.
+const one: i64 = 1;
+let pass: i64 = 0;
+if (one == 1) {
+for (const c1 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c4 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c7 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c10 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c13 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c16 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c19 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c22 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c25 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c28 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c31 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c34 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c37 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c40 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c43 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c46 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c49 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c52 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c55 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c58 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c61 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c64 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c67 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c70 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c73 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c76 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c79 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c82 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c85 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c88 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c91 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c94 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c97 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c100 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c103 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c106 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c109 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c112 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c115 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c118 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c121 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c124 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c127 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c130 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c133 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c136 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c139 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c142 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c145 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c148 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c151 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c154 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c157 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c160 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c163 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c166 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c169 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c172 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c175 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c178 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c181 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c184 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c187 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c190 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c193 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c196 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c199 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c202 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c205 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c208 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c211 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c214 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c217 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c220 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c223 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c226 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c229 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c232 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c235 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c238 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c241 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c244 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c247 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c250 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c253 of range(0, one)) {
+while (pass == 0) {
+if (one == 1) {
+for (const c256 of range(0, one)) {
+print_line(one);
+pass = one;
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
