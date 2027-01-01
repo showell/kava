@@ -76,8 +76,9 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   would print `-nan`.
 - **No `%` on f64**: unlike JavaScript, C's `fmod` and Rust.
 - **An integer literal takes its integer type from where it stands**: the
-  declared type of a binding, an argument or a return, or the other
-  operand of an operation or a `range`, as Rust's integer literals and
+  declared type of a binding, an argument or a return, the other side of a
+  comparison (in an `if`, a `while` or an `expect`) or of a `range`'s
+  bounds, or the other operand of an operation, as Rust's integer literals and
   Zig's `comptime_int` do. A literal with a point is an f64, and a leading
   `-` makes a literal negative, so a signed type's least value is a
   literal. Inside an operation only 0, 1 and 2, or 0.0, 1.0 and 2.0,

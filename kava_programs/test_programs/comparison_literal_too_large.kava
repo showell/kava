@@ -1,0 +1,6 @@
+// A bare literal in a comparison takes the other side's type, so it must
+// fit that type.
+const small: u8 = 200;
+if (small < 300) {
+  print_line(small);
+}

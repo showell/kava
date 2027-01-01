@@ -1,0 +1,20 @@
+// A bare literal in a comparison takes the type of the other side, on
+// whichever side it stands: in an if, an expect, an f64 comparison and a
+// range's bounds, as kava-rust has it.
+const small: u8 = 200;
+const wide: i64 = 100000;
+const half: f64 = 0.5;
+const last: u8 = 203;
+if (small > 150) {
+  print_line(small);
+}
+if (1000 < wide) {
+  print_line(wide);
+}
+if (half < 2.5) {
+  print_line(half);
+}
+expect 100000 == wide;
+for (const i of range(201, last)) {
+  print_line(i);
+}

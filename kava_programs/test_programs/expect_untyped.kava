@@ -1,2 +1,3 @@
-// The actual side gives the type, so it must have one.
+// An expect compares as an if does: a literal takes the other side's type,
+// and with no side to give it one, it is refused.
 expect 1 == 1;

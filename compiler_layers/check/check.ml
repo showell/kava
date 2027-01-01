@@ -351,8 +351,8 @@ and condition scope = function
 and paired scope left right =
   let typed : type k. k scalar -> (paired, refusal) result =
    fun want ->
-    let* left = arithmetic scope want Outside_an_operation left in
-    let* right = arithmetic scope want Outside_an_operation right in
+    let* left = declared_arithmetic scope want left in
+    let* right = declared_arithmetic scope want right in
     Ok (Paired (want, left, right))
   in
   match arithmetic_type scope left with
@@ -654,19 +654,9 @@ let rec step : type r k j.
   | Parse.Print { at = _; printer; value } ->
       let* found = printed scope (ending_of printer) value in
       Ok (found, local)
-  | Parse.Expect { at; relation; actual; expected } ->
-      let* found =
-        match arithmetic_type scope actual with
-        | Literal literal -> Error (Untyped_literal literal)
-        | Not_scalar ->
-            let* _ = arithmetic scope i64_scalar Outside_an_operation actual in
-            Error (Untyped_literal at)
-        | Typed (Some_scalar want) ->
-            let* actual = arithmetic scope want Outside_an_operation actual in
-            let* expected = declared_arithmetic scope want expected in
-            Ok (Expect { at = position_of at; relation = relation_of relation; actual; expected })
-      in
-      Ok (found, local)
+  | Parse.Expect { at; relation; actual; expected } -> (
+      let* found = paired scope actual expected in
+      match found with Paired (_, actual, expected) -> Ok (Expect { at = position_of at; relation = relation_of relation; actual; expected }, local))
   | Parse.Assign { target; value } ->
       let* found =
         match lookup scope target with
