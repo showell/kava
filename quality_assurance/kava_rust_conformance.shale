@@ -11,13 +11,19 @@
 --   shale quality_assurance/kava_rust_conformance.shale baseline=_build/conformance.before
 --
 -- It prints one line of counts, then the programs only kava accepts, the
--- ones whose output differs, and the ones kava refuses that kava-rust runs,
+-- ones whose output differs, the ones kava failed on, the ones both refuse
+-- on different lines, and the ones kava refuses that kava-rust runs,
 -- grouped by kava's refusal (the first line, without its position), most
 -- first: the first gap each program meets, so the features kava lacks.
--- Two refusals count as agreeing whatever their words. `save=` writes each
--- program's verdict to a file, and `baseline=` such a file, so the run
--- prints only the programs whose verdict changed since: what a catch-up
--- column moved. A measure, not a check: it fails only when it can't run.
+-- Two refusals agree whatever their words, counted apart by whether they
+-- name the same line, so a refusal kava gives early (a syntax kava lacks)
+-- shows beside kava-rust's later one. A run of kava or its VM that ends
+-- other than by exit 0 or 1 (a crash, a timeout) is a failure of kava's,
+-- and a program's exit is held to kava-rust's: 0, or 1 for a trap.
+-- `save=` writes each program's verdict to a file, and `baseline=` such a
+-- file, so the run prints only the programs whose verdict changed since,
+-- and those gone from kava-rust: what a catch-up column moved. A measure,
+-- not a check: it fails only when it can't run.
 -- budget: steps=900000000 arena_bytes=2000000000 output_bytes=8000000 reads=100000
 
 const KAVA_PATH = "_build/default/command_line_tools/kava.exe"
@@ -36,22 +42,48 @@ function refusal_of(text)
   return first
 end
 
+-- The line a refusal names, "" for none.
+function line_of(text)
+  local m = re_find(trim(split(trim(text), "\n")[1]), "\\(line ([0-9]+), column [0-9]+\\)$")
+  if m ~= nil then return m.groups[1] end
+  return ""
+end
+
+-- How a run of kava or its VM ended when not as kava ends, by exit 0 or 1
+-- (a crash's exit, a timeout, a signal); "" when it did.
+function failure_of(r)
+  if r.ended ~= "exit" then return "ended by " .. r.ended end
+  if r.code ~= 0 and r.code ~= 1 then return "exit " .. r.code end
+  return ""
+end
+
 -- The verdict on one program, {verdict, why}.
 function verdict_of(src, work)
   local stem = sub(src, 1, #src - 5)
   local expect = "run"
   if exists(stem .. ".refused") then expect = "refused" elseif exists(stem .. ".trap") then expect = "trap" end
   local c = run({KAVA, "vm", real(src), work .. "/p.kvm"}, {timeout_ms = 30000, whole = 65536, want = "nonzero: kava_rust_conformance: kava refusing a kava-rust program is the finding"})
+  local failed = failure_of(c)
+  if failed ~= "" then return {verdict = "kava failed", why = "compiling, " .. failed} end
   if c.code ~= 0 then
-    if expect == "refused" then return {verdict = "refused by both", why = ""} end
-    return {verdict = "refused by kava only", why = refusal_of(c.out)}
+    if expect ~= "refused" then return {verdict = "refused by kava only", why = refusal_of(c.out)} end
+    if line_of(c.out) == line_of(read(stem .. ".refused")) then return {verdict = "refused by both on the same line", why = ""} end
+    return {verdict = "refused by both on another line", why = ""}
   end
   if expect == "refused" then return {verdict = "accepted by kava only", why = refusal_of(read(stem .. ".refused"))} end
   local r = run({KAVA_VM, work .. "/p.kvm"}, {timeout_ms = 60000, whole = 8000000, want = "nonzero: kava_rust_conformance: a trap's exit is the finding"})
-  local want = read(stem .. ".out")
-  if expect == "trap" then want = want .. read(stem .. ".trap") end
-  if r.out == want then return {verdict = "same", why = ""} end
-  return {verdict = "output differs", why = ""}
+  failed = failure_of(r)
+  if failed ~= "" then return {verdict = "kava failed", why = "running, " .. failed} end
+  local want = ""
+  if exists(stem .. ".out") then want = read(stem .. ".out") end
+  local code = 0
+  if expect == "trap" then
+    want = want .. read(stem .. ".trap")
+    code = 1
+  end
+  if r.out ~= want then return {verdict = "output differs", why = ""} end
+  if r.code ~= code then return {verdict = "output differs", why = "exit " .. r.code .. ", not " .. code} end
+  return {verdict = "same", why = ""}
 end
 
 const work = real(fresh_dir("scratch:", "kava_rust_conformance"))
@@ -69,13 +101,15 @@ for src in programs do
   push(saved, name .. "\t" .. v.verdict)
   if v.verdict == "refused by kava only" then
     push_at(refusals, v.why, name)
-  elseif v.verdict ~= "same" and v.verdict ~= "refused by both" then
+  elseif v.verdict ~= "same" and v.verdict ~= "refused by both on the same line" then
     push_at(listed, v.verdict, name .. (v.why ~= "" and (" (kava-rust: " .. v.why .. ")") or ""))
   end
 end
 
 local tally = {}
-for v in {"same", "refused by both", "refused by kava only", "accepted by kava only", "output differs"} do push(tally, get(counts, v, 0) .. " " .. v) end
+for v in {"same", "refused by both on the same line", "refused by both on another line", "refused by kava only", "accepted by kava only", "output differs", "kava failed"} do
+  push(tally, get(counts, v, 0) .. " " .. v)
+end
 print("kava_rust_conformance: " .. #programs .. " kava-rust programs at " .. head .. ": " .. join(tally, ", "))
 if BASELINE ~= "" then
   local before = {}
@@ -83,15 +117,22 @@ if BASELINE ~= "" then
     local parts = split(l, "\t")
     before[parts[1]] = parts[2]
   end
+  local now = {}
   for l in saved do
     local parts = split(l, "\t")
+    now[parts[1]] = true
     local was = get(before, parts[1], "new")
     if was ~= parts[2] then print("  " .. parts[1] .. ": " .. was .. " -> " .. parts[2]) end
   end
+  for name in sort(keys(before)) do
+    if not has_key(now, name) then print("  " .. name .. ": " .. before[name] .. " -> gone") end
+  end
 else
-  for v in {"accepted by kava only", "output differs"} do
+  for v in {"accepted by kava only", "output differs", "kava failed"} do
     for n in get(listed, v, {}) do print(v .. ": " .. n) end
   end
+  local elsewhere = get(listed, "refused by both on another line", {})
+  if #elsewhere > 0 then print("refused by both on another line: " .. join(elsewhere, ", ")) end
   local order = {}
   for why in keys(refusals) do push(order, tostring(1000000 - #refusals[why]) .. "\t" .. why) end
   for k in sort(order) do
