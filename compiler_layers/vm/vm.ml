@@ -214,7 +214,8 @@ let lower ({ Check.functions; main } as checked) : code =
         let checks = List.mapi (fun k (Check.Some_held held) -> Fail_unless_same_length { now = Length (reference held); recorded = Load (base + k) }) fixed in
         let range body = Check.range_loop ~counter ~limit ~lo ~hi body in
         let lowered { Check.set_counter = _; set_limit = _; condition; body; step } =
-          let stepped = match step with Some { Check.counter; next } -> [ store counter next ] | None -> [] in
+          let { Check.counter; next } = step in
+          let stepped = [ store counter next ] in
           while_loop base fixed returning checks (Compared (comparison condition)) body stepped
         in
         let checked = range body in

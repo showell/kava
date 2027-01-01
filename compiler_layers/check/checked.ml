@@ -234,7 +234,7 @@ and 'returns loop =
 and 'returns statement = Bind of store | Step of 'returns step
 
 type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
-type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step option }
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step }
 
 type 'r returning_block = { earlier : 'r statement list; last : 'r block_end }
 and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : condition; chosen : 'r returning_block; otherwise : 'r returning_block }
@@ -375,7 +375,6 @@ let rec returning_block_of statements =
 let returns_on_every_path statements = Option.is_some (returning_block_of statements)
 let latest_statement_returns latest_first = returns_on_every_path (List.rev latest_first)
 let latest_looped_returns = function Each last :: _ -> returns_on_every_path [ Step last ] | Bind_each _ :: _ | [] -> false
-let looped_returns body = latest_looped_returns (List.rev body)
 
 let looped_of = function Bind store -> Bind_each store | Step s -> Each s
 let statement_of = function Bind_each store -> Bind store | Each s -> Step s

@@ -252,7 +252,8 @@ and loop counter returning = function
       let { Check.set_counter; set_limit; condition; body; step } = Check.range_loop ~counter:c ~limit ~lo ~hi body in
       let test, condition = comparison counter condition in
       let looped_body = List.concat_map (looped counter returning) body in
-      let stepped = match step with Some { Check.counter = stepped_counter; next } -> assigned counter (local_slot stepped_counter) next | None -> [] in
+      let { Check.counter = stepped_counter; next } = step in
+      let stepped = assigned counter (local_slot stepped_counter) next in
       initialized counter set_counter @ initialized counter set_limit @ [ While { test; condition; body = looped_body @ stepped } ]
 
 and statement counter returning = function

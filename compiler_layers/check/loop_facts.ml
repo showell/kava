@@ -276,7 +276,7 @@ let range_loop ~counter ~limit ~lo ~hi body =
     set_limit = Store { local = limit; init = Arithmetic hi };
     condition = Compare (Less, Operand (Read counter), Operand (Read limit));
     body;
-    step = (if looped_returns body then None else Some { counter; next });
+    step = { counter; next };
   }
 
 module Walk_fixed_loop_body_to_mark_each_range_loop_inside_as_fixed_outside = struct

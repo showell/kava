@@ -136,7 +136,7 @@ and 'returns loop =
 and 'returns statement = Bind of store | Step of 'returns step
 
 type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
-type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step option }
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step }
 
 type 'r returning_block = { earlier : 'r statement list; last : 'r block_end }
 and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : condition; chosen : 'r returning_block; otherwise : 'r returning_block }
