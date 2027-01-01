@@ -311,7 +311,10 @@ one is part of what kava is. When it isn't clear which, ask (Steve 12-26:
 program and built through every layer, on wasm, x86 and the VM, before the
 next column starts: the opposite of finishing one layer first. It ends with
 the language coherent (section 1). Each column
-also brings a playground program. In order:
+also brings a playground program, except a catch-up column, whose measure is
+kava-rust's programs (Steve 2027-01-01: "agree, no playground program for
+catch-up columns. I would continue to focus on correctness against
+kava-rust."). In order:
 
 1. **The program.** Before Steve sees a proposed program, the session
    compiles and runs the part kava already accepts, so a rule kava holds
