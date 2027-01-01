@@ -117,15 +117,19 @@ end
 
 -- Each value a structure binds, as {path, name, line, first, last}, by its
 -- module's path (Check, Check.Local), and each module it names another by
--- (module U8 = Unsigned (...)), and each module it opens or includes (open
--- Vocabulary, include Refusal), whose values its unqualified names then
--- reach, into the file's record; an include's values are its module's too.
+-- (module U8 = Unsigned (...)), into the file's record; and, by the
+-- module's path in the structure's order, what each item brings into scope
+-- for the nodes from `from` on: a value (a let's after it, a let rec
+-- group's from its start), or an open's or include's module (open
+-- Vocabulary, include Refusal), whose values the names after it then reach.
 function structure_values(file, s, path)
   local nodes = file.nodes
   push(file.scopes, {path = path, first = s, last = file.ends[s]})
   for item in nodes[s].kids do
     local n = nodes[item]
     if n.kind == "Pstr_value" then
+      local from = file.ends[item] + 1
+      if get(n, "rec", "") == "true" then from = item end
       for vb in n.kids do
         local pattern = nil
         for c in nodes[vb].kids do
@@ -133,6 +137,7 @@ function structure_values(file, s, path)
         end
         for v in pattern_names(file, pattern, {}) do
           push(file.values, {path = path, name = v.name, line = v.line, first = vb, last = file.ends[vb], file = file.path})
+          push_at(file.entries, path, {kind = "value", name = v.name, from = from, first = vb, last = file.ends[vb]})
         end
       end
     elseif n.kind == "Pstr_open" or n.kind == "Pstr_include" then
@@ -141,8 +146,9 @@ function structure_values(file, s, path)
         if named == nil and nodes[j].kind == "Pmod_ident" then named = nodes[j].name end
       end
       if named == nil then gate_fail(file.path .. ":" .. n.line .. ": an open or include the check doesn't read") end
-      push(file.opens, named)
-      if n.kind == "Pstr_include" then push(file.includes, {path = path, named = named}) end
+      local kind = "open"
+      if n.kind == "Pstr_include" then kind = "include" end
+      push_at(file.entries, path, {kind = kind, named = named, from = file.ends[item] + 1})
     elseif n.kind == "Pstr_module" then
       local mb = nodes[n.kids[1]]
       local inner = structure_of(nodes, mb.kids[1])
@@ -214,6 +220,104 @@ function through_aliases(aliases, path)
   return now
 end
 
+-- The path of the structure a module path names, through the modules it
+-- names another by and the includes of each module on it (Check.Local is
+-- Checked.Local, by include Checked, the latest include winning); nil for
+-- one no source defines. Each answer is kept in memo, "" for nil, and a
+-- path being resolved is "" meanwhile, so an include cycle ends.
+function resolved_module(entries, scope_paths, aliases, memo, path, depth)
+  if has_key(memo, path) then
+    if memo[path] == "" then return nil end
+    return memo[path]
+  end
+  memo[path] = ""
+  local p = through_aliases(aliases, path)
+  local found = nil
+  if has_key(scope_paths, p) then
+    found = p
+  else
+    local parts = split(p, ".")
+    if #parts >= 2 and depth <= 32 then
+      local parent = resolved_module(entries, scope_paths, aliases, memo, join(slice(parts, 1, #parts - 1), "."), depth + 1)
+      if parent ~= nil then
+        for e in get(entries, parent, {}) do
+          if e.kind == "include" then
+            local outer = split(parent, ".")
+            local k = #outer
+            local inner = nil
+            while k >= 0 and inner == nil do
+              local named = e.named
+              if k >= 1 then named = join(slice(outer, 1, k), ".") .. "." .. e.named end
+              inner = resolved_module(entries, scope_paths, aliases, memo, named .. "." .. parts[#parts], depth + 1)
+              k = k - 1
+            end
+            if inner ~= nil then found = inner end
+          end
+        end
+      end
+    end
+  end
+  if found == nil then memo[path] = "" else memo[path] = found end
+  return found
+end
+
+-- The module path an open or include of `named` in the module at `from`
+-- names: a module of an enclosing one's, innermost first, or else a file's.
+function module_path(entries, scope_paths, aliases, memo, from, named)
+  local parts = split(from, ".")
+  local k = #parts
+  while k >= 1 do
+    local p = resolved_module(entries, scope_paths, aliases, memo, join(slice(parts, 1, k), ".") .. "." .. named, 0)
+    if p ~= nil then return p end
+    k = k - 1
+  end
+  local p = resolved_module(entries, scope_paths, aliases, memo, named, 0)
+  if p ~= nil then return p end
+  return through_aliases(aliases, named)
+end
+
+-- What the module at `path` holds for another module to name, as a map from
+-- each name to its definition's key: its own values and its includes', the
+-- later winning, followed through includes of includes; kept in `done`.
+function exports_of(entries, scope_paths, aliases, memo, path, done, depth)
+  if has_key(done, path) then return done[path] end
+  if depth > 32 then gate_fail(path .. ": includes nest past 32 deep, or in a cycle") end
+  local found = {}
+  for e in get(entries, path, {}) do
+    if e.kind == "value" then
+      found[e.name] = path .. "#" .. e.name
+    elseif e.kind == "include" then
+      local inner = exports_of(entries, scope_paths, aliases, memo, module_path(entries, scope_paths, aliases, memo, path, e.named), done, depth + 1)
+      for name in keys(inner) do found[name] = inner[name] end
+    end
+  end
+  done[path] = found
+  return found
+end
+
+-- The bindings the module at `path` makes, as a map from each name to its
+-- bindings in order, each {from, key, via, first, last}: via is the module
+-- it came through, and first..last the definition's own nodes (none for an
+-- open's or include's).
+function scope_bindings(entries, scope_paths, aliases, memo, exports, path)
+  local found = {}
+  for e in get(entries, path, {}) do
+    if e.kind == "value" then
+      push_at(found, e.name, {from = e.from, key = path .. "#" .. e.name, via = path, first = e.first, last = e.last})
+    else
+      local m = module_path(entries, scope_paths, aliases, memo, path, e.named)
+      local held = exports_of(entries, scope_paths, aliases, memo, m, exports, 0)
+      for name in keys(held) do push_at(found, name, {from = e.from, key = held[name], via = m, first = 0, last = -1}) end
+    end
+  end
+  return found
+end
+
+-- The top module of a key or a module path: Check of Check.Local#name.
+function top_module(key)
+  return split(split(key, "#")[1], ".")[1]
+end
+
 const SOURCES = arg("sources", "")
 if SOURCES == "" then gate_fail("sources= names the OCaml sources' globs, comma-separated") end
 
@@ -230,7 +334,7 @@ for pattern in split(SOURCES, ",") do
         push(interfaces, {path = v.path, name = v.name, line = v.line, file = p})
       end
     else
-      local file = {path = p, nodes = t.nodes, ends = subtree_ends(t.nodes), values = {}, scopes = {}, aliases = {}, opens = {}, includes = {}}
+      local file = {path = p, nodes = t.nodes, ends = subtree_ends(t.nodes), values = {}, scopes = {}, aliases = {}, entries = {}}
       file.locals = local_names(file)
       structure_values(file, 1, module_name(p))
       push(files, file)
@@ -238,19 +342,24 @@ for pattern in split(SOURCES, ",") do
   end
 end
 
-local defined = {}
+local entries = {}
+local aliases = {}
+local scope_paths = {}
 for file in files do
-  for v in file.values do push_at(defined, v.path .. "#" .. v.name, v) end
+  for p in keys(file.entries) do entries[p] = file.entries[p] end
+  for a in keys(file.aliases) do aliases[a] = file.aliases[a] end
+  for sc in file.scopes do scope_paths[sc.path] = true end
 end
 
--- Each value a module has by including another (Check's refusal_text, by
--- include Refusal), by the key it is named by, to its own definition's key.
-local included = {}
-for file in files do
-  for inc in file.includes do
-    for key in keys(defined) do
-      if starts_with(key, inc.named .. "#") or starts_with(key, inc.named .. ".") then included[inc.path .. sub(key, #inc.named + 1)] = key end
-    end
+local memo = {}
+local exports = {}
+local bindings = {}
+local opened = {}
+for p in keys(scope_paths) do
+  bindings[p] = scope_bindings(entries, scope_paths, aliases, memo, exports, p)
+  opened[p] = {}
+  for e in get(entries, p, {}) do
+    if e.kind ~= "value" then push(opened[p], {from = e.from, module = module_path(entries, scope_paths, aliases, memo, p, e.named)}) end
   end
 end
 
@@ -262,38 +371,62 @@ for file in files do
     local parts = split(u.name, ".")
     local name = parts[#parts]
     local qualifier = join(slice(parts, 1, #parts - 1), ".")
-    if has_key(defined, qualifier .. "#" .. name) and split(qualifier, ".")[1] ~= own then
-      used_elsewhere[qualifier .. "#" .. name] = true
-      used[qualifier .. "#" .. name] = true
-    elseif has_key(included, qualifier .. "#" .. name) and split(qualifier, ".")[1] ~= own then
-      used_elsewhere[qualifier .. "#" .. name] = true
-      used[included[qualifier .. "#" .. name]] = true
-    elseif qualifier ~= "" or not bound_locally(file, name, u.at) then
-      local scope = split(scope_of(file, u.at), ".")
-      local k = #scope
-      local done = false
-      while k >= 1 and not done do
-        local path = join(slice(scope, 1, k), ".")
-        if qualifier ~= "" then path = path .. "." .. qualifier end
-        local key = through_aliases(file.aliases, path) .. "#" .. name
-        if has_key(defined, key) then
-          done = true
-          for v in defined[key] do
-            if v.file == file.path and not (v.first <= u.at and u.at <= v.last) then used[key] = true end
+    local key = nil
+    local via = nil
+    local access = nil
+    if qualifier == "" then
+      if not bound_locally(file, name, u.at) then
+        local best = nil
+        for sc in file.scopes do
+          if sc.first <= u.at and u.at <= sc.last then
+            for b in get(bindings[sc.path], name, {}) do
+              if b.from <= u.at and (best == nil or b.from >= best.from) then best = b end
+            end
           end
         end
-        k = k - 1
-      end
-      for o in file.opens do
-        local path = o
-        if qualifier ~= "" then path = o .. "." .. qualifier end
-        local key = path .. "#" .. name
-        if not done and has_key(defined, key) then
-          done = true
-          used[key] = true
-          used_elsewhere[key] = true
+        if best ~= nil and not (best.first <= u.at and u.at <= best.last) then
+          key = best.key
+          via = best.via
         end
       end
+    else
+      local scope = split(scope_of(file, u.at), ".")
+      local k = #scope
+      while k >= 1 and via == nil do
+        local p = through_aliases(aliases, join(slice(scope, 1, k), ".") .. "." .. qualifier)
+        via = resolved_module(entries, scope_paths, aliases, memo, p, 0)
+        if via ~= nil then access = p end
+        k = k - 1
+      end
+      if via == nil and split(qualifier, ".")[1] ~= own then
+        access = through_aliases(aliases, qualifier)
+        via = resolved_module(entries, scope_paths, aliases, memo, access, 0)
+      end
+      if via == nil then
+        local latest = 0
+        for sc in file.scopes do
+          if sc.first <= u.at and u.at <= sc.last then
+            for o in opened[sc.path] do
+              if o.from <= u.at and o.from >= latest then
+                local p = o.module .. "." .. qualifier
+                local found = resolved_module(entries, scope_paths, aliases, memo, p, 0)
+                if found ~= nil then
+                  via = found
+                  access = p
+                  latest = o.from
+                end
+              end
+            end
+          end
+        end
+      end
+      if via ~= nil then key = get(exports_of(entries, scope_paths, aliases, memo, via, exports, 0), name, nil) end
+    end
+    if key ~= nil then
+      used[key] = true
+      if top_module(key) ~= own then used_elsewhere[key] = true end
+      if top_module(via) ~= own then used_elsewhere[via .. "#" .. name] = true end
+      if access ~= nil and top_module(access) ~= own then used_elsewhere[access .. "#" .. name] = true end
     end
   end
 end

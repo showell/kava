@@ -51,11 +51,18 @@
 --   doesn't count, nor does one a local binding of the same name hides (a
 --   parameter, a case's pattern, a local `let`), each read with the nodes it
 --   is in scope over. A name a functor's application is given
---   (`module U8 = Unsigned (...)`) reaches the functor's values. A file's
---   `open M` or `include M` (check.ml's `open Vocabulary`, `include
---   Refusal`) makes its bare names reach M's values too, counting as uses
---   from another file, and an included value is also its includer's, as
---   another file names it (`Check.refusal_text`, defined in refusal.ml).
+--   (`module U8 = Unsigned (...)`) reaches the functor's values.
+-- - A bare name is read as OCaml scopes it: the latest binding of it before
+--   the use, in the modules holding the use. A `let` binds after itself, a
+--   `let rec` group from its start, and an `open M` or `include M`
+--   (check.ml's `open Vocabulary`, `include Refusal`) binds every value M
+--   holds, counting as uses from another file. So a dead value an include
+--   brings in after a use of the same name (Stdlib's `not`) stays unused.
+-- - A module holds its own values and its includes', the later winning,
+--   through includes of includes. So an included value is also its
+--   includer's, as another file names it (`Check.refusal_text`, defined in
+--   refusal.ml) or reaches it by `open Check`, and so is an included module
+--   (`Check.Local`, defined in checked.ml).
 -- - The roots need no rule of their own: a binding of no name (an
 --   executable's `let () = ...`, which holds the playground's Js.export) is
 --   no value, so it is only uses. A value whose only user is itself unused
@@ -66,8 +73,10 @@
 --   when unused (warning 32); the check holds the files with no .mli, every
 --   value of which is exported, and what each .mli exports.
 -- - Not read: a functor argument's values (`struct let largest = ... end`),
---   which the functor's parameter's signature asks for, and the order of
---   definitions, so a use counts for a value of its name defined after it.
+--   which the functor's parameter's signature asks for; a local `open`
+--   (`let open M in`, `M.(...)`); and where a qualified name's module is
+--   defined: M in `M.x` is the innermost enclosing module's M, then a
+--   file's, then the latest open's or include's, wherever each is defined.
 --
 -- Its last checks but the playground's hold that every case the compiler can
 -- end in is exercised by some program. They run as a script of their own,
