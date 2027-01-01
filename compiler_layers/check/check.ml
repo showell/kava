@@ -630,7 +630,7 @@ let bind scope local = function
   | Parse.Scalar_binding found -> bind_scalar scope local Const found
   | Parse.Array_binding { at = _; bound; element = _; elements = _ } -> Error (Array_binding bound)
 
-let looped_at = function Parse.Const_each b -> binding_at b | Parse.Each s -> step_at s
+let nested_at = function Parse.Nested_const b -> binding_at b | Parse.Nested_step s -> step_at s
 
 include Loop_facts
 
@@ -769,19 +769,19 @@ and loop : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.l
                 let* body, local = looped_body ((named.Parse.spelling, Bound_counter range_proof) :: scope) returning (local + 2) body in
                 Ok (range_with_lengths_and_guard returning.values ~counter ~limit ~lo ~hi range_proof body, local)))
 
-and looped_body : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.looped list -> ((r, jump) looped list * int, refusal) result =
+and looped_body : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.nested list -> ((r, jump) looped list * int, refusal) result =
  fun scope returning local body ->
   let rec go scope local acc exited = function
     | [] -> Ok (List.rev acc, local)
     | found :: rest -> (
         match exited with
-        | Some exit -> Error (Unreachable { exit; at = looped_at found })
+        | Some exit -> Error (Unreachable { exit; at = nested_at found })
         | None -> (
             match found with
-            | Parse.Const_each b ->
+            | Parse.Nested_const b ->
                 let* id, store = bind scope local b in
                 go (((binding_name b).Parse.spelling, bound_local id) :: scope) (local + 1) (Bind_each store :: acc) None rest
-            | Parse.Each s ->
+            | Parse.Nested_step s ->
                 let exits = exit_of s in
                 let* s, local = step scope returning inside_a_loop local s in
                 go scope local (Each s :: acc) exits rest))
@@ -929,11 +929,11 @@ module Walk_parsed_program_to_list_the_library_functions_and_globals_it_reaches 
     | Parse.Return { at = _; value } -> expr value
     | Parse.Return_nothing { at = _ } -> []
     | Parse.Jump { at = _; jump = _ } -> []
-    | Parse.Loop (Parse.While { at = _; condition = tested; body }) -> condition tested @ List.concat_map looped body
+    | Parse.Loop (Parse.While { at = _; condition = tested; body }) -> condition tested @ List.concat_map nested body
     | Parse.Loop (Parse.Range { counter; lo; hi; body }) ->
-        (counter.Parse.spelling :: arithmetic lo) @ arithmetic hi @ List.concat_map looped body
+        (counter.Parse.spelling :: arithmetic lo) @ arithmetic hi @ List.concat_map nested body
 
-  and looped = function Parse.Const_each b -> statement (Parse.Const b) | Parse.Each s -> step s
+  and nested = function Parse.Nested_const b -> statement (Parse.Const b) | Parse.Nested_step s -> step s
 
   and statement = function
     | Parse.Const (Parse.Scalar_binding { Parse.at = _; bound; typed = _; init }) -> bound.Parse.spelling :: expr init

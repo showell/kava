@@ -99,10 +99,10 @@ type step =
   | Return_nothing of { at : position }
   | Jump of { at : position; jump : jump }
   | Loop of loop
-and looped = Const_each of binding | Each of step
+and nested = Nested_const of binding | Nested_step of step
 and loop =
-  | While of { at : position; condition : condition; body : looped list }
-  | Range of { counter : name; lo : arithmetic; hi : arithmetic; body : looped list }
+  | While of { at : position; condition : condition; body : nested list }
+  | Range of { counter : name; lo : arithmetic; hi : arithmetic; body : nested list }
 
 type statement =
   | Const of binding
@@ -711,7 +711,7 @@ let rec step end_at tokens =
       let* condition, rest = condition end_at rest in
       let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
       let* rest = opening_brace end_at rest in
-      let* body, rest = looped end_at rest [] in
+      let* body, rest = nested end_at rest [] in
       Ok (Loop (While { at = token.Lex.at; condition; body }), rest)
   | Lex.Keyword Lex.For ->
       let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
@@ -731,7 +731,7 @@ let rec step end_at tokens =
       let* lo, hi, rest = range end_at rest in
       let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
       let* rest = opening_brace end_at rest in
-      let* body, rest = looped end_at rest [] in
+      let* body, rest = nested end_at rest [] in
       Ok (Loop (Range { counter; lo; hi; body }), rest)
   | Lex.Keyword (Lex.Let | Lex.Const | Lex.Function | Lex.Of | Lex.Else | Lex.Void | Lex.And | Lex.Or | Lex.Not) | Lex.Type _
   | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
@@ -774,14 +774,14 @@ and steps end_at tokens acc =
           let* found, rest = step end_at tokens in
           steps end_at rest (found :: acc))
 
-and looped end_at tokens acc =
+and nested end_at tokens acc =
   match tokens with
   | [] -> Error (Ended_early end_at)
   | token :: rest -> (
       match token.Lex.kind with
       | Lex.Keyword Lex.Const ->
           let* found, rest = binding end_at token.Lex.at rest in
-          looped end_at rest (Const_each found :: acc)
+          nested end_at rest (Nested_const found :: acc)
       | Lex.Keyword
           ( Lex.Let | Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else
           | Lex.Expect | Lex.Void | Lex.And | Lex.Or | Lex.Not )
@@ -791,7 +791,7 @@ and looped end_at tokens acc =
           | Closing (Paren | Bracket) | Opening _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
           | Connective _ | Question_mark | Plain ->
               let* found, rest = step end_at tokens in
-              looped end_at rest (Each found :: acc)))
+              nested end_at rest (Nested_step found :: acc)))
 
 let let_binding end_at at tokens =
   let* bound, rest = name end_at tokens in
