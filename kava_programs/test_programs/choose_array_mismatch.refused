@@ -1,1 +1,1 @@
-kava: refused: `ys` is `u32[]` where `i64[]` is wanted (line 9, column 32)
+kava: refused: expected i64[], got u32[] (line 9, column 32)

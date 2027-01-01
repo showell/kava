@@ -1,1 +1,1 @@
-kava: refused: `show` gives no value (line 4, column 12)
+kava: refused: void function `show` gives no value (line 4, column 12)

@@ -1,1 +1,1 @@
-kava: refused: `to_u32` takes 1 argument; this call passes 2 arguments (line 2, column 16)
+kava: refused: `to_u32` expects 1 arguments, got 2 (line 2, column 16)

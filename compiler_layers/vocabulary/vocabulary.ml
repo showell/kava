@@ -83,13 +83,6 @@ let value_bits = function
   | U64_value v -> U64.bits v
   | I64_value v -> v
 
-let value_text = function
-  | U8_value v -> Int64.to_string (U8.bits v)
-  | U32_value v -> Int64.to_string (U32.bits v)
-  | I32_value v -> Int32.to_string v
-  | U64_value v -> Printf.sprintf "%Lu" (U64.bits v)
-  | I64_value v -> Int64.to_string v
-
 type integer_valued = Integer_valued
 type f64_valued = F64_valued
 type _ scalar = Integer_scalar : integer -> integer_valued scalar | F64_scalar : f64_valued scalar
@@ -137,6 +130,8 @@ let scalar_of = function
   | Parse.U64 -> Some_scalar (Integer_scalar U64)
   | Parse.I64 -> Some_scalar i64_scalar
   | Parse.F64 -> Some_scalar F64_scalar
+
+let scalar_text = function Some_scalar (Integer_scalar integer) -> integer_text integer | Some_scalar F64_scalar -> Parse.annotation_text Parse.F64
 
 module F64 : sig
   type t

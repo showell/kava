@@ -165,18 +165,18 @@ type exit = Returned | Jumped of Parse.jump | Branched
 type refusal =
   | Unknown_name of Parse.name
   | Bound_twice of Parse.name
+  | Function_bound_twice of Parse.name
   | Unknown_function of Parse.name
-  | Not_a_value of Parse.name
   | No_value of Parse.name
   | Value_dropped of Parse.name
   | Nothing_runs
   | Not_assignable of Parse.name
   | Never_assigned of Parse.name
-  | Type_mismatch of { at : Parse.name; wanted : some_scalar; found : some_scalar }
-  | Literal_too_large of { at : Parse.position; integer : integer }
-  | Literal_too_small of { at : Parse.position; integer : integer }
+  | Type_mismatch of { at : Parse.position; wanted : some_scalar; found : some_scalar }
+  | Literal_out_of_range of { at : Parse.position; integer : integer }
   | Unsigned_negation of { at : Parse.position; integer : integer }
   | Untyped_literal of Parse.position
+  | Bare_literal_in_operation of Parse.position
   | Zero_divisor of Parse.position
   | Argument_count of { at : Parse.name; wanted : int; found : int }
   | Nested_function of Parse.name
@@ -186,20 +186,18 @@ type refusal =
   | Jump_outside_loop of { jump : Parse.jump; at : Parse.position }
   | Return_without_value of Parse.position
   | Return_value_in_void of Parse.position
-  | Array_where_scalar of { at : Parse.position; wanted : some_scalar }
-  | Array_printed of { at : Parse.position; printer : Parse.name }
-  | Scalar_where_array of { at : Parse.position; found : some_scalar }
-  | F64_where_integer of { at : Parse.position; wanted : integer }
+  | Array_where_scalar of Parse.name
+  | Not_an_array of Parse.name
+  | Expression_not_an_array of Parse.position
+  | F64_where_integer of Parse.position
   | Integer_literal_where_f64 of Parse.position
-  | No_conversion of { at : Parse.name; found : some_scalar }
+  | To_f64_of_f64 of Parse.name
+  | No_conversion of { at : Parse.position; wanted : integer; found : some_scalar }
   | F64_remainder of Parse.position
   | F64_bare_literal of Parse.position
   | Range_f64_bounds of Parse.position
   | Array_binding of Parse.name
-  | Array_gives of { at : Parse.name; wanted : some_scalar; found : some_scalar }
-  | Length_gives of { at : Parse.name; wanted : some_scalar }
-  | Array_mismatch of { at : Parse.name; wanted : some_scalar; found : some_scalar }
-  | Array_assigned of Parse.name
+  | Array_mismatch of { at : Parse.position; wanted : some_scalar; found : some_scalar }
 
 val refusal_text : refusal -> string
 

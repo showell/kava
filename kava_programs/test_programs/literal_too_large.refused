@@ -1,1 +1,1 @@
-kava: refused: this literal is past the largest i32, 2147483647 (line 1, column 14)
+kava: refused: integer literal does not fit in i32 (line 1, column 14)

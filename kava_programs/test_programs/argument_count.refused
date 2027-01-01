@@ -1,1 +1,1 @@
-kava: refused: `sum2` takes 2 arguments; this call passes 3 arguments (line 4, column 12)
+kava: refused: `sum2` expects 2 arguments, got 3 (line 4, column 12)

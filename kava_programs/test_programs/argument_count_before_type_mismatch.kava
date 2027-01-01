@@ -1,0 +1,5 @@
+// A builtin counts its arguments before it looks at where its value goes:
+// sqrt gives an f64 where an i64 is wanted, but its two arguments are refused
+// first.
+const root: i64 = sqrt(1.0, 2.0);
+print_line(root);

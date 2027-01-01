@@ -1,0 +1,9 @@
+// A function is defined once: a second function of the same name is refused.
+function twice(n: i64): i64 {
+  return n + n;
+}
+function twice(n: i64): i64 {
+  return n;
+}
+const x: i64 = 1;
+print_line(twice(x));

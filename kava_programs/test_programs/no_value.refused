@@ -1,1 +1,1 @@
-kava: refused: `print_line` gives no value (line 1, column 14)
+kava: refused: void function `print_line` gives no value (line 1, column 14)

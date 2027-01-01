@@ -1,1 +1,1 @@
-kava: refused: this literal is past the least i32, -2147483648 (line 2, column 16)
+kava: refused: integer literal does not fit in i32 (line 2, column 16)

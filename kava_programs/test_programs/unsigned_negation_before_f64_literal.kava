@@ -1,0 +1,4 @@
+// A negation's sign is checked before its literal: a u8 has no negative, so
+// -1.5 is refused for its minus before its point.
+const x: u8 = -1.5;
+print_line(x);

@@ -1,1 +1,1 @@
-kava: refused: this literal has no declared type; give it one with an annotated const or let (line 4, column 18)
+kava: refused: inside an integer operation only 0, 1, 2 may stand bare; name this number with a const (line 4, column 18)

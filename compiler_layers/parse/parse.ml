@@ -6,6 +6,9 @@ let line_column_text = Lex.line_column_text
 let refused = Lex.refused
 let refused_at = Lex.refused_at
 let return_text = Lex.keyword_text Lex.Return
+let let_text = Lex.keyword_text Lex.Let
+let const_text = Lex.keyword_text Lex.Const
+let remainder_text = Lex.punctuation_text Lex.Percent
 
 type jump = Break | Continue
 

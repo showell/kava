@@ -1,1 +1,1 @@
-kava: refused: an integer is here where an array is wanted (line 5, column 14)
+kava: refused: `n` is not an array (line 5, column 14)

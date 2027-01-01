@@ -1,1 +1,1 @@
-kava: refused: `sin` is already bound; a name is bound once (line 3, column 7)
+kava: refused: `sin` is already defined (line 3, column 7)

@@ -1,0 +1,6 @@
+// A range's bounds are typed as a pair first: the f64 low bound makes the pair
+// f64, so the i64 high bound is refused before the range's rule on f64 bounds.
+const COUNT: i64 = 3;
+for (const i of range(0.0, COUNT)) {
+  print_line(i);
+}

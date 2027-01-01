@@ -1,1 +1,1 @@
-kava: refused: this literal is past the largest u8, 255 (line 4, column 18)
+kava: refused: integer literal does not fit in u8 (line 4, column 18)

@@ -1,1 +1,1 @@
-kava: refused: `twice` has type u8 where i64 is wanted (line 4, column 14)
+kava: refused: expected i64, got u8 (line 4, column 14)

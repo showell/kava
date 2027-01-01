@@ -1,0 +1,4 @@
+// Beside an untyped literal, an operation types its other side first, so an
+// unknown name there is refused before the bare 1000.
+const x: i64 = 1000 + y;
+print_line(x);

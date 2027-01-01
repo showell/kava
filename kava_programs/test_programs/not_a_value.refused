@@ -1,1 +1,1 @@
-kava: refused: `f` is a function, not a value (line 4, column 12)
+kava: refused: unknown name `f` (line 4, column 12)

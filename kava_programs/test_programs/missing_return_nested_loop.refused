@@ -1,1 +1,1 @@
-kava: refused: `count` can reach its end without a return (line 2, column 10)
+kava: refused: function `count` may end without returning (line 2, column 10)

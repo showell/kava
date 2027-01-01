@@ -1,1 +1,1 @@
-kava: refused: `a` is already bound; a name is bound once (line 4, column 11)
+kava: refused: `a` is already defined (line 4, column 11)

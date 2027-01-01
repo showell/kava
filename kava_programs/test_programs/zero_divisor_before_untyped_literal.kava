@@ -1,0 +1,4 @@
+// A division's literal 0 divisor is found before its untyped literal
+// dividend: 5 / 0 always traps, so it is refused for that.
+const x: i64 = 5 / 0;
+print_line(x);

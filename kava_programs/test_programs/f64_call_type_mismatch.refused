@@ -1,1 +1,1 @@
-kava: refused: `half` has type f64 where i64 is wanted (line 5, column 14)
+kava: refused: expected i64, got f64 (line 5, column 14)

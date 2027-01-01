@@ -120,5 +120,5 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   it got and what it wanted.
 - **A function sees the top-level consts above it, and nothing else of
   main's**: Shale's rule.
-- **Refusals name the place and the right form** (`declare it const`):
+- **Refusals name the place and the right form**:
   Shale's refusals.

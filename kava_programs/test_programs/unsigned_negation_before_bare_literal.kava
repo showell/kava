@@ -1,0 +1,5 @@
+// A negation's sign is checked before its literal: a u8 has no negative, so
+// -1000 is refused for its minus before its size.
+const x: u8 = 1;
+const y: u8 = x + -1000;
+print_line(y);

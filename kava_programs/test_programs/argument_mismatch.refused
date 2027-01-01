@@ -1,1 +1,1 @@
-kava: refused: `x` has type i64 where u8 is wanted (line 5, column 18)
+kava: refused: expected u8, got i64 (line 5, column 18)

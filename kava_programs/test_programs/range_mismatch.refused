@@ -1,1 +1,1 @@
-kava: refused: `M` has type u32 where i64 is wanted (line 3, column 26)
+kava: refused: expected i64, got u32 (line 3, column 26)

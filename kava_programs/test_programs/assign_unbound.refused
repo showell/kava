@@ -1,1 +1,1 @@
-kava: refused: `x` is not bound (line 1, column 1)
+kava: refused: unknown name `x` (line 1, column 1)

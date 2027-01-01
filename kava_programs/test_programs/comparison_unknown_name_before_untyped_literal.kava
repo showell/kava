@@ -1,0 +1,5 @@
+// A comparison whose left side is a literal takes its type from the right, so
+// the right is looked at first: its unknown name is refused before the 10.
+if (10 < limit) {
+  print_line(10);
+}

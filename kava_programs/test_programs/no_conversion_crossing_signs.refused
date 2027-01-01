@@ -1,1 +1,1 @@
-kava: refused: `to_u64` takes no i32: kava has no such conversion (line 4, column 16)
+kava: refused: no conversion from i32 to u64 (line 4, column 16)

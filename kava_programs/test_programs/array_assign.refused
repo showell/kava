@@ -1,1 +1,1 @@
-kava: refused: `xs` is an array; for now an array is never assigned again (line 4, column 1)
+kava: refused: unknown name `xs` (line 4, column 1)
