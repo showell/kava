@@ -5,6 +5,7 @@ let column_of { Lex.line = _; column } = column
 let line_column_text = Lex.line_column_text
 let refused = Lex.refused
 let refused_at = Lex.refused_at
+let return_text = Lex.keyword_text Lex.Return
 type annotation = U8 | U32 | I32 | U64 | I64 | F64
 
 let annotation_of = function

@@ -71,8 +71,8 @@ let refusal_text = function
   | Nested_function name ->
       Parse.refused_at (Printf.sprintf "`%s` is defined inside a function; kava functions are defined at the top level" name.Parse.spelling) name.Parse.at
   | Missing_return name -> Parse.refused_at (Printf.sprintf "`%s` can reach its end without a return" name.Parse.spelling) name.Parse.at
-  | Unreachable at -> Parse.refused_at "this code can't be reached; it follows a return" at
-  | Return_outside_function at -> Parse.refused_at "this return is outside a function" at
+  | Unreachable at -> Parse.refused_at ("unreachable code after " ^ Parse.return_text) at
+  | Return_outside_function at -> Parse.refused_at (Printf.sprintf "`%s` is only valid inside a function" Parse.return_text) at
   | Return_without_value at -> Parse.refused_at "this return gives no value, but its function gives one" at
   | Return_value_in_void at -> Parse.refused_at "this return gives a value, but its function is void" at
   | Array_where_scalar { at; wanted } -> Parse.refused_at ("an array is here where " ^ scalar_article_text wanted ^ " is wanted") at
