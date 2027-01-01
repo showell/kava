@@ -181,18 +181,6 @@ let length_gives : type k. Parse.name -> k scalar -> ((integer_valued, k) same, 
   | Some Same -> Ok Same
   | None -> Error (Length_gives { at = array; wanted = Some_scalar want })
 
-let operand_at = function
-  | Parse.Integer { value = _; at } | Parse.F64_literal { value = _; at } | Parse.Negated { at; operand = _ } -> at
-  | Parse.Variable name | Parse.Length name -> name.Parse.at
-  | Parse.Call { callee; arguments = _ } -> callee.Parse.at
-  | Parse.Index { array; index = _ } -> array.Parse.at
-  | Parse.Grouped { at; grouped = _ } -> at
-
-let rec arithmetic_at = function Parse.Operand o -> operand_at o | Parse.Binary { operator = _; at = _; left; right = _ } -> arithmetic_at left
-
-let expr_at = function
-  | Parse.Arithmetic s -> arithmetic_at s
-  | Parse.Choose { condition = Parse.Compare (_, left, _); chosen = _; otherwise = _ } -> arithmetic_at left
 
 let untyped attempt literal =
   let* _ = attempt in
@@ -298,8 +286,8 @@ let rec operand : type k. (string * bound) list -> k scalar -> Parse.operand -> 
       | Ok (Some_held held) -> (
           match length_gives array want with Error refusal -> Error refusal | Ok Same -> Ok (Operand (Length held))))
   | Parse.Grouped { at = _; grouped = Parse.Arithmetic grouped } -> arithmetic scope want grouped
-  | Parse.Grouped { at = _; grouped = Parse.Choose { condition; chosen; otherwise } } ->
-      let* condition = comparison scope condition in
+  | Parse.Grouped { at = _; grouped = Parse.Choose { condition = tested; chosen; otherwise } } ->
+      let* condition = condition scope tested in
       let* chosen = expr scope want chosen in
       let* otherwise = expr scope want otherwise in
       Ok (Operand (Chosen { condition; chosen; otherwise }))
@@ -347,8 +335,8 @@ and expr : type k. (string * bound) list -> k scalar -> Parse.expr -> (k expr, r
   | Parse.Arithmetic s ->
       let* s = arithmetic scope want s in
       Ok (Arithmetic s)
-  | Parse.Choose { condition; chosen; otherwise } ->
-      let* condition = comparison scope condition in
+  | Parse.Choose { condition = tested; chosen; otherwise } ->
+      let* condition = condition scope tested in
       let* chosen = expr scope want chosen in
       let* otherwise = expr scope want otherwise in
       Ok (Choose { condition; chosen; otherwise })
@@ -356,6 +344,22 @@ and expr : type k. (string * bound) list -> k scalar -> Parse.expr -> (k expr, r
 and comparison scope (Parse.Compare (relation, left, right)) =
   let* found = paired scope left right in
   match found with Paired (_, left, right) -> Ok (Compare (relation_of relation, left, right))
+
+and condition scope = function
+  | Parse.Compared { at = _; compared } ->
+      let* compared = comparison scope compared in
+      Ok (Compared compared)
+  | Parse.And { at = _; left; right } ->
+      let* left = condition scope left in
+      let* right = condition scope right in
+      Ok (And (left, right))
+  | Parse.Or { at = _; left; right } ->
+      let* left = condition scope left in
+      let* right = condition scope right in
+      Ok (Or (left, right))
+  | Parse.Not { at = _; negated } ->
+      let* negated = condition scope negated in
+      Ok (Not negated)
 
 and paired scope left right =
   let typed : type k. k scalar -> (paired, refusal) result =
@@ -377,8 +381,8 @@ and declared : type k. (string * bound) list -> k scalar -> Parse.expr -> (k exp
   | Parse.Arithmetic s ->
       let* s = declared_arithmetic scope want s in
       Ok (Arithmetic s)
-  | Parse.Choose { condition; chosen; otherwise } ->
-      let* condition = comparison scope condition in
+  | Parse.Choose { condition = tested; chosen; otherwise } ->
+      let* condition = condition scope tested in
       let* chosen = declared scope want chosen in
       let* otherwise = declared scope want otherwise in
       Ok (Choose { condition; chosen; otherwise })
@@ -397,8 +401,8 @@ and declared_arithmetic : type k. (string * bound) list -> k scalar -> Parse.ari
           let* found = f64_constant want value at in
           Ok (Operand found)
       | Parse.Grouped { at = _; grouped = Parse.Arithmetic grouped } -> declared_arithmetic scope want grouped
-      | Parse.Grouped { at = _; grouped = Parse.Choose { condition; chosen; otherwise } } ->
-          let* condition = comparison scope condition in
+      | Parse.Grouped { at = _; grouped = Parse.Choose { condition = tested; chosen; otherwise } } ->
+          let* condition = condition scope tested in
           let* chosen = declared scope want chosen in
           let* otherwise = declared scope want otherwise in
           Ok (Operand (Chosen { condition; chosen; otherwise }))
@@ -485,14 +489,14 @@ and passed scope callee parameters arguments =
 
 and array_argument : type k. (string * bound) list -> k scalar -> Parse.expr -> (k array_expr, refusal) result =
  fun scope wanted e ->
-  let chosen_held condition chosen otherwise =
-    let* condition = comparison scope condition in
+  let chosen_held tested chosen otherwise =
+    let* condition = condition scope tested in
     let* chosen = array_argument scope wanted chosen in
     let* otherwise = array_argument scope wanted otherwise in
     Ok (Choose_held { condition; chosen; otherwise })
   in
   let scalar () =
-    let where found = Error (Scalar_where_array { at = expr_at e; found }) in
+    let where found = Error (Scalar_where_array { at = Parse.expr_start e; found }) in
     match expr_type scope e with
     | Typed found -> where found
     | Literal -> where (Some_scalar i64_scalar)
@@ -619,8 +623,8 @@ let looped_at = function Parse.Const_each b -> binding_at b | Parse.Each s -> st
 include Loop_facts
 
 let rec step scope returning local = function
-  | Parse.If { at = _; condition; chosen; otherwise } ->
-      let* condition = comparison scope condition in
+  | Parse.If { at = _; condition = tested; chosen; otherwise } ->
+      let* condition = condition scope tested in
       let* chosen, local = steps scope returning local [] chosen in
       let* otherwise, local = steps scope returning local [] otherwise in
       Ok (If { condition; chosen; otherwise }, local)
@@ -717,19 +721,19 @@ and steps scope returning local acc = function
         steps scope returning local (Step found :: acc) rest)
 
 and loop scope returning local = function
-  | Parse.While { at = _; condition; body } ->
-      let* condition = comparison scope condition in
+  | Parse.While { at = _; condition = tested; body } ->
+      let* condition = condition scope tested in
       let* body, local = looped_body scope returning local body in
       Ok (While { condition; body }, local)
   | Parse.Range { counter = named; lo = low; hi = high; body } -> (
       if Option.is_some (lookup scope named) then Error (Bound_twice named)
       else
         match either_typing (arithmetic_type scope low) (arithmetic_type scope high) with
-        | Typed (Some_scalar F64_scalar) -> Error (Range_f64_bounds (arithmetic_at low))
+        | Typed (Some_scalar F64_scalar) -> Error (Range_f64_bounds (Parse.arithmetic_start low))
         | Typed (Some_scalar (Integer_scalar _)) | Literal | Not_scalar -> (
             let* found = paired scope low high in
             match found with
-            | Paired (F64_scalar, _, _) -> Error (Range_f64_bounds (arithmetic_at low))
+            | Paired (F64_scalar, _, _) -> Error (Range_f64_bounds (Parse.arithmetic_start low))
             | Paired ((Integer_scalar _ as scalar), lo, hi) ->
                 let counter = Local.make local scalar Const in
                 let limit = Local.make (local + 1) scalar Const in
@@ -872,9 +876,14 @@ module Walk_parsed_program_to_list_the_library_functions_and_globals_it_reaches 
 
   and expr = function
     | Parse.Arithmetic a -> arithmetic a
-    | Parse.Choose { condition; chosen; otherwise } -> comparison condition @ expr chosen @ expr otherwise
+    | Parse.Choose { condition = tested; chosen; otherwise } -> condition tested @ expr chosen @ expr otherwise
 
   and comparison (Parse.Compare (_, left, right)) = arithmetic left @ arithmetic right
+
+  and condition = function
+    | Parse.Compared { at = _; compared } -> comparison compared
+    | Parse.And { at = _; left; right } | Parse.Or { at = _; left; right } -> condition left @ condition right
+    | Parse.Not { at = _; negated } -> condition negated
 
   let rec step = function
     | Parse.Assign { target; value } -> target.Parse.spelling :: expr value
@@ -882,10 +891,10 @@ module Walk_parsed_program_to_list_the_library_functions_and_globals_it_reaches 
     | Parse.Push { array; value } -> array.Parse.spelling :: expr value
     | Parse.Invoke { callee; arguments } -> callee.Parse.spelling :: List.concat_map expr arguments
     | Parse.Expect { at = _; relation = _; actual; expected } -> arithmetic actual @ arithmetic expected
-    | Parse.If { at = _; condition; chosen; otherwise } -> comparison condition @ List.concat_map step chosen @ List.concat_map step otherwise
+    | Parse.If { at = _; condition = tested; chosen; otherwise } -> condition tested @ List.concat_map step chosen @ List.concat_map step otherwise
     | Parse.Return { at = _; value } -> expr value
     | Parse.Return_nothing { at = _ } -> []
-    | Parse.Loop (Parse.While { at = _; condition; body }) -> comparison condition @ List.concat_map looped body
+    | Parse.Loop (Parse.While { at = _; condition = tested; body }) -> condition tested @ List.concat_map looped body
     | Parse.Loop (Parse.Range { counter; lo; hi; body }) ->
         (counter.Parse.spelling :: arithmetic lo) @ arithmetic hi @ List.concat_map looped body
 

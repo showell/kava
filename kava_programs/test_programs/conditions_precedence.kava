@@ -1,0 +1,29 @@
+// and, or and not, as kava-rust has them: not binds tighter than and, and
+// tighter than or, a comparison tighter than all three, and parentheses group
+// a condition (WORKING.md: kava stays aligned with kava-rust).
+const a: i64 = 1;
+const b: i64 = 2;
+const first: i64 = 11;
+const second: i64 = 12;
+const third: i64 = 13;
+const fourth: i64 = 14;
+const fifth: i64 = 15;
+const never: i64 = 99;
+if (a == 1 or b == 0 and a == 0) {
+  print_line(first);
+}
+if (not a == 2 and b == 2) {
+  print_line(second);
+}
+if (not (a == 2 or b == 1)) {
+  print_line(third);
+}
+if (not (not (a < b))) {
+  print_line(fourth);
+}
+if ((a < b) and (b > a or a == b)) {
+  print_line(fifth);
+}
+if (a == 2 and b == 2 or not (b == 2)) {
+  print_line(never);
+}

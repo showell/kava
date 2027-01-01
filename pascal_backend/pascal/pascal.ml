@@ -142,8 +142,8 @@ and expr : type k. temporaries -> k Check.expr -> statement list * value =
   | Check.Choose { condition; chosen; otherwise } ->
       choice counter condition (fun () -> expr counter chosen) (fun () -> expr counter otherwise)
 
-and choice counter condition chosen otherwise =
-  let before, condition = comparison counter condition in
+and choice counter tested chosen otherwise =
+  let before, condition = condition counter tested in
   let slot = temporary counter in
   let before_chosen, c = chosen () in
   let before_otherwise, o = otherwise () in
@@ -162,6 +162,29 @@ and comparison counter = function
       let before_right, r = arithmetic counter right in
       ( before_left @ before_right,
         { number = Vocabulary.Some_scalar (Check.arithmetic_scalar left); relation; left = l; right = r } )
+
+and condition counter = function
+  | Check.Compared compared -> comparison counter compared
+  | (Check.And _ | Check.Or _ | Check.Not _) as compound ->
+      let slot = temporary counter in
+      (holds_into counter slot compound, flag_set slot)
+
+and holds_into counter slot = function
+  | Check.Compared compared ->
+      let before, tested = comparison counter compared in
+      before @ [ If { condition = tested; chosen = [ flag slot 1L ]; otherwise = [ flag slot 0L ] } ]
+  | Check.And (left, right) ->
+      let left = holds_into counter slot left in
+      let right = holds_into counter slot right in
+      left @ [ If { condition = flag_set slot; chosen = right; otherwise = [] } ]
+  | Check.Or (left, right) ->
+      let left = holds_into counter slot left in
+      let right = holds_into counter slot right in
+      left @ [ If { condition = flag_set slot; chosen = []; otherwise = right } ]
+  | Check.Not negated -> holds_into counter slot negated @ [ If { condition = flag_set slot; chosen = [ flag slot 0L ]; otherwise = [ flag slot 1L ] } ]
+
+and flag slot bits = Set { slot; computed = Copy (Bits bits) }
+and flag_set slot = { number = Vocabulary.Some_scalar Vocabulary.i64_scalar; relation = Vocabulary.Not_equal; left = Slot slot; right = Bits 0L }
 
 let assigned counter slot value =
   let before, v = expr counter value in
@@ -202,8 +225,8 @@ let rec step counter returning = function
       let before_actual, a = arithmetic counter actual in
       let before_expected, e = arithmetic counter expected in
       before_actual @ before_expected @ [ Fail_unless { at; condition = { number; relation; left = a; right = e } } ]
-  | Check.If { condition; chosen; otherwise } ->
-      let before, condition = comparison counter condition in
+  | Check.If { condition = tested; chosen; otherwise } ->
+      let before, condition = condition counter tested in
       before
       @ [ If
             {
@@ -222,8 +245,8 @@ and looped counter returning = function
   | Check.Each s -> step counter returning s
 
 and loop counter returning = function
-  | Check.While { condition; body } ->
-      let test, condition = comparison counter condition in
+  | Check.While { condition = tested; body } ->
+      let test, condition = condition counter tested in
       [ While { test; condition; body = List.concat_map (looped counter returning) body } ]
   | Check.Range { counter = c; limit; lo; hi; body; lengths = _; guard = _ } ->
       let { Check.set_counter; set_limit; condition; body; step } = Check.range_loop ~counter:c ~limit ~lo ~hi body in

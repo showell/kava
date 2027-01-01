@@ -1,0 +1,5 @@
+// An if tests a condition, and a value is none; kava-rust's words.
+const a: i64 = 1;
+if (a) {
+  print_line(a);
+}

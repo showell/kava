@@ -1,0 +1,5 @@
+// An index is a value, and a comparison is none; kava-rust's words.
+const xs: i64[] = [1, 2];
+const a: i64 = 0;
+const b: i64 = 1;
+print_line(xs[a < b]);

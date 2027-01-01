@@ -145,9 +145,9 @@ type _ operation =
   | To_f64 : integer_valued Value.t -> f64_valued Value.t operation
   | Widened : { argument : integer_valued Value.t; wider : integer } -> integer_valued Value.t operation
   | Rounded_to_i64 : { argument : f64_valued Value.t; rounding : rounding } -> integer_valued Value.t operation
-  | Choose : { condition : comparison; chosen : 'k Value.t giving; otherwise : 'k Value.t giving } -> 'k Value.t operation
+  | Choose : { condition : condition; chosen : 'k Value.t giving; otherwise : 'k Value.t giving } -> 'k Value.t operation
   | Global_header : 'k Array_global.t -> 'k Header.t operation
-  | Choose_header : { condition : comparison; chosen : 'k Header.t giving; otherwise : 'k Header.t giving } -> 'k Header.t operation
+  | Choose_header : { condition : condition; chosen : 'k Header.t giving; otherwise : 'k Header.t giving } -> 'k Header.t operation
   | Length : 'k Header.t -> integer_valued Value.t operation
   | Elements_pointer : 'k Header.t -> 'k Elements.t operation
   | Fixed_elements : 'k Array_global.t -> 'k Elements.t operation
@@ -159,6 +159,7 @@ type _ operation =
 and 't giving = { computed : definition list; gives : 't }
 and definition = Define : 't * 't operation -> definition
 and argument = Scalar_argument : 'k Value.t -> argument | Array_argument : 'k Header.t -> argument
+and condition = Compared of comparison | And of condition * condition giving | Or of condition * condition giving | Not of condition
 
 type 'returns statement =
   | Compute : definition -> 'returns statement
@@ -169,8 +170,8 @@ type 'returns statement =
   | Draw_line : { x1 : f64_valued Value.t; y1 : f64_valued Value.t; x2 : f64_valued Value.t; y2 : f64_valued Value.t } -> 'returns statement
   | Expect : { at : position; relation : relation; actual : 'k Value.t; expected : 'k Value.t } -> 'returns statement
   | Run : { func : unit Func.t; arguments : argument list } -> 'returns statement
-  | If : { condition : comparison; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns statement
-  | While : { computed : definition list; condition : comparison; body : 'returns statement list } -> 'returns statement
+  | If : { condition : condition; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns statement
+  | While : { computed : definition list; condition : condition; body : 'returns statement list } -> 'returns statement
   | Range : {
       counter : integer_valued Value.t;
       lo : integer_valued Value.t;
@@ -184,7 +185,7 @@ type 'returns statement =
 type parameter = Scalar_parameter : 'k Value.t -> parameter | Array_parameter : 'k Header.t -> parameter
 
 type 'k valued_body = { earlier : 'k Value.t statement list; last : 'k valued_end }
-and 'k valued_end = Ends_with_return of 'k Value.t | Ends_with_if of { condition : comparison; chosen : 'k valued_body; otherwise : 'k valued_body }
+and 'k valued_end = Ends_with_return of 'k Value.t | Ends_with_if of { condition : condition; chosen : 'k valued_body; otherwise : 'k valued_body }
 
 type func =
   | Valued : { id : 'k scalar Func.t; parameters : parameter list; body : 'k valued_body } -> func
@@ -528,9 +529,9 @@ let rec operand : type k. env -> defs -> k Check.operand -> k Value.t =
   | Check.Negate negated -> emit env defs (Negate (arithmetic env defs negated))
   | Check.Chosen { condition; chosen; otherwise } -> choose env defs condition chosen otherwise
 
-and choose : type k. env -> defs -> Check.comparison -> k Check.expr -> k Check.expr -> k Value.t =
- fun env defs condition chosen otherwise ->
-  let condition = comparison env defs condition in
+and choose : type k. env -> defs -> Check.condition -> k Check.expr -> k Check.expr -> k Value.t =
+ fun env defs tested chosen otherwise ->
+  let condition = condition env defs tested in
   let chosen = giving env (fun env defs -> expr env defs chosen) in
   let otherwise = giving env (fun env defs -> expr env defs otherwise) in
   emit env defs (Choose { condition; chosen; otherwise })
@@ -561,6 +562,16 @@ and comparison env defs (Check.Compare (relation, left, right)) =
   let right = arithmetic env defs right in
   Compare (relation, left, right)
 
+and condition env defs = function
+  | Check.Compared compared -> Compared (comparison env defs compared)
+  | Check.And (left, right) ->
+      let left = condition env defs left in
+      And (left, giving env (fun env defs -> condition env defs right))
+  | Check.Or (left, right) ->
+      let left = condition env defs left in
+      Or (left, giving env (fun env defs -> condition env defs right))
+  | Check.Not negated -> Not (condition env defs negated)
+
 and argument env defs = function
   | Check.Scalar_argument { parameter = _; value } -> Scalar_argument (expr env defs value)
   | Check.Array_argument { parameter = _; array } -> Array_argument (array_expr env defs array)
@@ -569,8 +580,8 @@ and array_expr : type k. env -> defs -> k Check.array_expr -> k Header.t =
  fun env defs found ->
   match found with
   | Check.Held held -> header env defs held
-  | Check.Choose_held { condition; chosen; otherwise } ->
-      let condition = comparison env defs condition in
+  | Check.Choose_held { condition = tested; chosen; otherwise } ->
+      let condition = condition env defs tested in
       let chosen = giving env (fun env defs -> array_expr env defs chosen) in
       let otherwise = giving env (fun env defs -> array_expr env defs otherwise) in
       emit env defs (Choose_header { condition; chosen; otherwise })
@@ -650,9 +661,9 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           let actual = arithmetic env defs actual in
           let expected = arithmetic env defs expected in
           [ Expect { at; relation; actual; expected } ])
-  | Check.If { condition; chosen; otherwise } ->
+  | Check.If { condition = tested; chosen; otherwise } ->
       lowered (fun defs ->
-          let condition = comparison env defs condition in
+          let condition = condition env defs tested in
           let chosen, _ = block (nested env) returned chosen in
           let otherwise, _ = block (nested env) returned otherwise in
           [ If { condition; chosen; otherwise } ])
@@ -661,10 +672,10 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           let arguments = List.map (argument env defs) arguments in
           [ Run { func = func_of env func; arguments } ])
   | Check.Return r -> lowered (fun defs -> [ Return (returned env defs r) ])
-  | Check.Loop (Check.While { condition; body }) ->
+  | Check.Loop (Check.While { condition = tested; body }) ->
       let env = nested env in
       let defs = ref [] in
-      let condition = comparison env defs condition in
+      let condition = condition env defs tested in
       let computed = List.rev !defs in
       [ While { computed; condition; body = looped_block (nested env) returned body } ]
   | Check.Loop (Check.Range { counter; limit; lo; hi; body; lengths; guard }) ->
@@ -694,7 +705,7 @@ and step : type a r. env -> (env -> defs -> a -> r) -> a Check.step -> r stateme
           computes defs @ code
       | Check.Guarded_by found ->
           let holds, fast = Check.guarded_loop ~limit found body in
-          let condition = comparison env defs holds in
+          let condition = Compared (comparison env defs holds) in
           let chosen = range fast in
           let otherwise = range body in
           computes defs @ [ If { condition; chosen; otherwise } ]
@@ -709,8 +720,8 @@ let rec valued_body : type k. env -> k Check.expr Check.returning_block -> k val
   | Check.Ends_with_return value ->
       let given = expr env defs value in
       { earlier = code @ computes defs; last = Ends_with_return given }
-  | Check.Ends_with_if { condition; chosen; otherwise } ->
-      let condition = comparison env defs condition in
+  | Check.Ends_with_if { condition = tested; chosen; otherwise } ->
+      let condition = condition env defs tested in
       let chosen = valued_body (nested env) chosen in
       let otherwise = valued_body (nested env) otherwise in
       { earlier = code @ computes defs; last = Ends_with_if { condition; chosen; otherwise } }
@@ -837,12 +848,12 @@ module Walk_lowered_program_to_verify_each_value_is_defined_once_and_used_in_sco
     | To_f64 v -> value s v
     | Widened { argument = v; wider = _ } -> value s v
     | Rounded_to_i64 { argument = v; rounding = _ } -> value s v
-    | Choose { condition; chosen; otherwise } ->
-        comparison s condition;
+    | Choose { condition = tested; chosen; otherwise } ->
+        condition s tested;
         value (definitions s chosen.computed) chosen.gives;
         value (definitions s otherwise.computed) otherwise.gives
-    | Choose_header { condition; chosen; otherwise } ->
-        comparison s condition;
+    | Choose_header { condition = tested; chosen; otherwise } ->
+        condition s tested;
         header (definitions s chosen.computed) chosen.gives;
         header (definitions s otherwise.computed) otherwise.gives
     | Length h -> header s h
@@ -858,6 +869,13 @@ module Walk_lowered_program_to_verify_each_value_is_defined_once_and_used_in_sco
 
   and definitions s found = List.fold_left definition s found
 
+  and condition s = function
+    | Compared compared -> comparison s compared
+    | And (left, right) | Or (left, right) ->
+        condition s left;
+        condition (definitions s right.computed) right.gives
+    | Not negated -> condition s negated
+
   let rec statements : type r. (scope -> r -> unit) -> scope -> r statement list -> scope =
    fun returned s found -> List.fold_left (statement returned) s found
 
@@ -871,14 +889,14 @@ module Walk_lowered_program_to_verify_each_value_is_defined_once_and_used_in_sco
     | Draw_line { x1; y1; x2; y2 } -> List.iter (value s) [ x1; y1; x2; y2 ]; s
     | Expect { at = _; relation = _; actual; expected } -> value s actual; value s expected; s
     | Run { func = _; arguments } -> List.iter (argument s) arguments; s
-    | If { condition; chosen; otherwise } ->
-        comparison s condition;
+    | If { condition = tested; chosen; otherwise } ->
+        condition s tested;
         ignore (statements returned s chosen);
         ignore (statements returned s otherwise);
         s
-    | While { computed; condition; body } ->
+    | While { computed; condition = tested; body } ->
         let inner = definitions s computed in
-        comparison inner condition;
+        condition inner tested;
         ignore (statements returned inner body);
         s
     | Range { counter; lo; hi; proved; body } ->
@@ -894,8 +912,8 @@ module Walk_lowered_program_to_verify_each_value_is_defined_once_and_used_in_sco
     let s = statements value s earlier in
     match last with
     | Ends_with_return v -> value s v
-    | Ends_with_if { condition; chosen; otherwise } ->
-        comparison s condition;
+    | Ends_with_if { condition = tested; chosen; otherwise } ->
+        condition s tested;
         valued_body s chosen;
         valued_body s otherwise
 
@@ -963,16 +981,25 @@ let statement_name : type r. r statement -> string = function
   | Range _ -> "Range"
   | Return _ -> "Return"
 
+let condition_name = function Compared _ -> "Compared" | And _ -> "And" | Or _ -> "Or" | Not _ -> "Not"
+
 let rec definitions_named found definitions = List.fold_left definition_named found definitions
 
 and definition_named found (Define (_, operation)) =
   let found = operation_name operation :: found in
   match operation with
-  | Choose { condition = _; chosen; otherwise } -> definitions_named (definitions_named found chosen.computed) otherwise.computed
-  | Choose_header { condition = _; chosen; otherwise } -> definitions_named (definitions_named found chosen.computed) otherwise.computed
+  | Choose { condition; chosen; otherwise } -> definitions_named (definitions_named (condition_named found condition) chosen.computed) otherwise.computed
+  | Choose_header { condition; chosen; otherwise } -> definitions_named (definitions_named (condition_named found condition) chosen.computed) otherwise.computed
   | Constant _ | F64_constant _ | Get _ | Read_global _ | Arithmetic _ | Negate _ | Call _ | Sqrt _ | To_f64 _ | Widened _ | Rounded_to_i64 _
   | Global_header _ | Length _ | Elements_pointer _ | Fixed_elements _ | Bounds_checked _ | Known_in_bounds _ | Element_at _ | Offset _ ->
       found
+
+and condition_named found condition =
+  let found = condition_name condition :: found in
+  match condition with
+  | Compared _ -> found
+  | And (left, right) | Or (left, right) -> condition_named (definitions_named (condition_named found left) right.computed) right.gives
+  | Not negated -> condition_named found negated
 
 let rec statements_named : type r. string list -> r statement list -> string list = fun found statements -> List.fold_left statement_named found statements
 
@@ -981,8 +1008,8 @@ and statement_named : type r. string list -> r statement -> string list =
   let found = statement_name s :: found in
   match s with
   | Compute d -> definition_named found d
-  | If { condition = _; chosen; otherwise } -> statements_named (statements_named found chosen) otherwise
-  | While { computed; condition = _; body } -> statements_named (definitions_named found computed) body
+  | If { condition; chosen; otherwise } -> statements_named (statements_named (condition_named found condition) chosen) otherwise
+  | While { computed; condition; body } -> statements_named (condition_named (definitions_named found computed) condition) body
   | Range { counter = _; lo = _; hi = _; proved = _; body } -> statements_named found body
   | Set _ | Set_element _ | Push _ | Print _ | Draw_line _ | Expect _ | Run _ | Return _ -> found
 
@@ -992,7 +1019,9 @@ let rec valued_named : type k. string list -> k valued_body -> string list =
  fun found { earlier; last } ->
   let found = statements_named found earlier in
   let found = valued_end_name last :: found in
-  match last with Ends_with_return _ -> found | Ends_with_if { condition = _; chosen; otherwise } -> valued_named (valued_named found chosen) otherwise
+  match last with
+  | Ends_with_return _ -> found
+  | Ends_with_if { condition; chosen; otherwise } -> valued_named (valued_named (condition_named found condition) chosen) otherwise
 
 let constructors_held { functions; main; globals = _ } =
   let in_function found = function

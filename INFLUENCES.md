@@ -20,11 +20,18 @@ kava's subset has no holes, so a type goes everywhere its kind goes
 - **`f64`**: IEEE 754 binary64, named as in Rust and Zig. NaN and the
   infinities are values, and nothing traps, as in every IEEE language.
 - **`(a + b) * c`**: parentheses group an expression as in JavaScript: a
-  group is an operand, so it stands wherever an operand does, `-(a + b)`
-  negates it, it may hold a `?:`, and it may pass an array argument
+  group of a value is an operand, so it stands wherever an operand does,
+  `-(a + b)` negates it, it may hold a `?:`, and it may pass an array argument
   (`f((xs))`). A group is not an operation for the bare-literal rule, so
   `const h: f64 = (0.5);` stands, while a group inside an operation holds
-  its literals to the rule, so `x * (3.5)` is refused.
+  its literals to the rule, so `x * (3.5)` is refused. A group of a
+  condition, `not (a < b or c < d)`, stands wherever a condition does.
+- **`and`, `or` and `not`**: Python's words for JavaScript's `&&`, `||` and
+  `!`, taken as kava-rust has them. They join conditions, never
+  values: `not` binds tighter than `and`, `and` tighter than `or`, and a
+  comparison tighter than all three. `and` and `or` short-circuit as in every
+  C-family language, so a right operand runs only when the left doesn't
+  decide. `not` negates a condition, so `not (nan < 1.0)` holds.
 - **`-x`**: JavaScript's unary minus, on i32, i64 and f64 and binding tighter
   than any operator. Negating an integer's least value traps, as `0 - x`
   would; an unsigned type has no negation.

@@ -1,0 +1,22 @@
+// not negates a condition, never its relation, so NaN stays unordered: not
+// (nan < 1.0) holds where nan >= 1.0 does not.
+const fzero: f64 = 0.0;
+const nan: f64 = fzero / fzero;
+const one: i64 = 1;
+const two: i64 = 2;
+if (not (nan < 1.0)) {
+  print_line(one);
+}
+if (nan >= 1.0) {
+  print_line(two);
+}
+if (not (nan == nan)) {
+  print_line(one);
+}
+if (not (nan != nan)) {
+  print_line(two);
+} else {
+  print_line(one);
+}
+const shown: i64 = not (nan < 1.0) and not (nan > 1.0) ? one : two;
+print_line(shown);

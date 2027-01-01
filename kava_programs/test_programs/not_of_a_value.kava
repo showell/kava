@@ -1,0 +1,5 @@
+// not negates a condition, and a sum is none; kava-rust's words.
+const count: i64 = 3;
+const limit: i64 = 5;
+const shown: i64 = not count + limit ? count : limit;
+print_line(shown);

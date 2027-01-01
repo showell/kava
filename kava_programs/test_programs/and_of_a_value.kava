@@ -1,0 +1,6 @@
+// and joins conditions, and a value is none; kava-rust's words.
+const a: i64 = 1;
+const b: i64 = 2;
+if (a and b < a) {
+  print_line(a);
+}

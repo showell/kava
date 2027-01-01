@@ -12,7 +12,7 @@ module Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can
     | Index_proved proof -> [ Indexes (Some_held (Proof.held proof)) ]
     | Index { held; index } -> Indexes (Some_held held) :: arithmetic index
     | Call { func = _; arguments } -> Changes_length :: List.concat_map argument arguments
-    | Chosen { condition; chosen; otherwise } -> comparison condition @ expr chosen @ expr otherwise
+    | Chosen { condition = tested; chosen; otherwise } -> condition tested @ expr chosen @ expr otherwise
 
   and argument = function
     | Scalar_argument { parameter = _; value } -> expr value
@@ -20,7 +20,7 @@ module Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can
 
   and array_expr : type k. k array_expr -> touch list = function
     | Held _ -> []
-    | Choose_held { condition; chosen; otherwise } -> comparison condition @ array_expr chosen @ array_expr otherwise
+    | Choose_held { condition = tested; chosen; otherwise } -> condition tested @ array_expr chosen @ array_expr otherwise
 
   and arithmetic : type k. k arithmetic -> touch list = function
     | Operand o -> operand o
@@ -28,9 +28,14 @@ module Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can
 
   and expr : type k. k expr -> touch list = function
     | Arithmetic s -> arithmetic s
-    | Choose { condition; chosen; otherwise } -> comparison condition @ expr chosen @ expr otherwise
+    | Choose { condition = tested; chosen; otherwise } -> condition tested @ expr chosen @ expr otherwise
 
   and comparison = function Compare (_, left, right) -> arithmetic left @ arithmetic right
+
+  and condition = function
+    | Compared compared -> comparison compared
+    | And (left, right) | Or (left, right) -> condition left @ condition right
+    | Not negated -> condition negated
 
   let rec step values = function
     | Print { ending = _; value } -> expr value
@@ -40,11 +45,11 @@ module Walk_block_to_list_the_arrays_it_indexes_and_learn_whether_any_length_can
     | Assign_proved { proof; value } -> Indexes (Some_held (Proof.held proof)) :: expr value
     | Push { held = _; value } -> expr value @ [ Changes_length ]
     | Expect { at = _; relation = _; actual; expected } -> arithmetic actual @ arithmetic expected
-    | If { condition; chosen; otherwise } ->
-        comparison condition @ List.concat_map (statement values) chosen @ List.concat_map (statement values) otherwise
+    | If { condition = tested; chosen; otherwise } ->
+        condition tested @ List.concat_map (statement values) chosen @ List.concat_map (statement values) otherwise
     | Run { func = _; arguments } -> List.concat_map argument arguments @ [ Changes_length ]
     | Return r -> List.concat_map expr (values r)
-    | Loop (While { condition; body }) -> comparison condition @ List.concat_map (looped values) body
+    | Loop (While { condition = tested; body }) -> condition tested @ List.concat_map (looped values) body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) ->
         arithmetic lo @ arithmetic hi @ List.concat_map (looped values) body
 
@@ -79,7 +84,7 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
     | Widened { argument; wider = _ } -> expr counter argument
     | Index { held; index } -> (if by_counter counter index then [ Some_held held ] else []) @ arithmetic counter index
     | Call { func = _; arguments } -> List.concat_map (argument counter) arguments
-    | Chosen { condition; chosen; otherwise } -> comparison counter condition @ expr counter chosen @ expr counter otherwise
+    | Chosen { condition = tested; chosen; otherwise } -> condition counter tested @ expr counter chosen @ expr counter otherwise
 
   and argument counter = function
     | Scalar_argument { parameter = _; value } -> expr counter value
@@ -88,8 +93,8 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
   and array_expr : type k. integer_valued Local.t -> k array_expr -> some_held list =
    fun counter -> function
     | Held _ -> []
-    | Choose_held { condition; chosen; otherwise } ->
-        comparison counter condition @ array_expr counter chosen @ array_expr counter otherwise
+    | Choose_held { condition = tested; chosen; otherwise } ->
+        condition counter tested @ array_expr counter chosen @ array_expr counter otherwise
 
   and arithmetic : type k. integer_valued Local.t -> k arithmetic -> some_held list =
    fun counter -> function
@@ -99,9 +104,14 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
   and expr : type k. integer_valued Local.t -> k expr -> some_held list =
    fun counter -> function
     | Arithmetic s -> arithmetic counter s
-    | Choose { condition; chosen; otherwise } -> comparison counter condition @ expr counter chosen @ expr counter otherwise
+    | Choose { condition = tested; chosen; otherwise } -> condition counter tested @ expr counter chosen @ expr counter otherwise
 
   and comparison counter = function Compare (_, left, right) -> arithmetic counter left @ arithmetic counter right
+
+  and condition counter = function
+    | Compared compared -> comparison counter compared
+    | And (left, right) | Or (left, right) -> condition counter left @ condition counter right
+    | Not negated -> condition counter negated
 
   let rec step counter = function
     | Print { ending = _; value } -> expr counter value
@@ -112,11 +122,11 @@ module Walk_loop_body_to_find_the_first_array_it_indexes_by_the_counter_without_
         (if by_counter counter index then [ Some_held held ] else []) @ arithmetic counter index @ expr counter value
     | Assign_proved { proof = _; value } -> expr counter value
     | Expect { at = _; relation = _; actual; expected } -> arithmetic counter actual @ arithmetic counter expected
-    | If { condition; chosen; otherwise } ->
-        comparison counter condition @ List.concat_map (statement counter) chosen @ List.concat_map (statement counter) otherwise
+    | If { condition = tested; chosen; otherwise } ->
+        condition counter tested @ List.concat_map (statement counter) chosen @ List.concat_map (statement counter) otherwise
     | Run { func = _; arguments } -> List.concat_map (argument counter) arguments
     | Return _ -> []
-    | Loop (While { condition; body }) -> comparison counter condition @ List.concat_map (looped counter) body
+    | Loop (While { condition = tested; body }) -> condition counter tested @ List.concat_map (looped counter) body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) ->
         arithmetic counter lo @ arithmetic counter hi @ List.concat_map (looped counter) body
 
@@ -157,8 +167,8 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
         | Some proof -> Index_proved proof
         | None -> Index { held; index = arithmetic counter guarded index })
     | Call { func; arguments } -> Call { func; arguments = List.map (argument counter guarded) arguments }
-    | Chosen { condition; chosen; otherwise } ->
-        Chosen { condition = comparison counter guarded condition; chosen = expr counter guarded chosen; otherwise = expr counter guarded otherwise }
+    | Chosen { condition = tested; chosen; otherwise } ->
+        Chosen { condition = condition counter guarded tested; chosen = expr counter guarded chosen; otherwise = expr counter guarded otherwise }
 
   and argument counter guarded = function
     | Scalar_argument { parameter; value } -> Scalar_argument { parameter; value = expr counter guarded value }
@@ -168,10 +178,10 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
    fun counter guarded chosen ->
     match chosen with
     | Held _ -> chosen
-    | Choose_held { condition; chosen; otherwise } ->
+    | Choose_held { condition = tested; chosen; otherwise } ->
         Choose_held
           {
-            condition = comparison counter guarded condition;
+            condition = condition counter guarded tested;
             chosen = array_expr counter guarded chosen;
             otherwise = array_expr counter guarded otherwise;
           }
@@ -184,16 +194,22 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
   and expr : type k. integer_valued Local.t -> some_held -> k expr -> k expr =
    fun counter guarded -> function
     | Arithmetic s -> Arithmetic (arithmetic counter guarded s)
-    | Choose { condition; chosen; otherwise } ->
+    | Choose { condition = tested; chosen; otherwise } ->
         Choose
           {
-            condition = comparison counter guarded condition;
+            condition = condition counter guarded tested;
             chosen = expr counter guarded chosen;
             otherwise = expr counter guarded otherwise;
           }
 
   and comparison counter guarded = function
     | Compare (relation, left, right) -> Compare (relation, arithmetic counter guarded left, arithmetic counter guarded right)
+
+  and condition counter guarded = function
+    | Compared compared -> Compared (comparison counter guarded compared)
+    | And (left, right) -> And (condition counter guarded left, condition counter guarded right)
+    | Or (left, right) -> Or (condition counter guarded left, condition counter guarded right)
+    | Not negated -> Not (condition counter guarded negated)
 
   let rec step counter guarded = function
     | Print { ending; value } -> Print { ending; value = expr counter guarded value }
@@ -214,17 +230,17 @@ module Walk_loop_body_to_prove_each_index_of_the_guarded_array_by_the_counter = 
     | Assign_proved { proof; value } -> Assign_proved { proof; value = expr counter guarded value }
     | Expect { at; relation; actual; expected } ->
         Expect { at; relation; actual = arithmetic counter guarded actual; expected = arithmetic counter guarded expected }
-    | If { condition; chosen; otherwise } ->
+    | If { condition = tested; chosen; otherwise } ->
         If
           {
-            condition = comparison counter guarded condition;
+            condition = condition counter guarded tested;
             chosen = List.map (statement counter guarded) chosen;
             otherwise = List.map (statement counter guarded) otherwise;
           }
     | Run { func; arguments } -> Run { func; arguments = List.map (argument counter guarded) arguments }
     | Return _ as r -> r
-    | Loop (While { condition; body }) ->
-        Loop (While { condition = comparison counter guarded condition; body = List.map (looped counter guarded) body })
+    | Loop (While { condition = tested; body }) ->
+        Loop (While { condition = condition counter guarded tested; body = List.map (looped counter guarded) body })
     | Loop (Range { counter = inner; limit; lo; hi; body; lengths; guard }) ->
         Loop
           (Range
@@ -324,7 +340,7 @@ module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
     | Widened { argument; wider = _ } -> expr found argument
     | Index { held = _; index } -> arithmetic found index
     | Call { func; arguments } -> List.fold_left (argument (Func.index func)) found arguments
-    | Chosen { condition; chosen; otherwise } -> expr (expr (comparison found condition) chosen) otherwise
+    | Chosen { condition = tested; chosen; otherwise } -> expr (expr (condition found tested) chosen) otherwise
 
   and argument callee found = function
     | Scalar_argument { parameter = _; value } -> expr found value
@@ -333,7 +349,7 @@ module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
   and array_expr : type k. int -> int -> reach list -> k array_expr -> reach list =
    fun callee slot found -> function
     | Held held -> Passes { callee; slot; held = Some_held held } :: found
-    | Choose_held { condition; chosen; otherwise } -> array_expr callee slot (array_expr callee slot (comparison found condition) chosen) otherwise
+    | Choose_held { condition = tested; chosen; otherwise } -> array_expr callee slot (array_expr callee slot (condition found tested) chosen) otherwise
 
   and arithmetic : type k. reach list -> k arithmetic -> reach list =
    fun found -> function Operand o -> operand found o | Binary (_, left, right) -> arithmetic (arithmetic found left) right
@@ -341,9 +357,14 @@ module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
   and expr : type k. reach list -> k expr -> reach list =
    fun found -> function
     | Arithmetic a -> arithmetic found a
-    | Choose { condition; chosen; otherwise } -> expr (expr (comparison found condition) chosen) otherwise
+    | Choose { condition = tested; chosen; otherwise } -> expr (expr (condition found tested) chosen) otherwise
 
   and comparison found (Compare (_, left, right)) = arithmetic (arithmetic found left) right
+
+  and condition found = function
+    | Compared compared -> comparison found compared
+    | And (left, right) | Or (left, right) -> condition (condition found left) right
+    | Not negated -> condition found negated
 
   let rec step values found = function
     | Print { ending = _; value } -> expr found value
@@ -353,10 +374,10 @@ module Walk_program_to_list_each_array_a_push_or_an_argument_reaches = struct
     | Assign_proved { proof = _; value } -> expr found value
     | Push { held; value } -> Pushes (Some_held held) :: expr found value
     | Expect { at = _; relation = _; actual; expected } -> arithmetic (arithmetic found actual) expected
-    | If { condition; chosen; otherwise } -> List.fold_left (statement values) (List.fold_left (statement values) (comparison found condition) chosen) otherwise
+    | If { condition = tested; chosen; otherwise } -> List.fold_left (statement values) (List.fold_left (statement values) (condition found tested) chosen) otherwise
     | Run { func; arguments } -> List.fold_left (argument (Func.index func)) found arguments
     | Return r -> List.fold_left expr found (values r)
-    | Loop (While { condition; body }) -> List.fold_left (looped values) (comparison found condition) body
+    | Loop (While { condition = tested; body }) -> List.fold_left (looped values) (condition found tested) body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) -> List.fold_left (looped values) (arithmetic (arithmetic found lo) hi) body
 
   and looped values found = function Bind_each (Store { local = _; init }) -> expr found init | Each s -> step values found s

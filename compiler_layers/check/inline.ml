@@ -14,7 +14,7 @@ module Walk_program_to_list_the_functions_called_by_main_and_by_each_function = 
     | Widened { argument; wider = _ } -> expr argument
     | Rounded_to_i64 { argument; rounding = _ } -> expr argument
     | Negate negated -> arithmetic negated
-    | Chosen { condition; chosen; otherwise } -> comparison condition @ expr chosen @ expr otherwise
+    | Chosen { condition = tested; chosen; otherwise } -> condition tested @ expr chosen @ expr otherwise
 
   and argument = function
     | Scalar_argument { parameter = _; value } -> expr value
@@ -22,7 +22,7 @@ module Walk_program_to_list_the_functions_called_by_main_and_by_each_function = 
 
   and array_expr : type k. k array_expr -> int list = function
     | Held _ -> []
-    | Choose_held { condition; chosen; otherwise } -> comparison condition @ array_expr chosen @ array_expr otherwise
+    | Choose_held { condition = tested; chosen; otherwise } -> condition tested @ array_expr chosen @ array_expr otherwise
 
   and arithmetic : type k. k arithmetic -> int list = function
     | Operand o -> operand o
@@ -30,9 +30,14 @@ module Walk_program_to_list_the_functions_called_by_main_and_by_each_function = 
 
   and expr : type k. k expr -> int list = function
     | Arithmetic s -> arithmetic s
-    | Choose { condition; chosen; otherwise } -> comparison condition @ expr chosen @ expr otherwise
+    | Choose { condition = tested; chosen; otherwise } -> condition tested @ expr chosen @ expr otherwise
 
   and comparison = function Compare (_, left, right) -> arithmetic left @ arithmetic right
+
+  and condition = function
+    | Compared compared -> comparison compared
+    | And (left, right) | Or (left, right) -> condition left @ condition right
+    | Not negated -> condition negated
 
   let rec step values = function
     | Print { ending = _; value } -> expr value
@@ -42,11 +47,11 @@ module Walk_program_to_list_the_functions_called_by_main_and_by_each_function = 
     | Assign_proved { proof = _; value } -> expr value
     | Push { held = _; value } -> expr value
     | Expect { at = _; relation = _; actual; expected } -> arithmetic actual @ arithmetic expected
-    | If { condition; chosen; otherwise } ->
-        comparison condition @ List.concat_map (statement values) chosen @ List.concat_map (statement values) otherwise
+    | If { condition = tested; chosen; otherwise } ->
+        condition tested @ List.concat_map (statement values) chosen @ List.concat_map (statement values) otherwise
     | Run { func; arguments } -> Func.index func :: List.concat_map argument arguments
     | Return r -> List.concat_map expr (values r)
-    | Loop (While { condition; body }) -> comparison condition @ List.concat_map (looped values) body
+    | Loop (While { condition = tested; body }) -> condition tested @ List.concat_map (looped values) body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) ->
         arithmetic lo @ arithmetic hi @ List.concat_map (looped values) body
 
@@ -97,7 +102,7 @@ module Walk_block_to_count_the_operations_it_does = struct
     | Widened { argument; wider = _ } -> 1 + expr argument
     | Rounded_to_i64 { argument; rounding = _ } -> 1 + expr argument
     | Negate negated -> 1 + arithmetic negated
-    | Chosen { condition; chosen; otherwise } -> comparison condition + expr chosen + expr otherwise
+    | Chosen { condition = tested; chosen; otherwise } -> condition tested + expr chosen + expr otherwise
 
   and argument = function
     | Scalar_argument { parameter = _; value } -> expr value
@@ -105,7 +110,7 @@ module Walk_block_to_count_the_operations_it_does = struct
 
   and array_expr : type k. k array_expr -> int = function
     | Held _ -> 0
-    | Choose_held { condition; chosen; otherwise } -> comparison condition + array_expr chosen + array_expr otherwise
+    | Choose_held { condition = tested; chosen; otherwise } -> condition tested + array_expr chosen + array_expr otherwise
 
   and arithmetic : type k. k arithmetic -> int = function
     | Operand o -> operand o
@@ -113,9 +118,14 @@ module Walk_block_to_count_the_operations_it_does = struct
 
   and expr : type k. k expr -> int = function
     | Arithmetic s -> arithmetic s
-    | Choose { condition; chosen; otherwise } -> comparison condition + expr chosen + expr otherwise
+    | Choose { condition = tested; chosen; otherwise } -> condition tested + expr chosen + expr otherwise
 
   and comparison = function Compare (_, left, right) -> 1 + arithmetic left + arithmetic right
+
+  and condition = function
+    | Compared compared -> comparison compared
+    | And (left, right) | Or (left, right) -> 1 + condition left + condition right
+    | Not negated -> 1 + condition negated
 
   let rec step : nothing step -> int = function
     | Print { ending = _; value } -> 1 + expr value
@@ -125,10 +135,10 @@ module Walk_block_to_count_the_operations_it_does = struct
     | Assign_proved { proof = _; value } -> 2 + expr value
     | Push { held = _; value } -> 1 + expr value
     | Expect { at = _; relation = _; actual; expected } -> 1 + arithmetic actual + arithmetic expected
-    | If { condition; chosen; otherwise } -> comparison condition + total statement chosen + total statement otherwise
+    | If { condition = tested; chosen; otherwise } -> condition tested + total statement chosen + total statement otherwise
     | Run { func = _; arguments } -> 1 + total argument arguments
     | Return _ -> .
-    | Loop (While { condition; body }) -> 1 + comparison condition + total looped body
+    | Loop (While { condition = tested; body }) -> 1 + condition tested + total looped body
     | Loop (Range { counter = _; limit = _; lo; hi; body; lengths = _; guard = _ }) -> 1 + arithmetic lo + arithmetic hi + total looped body
 
   and looped = function Bind_each (Store { local = _; init }) -> expr init | Each s -> step s
@@ -215,8 +225,8 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
     | Widened { argument; wider } -> Widened { argument = expr renaming argument; wider }
     | Rounded_to_i64 { argument; rounding } -> Rounded_to_i64 { argument = expr renaming argument; rounding }
     | Negate negated -> Negate (arithmetic renaming negated)
-    | Chosen { condition; chosen; otherwise } ->
-        Chosen { condition = comparison renaming condition; chosen = expr renaming chosen; otherwise = expr renaming otherwise }
+    | Chosen { condition = tested; chosen; otherwise } ->
+        Chosen { condition = condition renaming tested; chosen = expr renaming chosen; otherwise = expr renaming otherwise }
 
   and argument renaming = function
     | Scalar_argument { parameter; value } -> Scalar_argument { parameter; value = expr renaming value }
@@ -225,8 +235,8 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
   and array_expr : type k. renaming -> k array_expr -> k array_expr =
    fun renaming -> function
     | Held found -> Held (held renaming found)
-    | Choose_held { condition; chosen; otherwise } ->
-        Choose_held { condition = comparison renaming condition; chosen = array_expr renaming chosen; otherwise = array_expr renaming otherwise }
+    | Choose_held { condition = tested; chosen; otherwise } ->
+        Choose_held { condition = condition renaming tested; chosen = array_expr renaming chosen; otherwise = array_expr renaming otherwise }
 
   and arithmetic : type k. renaming -> k arithmetic -> k arithmetic =
    fun renaming -> function
@@ -236,11 +246,17 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
   and expr : type k. renaming -> k expr -> k expr =
    fun renaming -> function
     | Arithmetic s -> Arithmetic (arithmetic renaming s)
-    | Choose { condition; chosen; otherwise } ->
-        Choose { condition = comparison renaming condition; chosen = expr renaming chosen; otherwise = expr renaming otherwise }
+    | Choose { condition = tested; chosen; otherwise } ->
+        Choose { condition = condition renaming tested; chosen = expr renaming chosen; otherwise = expr renaming otherwise }
 
   and comparison renaming = function
     | Compare (relation, left, right) -> Compare (relation, arithmetic renaming left, arithmetic renaming right)
+
+  and condition renaming = function
+    | Compared compared -> Compared (comparison renaming compared)
+    | And (left, right) -> And (condition renaming left, condition renaming right)
+    | Or (left, right) -> Or (condition renaming left, condition renaming right)
+    | Not negated -> Not (condition renaming negated)
 
   let stored renaming = function Store { local; init } -> Store { local = renamed_local renaming local; init = expr renaming init }
 
@@ -253,11 +269,11 @@ module Walk_callee_body_to_renumber_its_locals_into_the_callers_frame_and_swap_i
     | Assign_proved { proof = found; value } -> Assign_proved { proof = proof renaming found; value = expr renaming value }
     | Push { held = found; value } -> Push { held = held renaming found; value = expr renaming value }
     | Expect { at; relation; actual; expected } -> Expect { at; relation; actual = arithmetic renaming actual; expected = arithmetic renaming expected }
-    | If { condition; chosen; otherwise } ->
-        If { condition = comparison renaming condition; chosen = List.map (statement renaming) chosen; otherwise = List.map (statement renaming) otherwise }
+    | If { condition = tested; chosen; otherwise } ->
+        If { condition = condition renaming tested; chosen = List.map (statement renaming) chosen; otherwise = List.map (statement renaming) otherwise }
     | Run { func; arguments } -> Run { func; arguments = List.map (argument renaming) arguments }
     | Return _ -> .
-    | Loop (While { condition; body }) -> Loop (While { condition = comparison renaming condition; body = List.map (looped renaming) body })
+    | Loop (While { condition = tested; body }) -> Loop (While { condition = condition renaming tested; body = List.map (looped renaming) body })
     | Loop (Range { counter; limit; lo; hi; body; lengths = _; guard = _ }) ->
         let counter = renamed_local renaming counter and lo = arithmetic renaming lo and hi = arithmetic renaming hi in
         Loop
@@ -369,6 +385,11 @@ module Walk_statement_to_find_the_call_it_does_first = struct
              [ (fun () -> found_map (fun left -> Compare (relation, left, right)) (arithmetic inlining left));
                (fun () -> found_map (fun right -> Compare (relation, left, right)) (arithmetic inlining right)) ])
 
+  and condition inlining = function
+    | Compared compared -> found_map (fun compared -> Compared compared) (comparison inlining compared)
+    | Not negated -> found_map (fun negated -> Not negated) (condition inlining negated)
+    | And _ | Or _ -> Blocked
+
   let step inlining : nothing step -> nothing step found = function
     | Print { ending; value } -> found_map (fun value -> Print { ending; value }) (expr inlining value)
     | Draw_line { x1; y1; x2; y2 } ->
@@ -388,7 +409,7 @@ module Walk_statement_to_find_the_call_it_does_first = struct
         first_found
           [ (fun () -> found_map (fun actual -> Expect { at; relation; actual; expected }) (arithmetic inlining actual));
             (fun () -> found_map (fun expected -> Expect { at; relation; actual; expected }) (arithmetic inlining expected)) ]
-    | If { condition; chosen; otherwise } -> found_map (fun condition -> If { condition; chosen; otherwise }) (comparison inlining condition)
+    | If { condition = tested; chosen; otherwise } -> found_map (fun tested -> If { condition = tested; chosen; otherwise }) (condition inlining tested)
     | Run { func; arguments } -> (
         match (callee_of inlining func, held_arguments arguments) with
         | Some callee, Some arrays -> Runs { callee; arguments; arrays }
@@ -553,8 +574,8 @@ module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = str
     | Widened { argument; wider } -> Widened { argument = expr literals argument; wider }
     | Rounded_to_i64 { argument; rounding } -> Rounded_to_i64 { argument = expr literals argument; rounding }
     | Negate negated -> Negate (arithmetic literals negated)
-    | Chosen { condition; chosen; otherwise } ->
-        Chosen { condition = comparison literals condition; chosen = expr literals chosen; otherwise = expr literals otherwise }
+    | Chosen { condition = tested; chosen; otherwise } ->
+        Chosen { condition = condition literals tested; chosen = expr literals chosen; otherwise = expr literals otherwise }
 
   and argument literals = function
     | Scalar_argument { parameter; value } -> Scalar_argument { parameter; value = expr literals value }
@@ -563,8 +584,8 @@ module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = str
   and array_expr : type k. literal list -> k array_expr -> k array_expr =
    fun literals -> function
     | Held _ as held -> held
-    | Choose_held { condition; chosen; otherwise } ->
-        Choose_held { condition = comparison literals condition; chosen = array_expr literals chosen; otherwise = array_expr literals otherwise }
+    | Choose_held { condition = tested; chosen; otherwise } ->
+        Choose_held { condition = condition literals tested; chosen = array_expr literals chosen; otherwise = array_expr literals otherwise }
 
   and arithmetic : type k. literal list -> k arithmetic -> k arithmetic =
    fun literals -> function
@@ -574,10 +595,16 @@ module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = str
   and expr : type k. literal list -> k expr -> k expr =
    fun literals -> function
     | Arithmetic a -> Arithmetic (arithmetic literals a)
-    | Choose { condition; chosen; otherwise } ->
-        Choose { condition = comparison literals condition; chosen = expr literals chosen; otherwise = expr literals otherwise }
+    | Choose { condition = tested; chosen; otherwise } ->
+        Choose { condition = condition literals tested; chosen = expr literals chosen; otherwise = expr literals otherwise }
 
   and comparison literals = function Compare (relation, left, right) -> Compare (relation, arithmetic literals left, arithmetic literals right)
+
+  and condition literals = function
+    | Compared compared -> Compared (comparison literals compared)
+    | And (left, right) -> And (condition literals left, condition literals right)
+    | Or (left, right) -> Or (condition literals left, condition literals right)
+    | Not negated -> Not (condition literals negated)
 
   let stored literals = function Store { local; init } -> Store { local; init = expr literals init }
 
@@ -590,16 +617,16 @@ module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = str
     | Assign_proved { proof; value } -> Assign_proved { proof; value = expr literals value }
     | Push { held; value } -> Push { held; value = expr literals value }
     | Expect { at; relation; actual; expected } -> Expect { at; relation; actual = arithmetic literals actual; expected = arithmetic literals expected }
-    | If { condition; chosen; otherwise } ->
+    | If { condition = tested; chosen; otherwise } ->
         If
           {
-            condition = comparison literals condition;
+            condition = condition literals tested;
             chosen = List.map (statement literals returned) chosen;
             otherwise = List.map (statement literals returned) otherwise;
           }
     | Run { func; arguments } -> Run { func; arguments = List.map (argument literals) arguments }
     | Return r -> Return (returned r)
-    | Loop (While { condition; body }) -> Loop (While { condition = comparison literals condition; body = List.map (looped literals returned) body })
+    | Loop (While { condition = tested; body }) -> Loop (While { condition = condition literals tested; body = List.map (looped literals returned) body })
     | Loop (Range { counter; limit; lo; hi; body; lengths; guard }) ->
         Loop (Range { counter; limit; lo = arithmetic literals lo; hi = arithmetic literals hi; body = List.map (looped literals returned) body; lengths; guard })
 
@@ -618,8 +645,8 @@ module Walk_program_to_read_each_global_bound_to_a_literal_as_that_literal = str
     let earlier = List.map (statement literals (expr literals)) earlier in
     match last with
     | Ends_with_return value -> { earlier; last = Ends_with_return (expr literals value) }
-    | Ends_with_if { condition; chosen; otherwise } ->
-        { earlier; last = Ends_with_if { condition = comparison literals condition; chosen = mapped_block literals chosen; otherwise = mapped_block literals otherwise } }
+    | Ends_with_if { condition = tested; chosen; otherwise } ->
+        { earlier; last = Ends_with_if { condition = condition literals tested; chosen = mapped_block literals chosen; otherwise = mapped_block literals otherwise } }
 
   let func literals = function
     | Valued { id; body = Valued_returns_anywhere block } -> Valued { id; body = Valued_returns_anywhere (mapped_block literals block) }

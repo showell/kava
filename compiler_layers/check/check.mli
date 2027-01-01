@@ -88,20 +88,21 @@ type _ operand =
   | Widened : { argument : integer_valued expr; wider : integer } -> integer_valued operand
   | Rounded_to_i64 : { argument : f64_valued expr; rounding : rounding } -> integer_valued operand
   | Negate : 'k arithmetic -> 'k operand
-  | Chosen : { condition : comparison; chosen : 'k expr; otherwise : 'k expr } -> 'k operand
+  | Chosen : { condition : condition; chosen : 'k expr; otherwise : 'k expr } -> 'k operand
 and argument =
   | Scalar_argument : { parameter : 'k Local.t; value : 'k expr } -> argument
   | Array_argument : { parameter : 'k Array_local.t; array : 'k array_expr } -> argument
 and _ array_expr =
   | Held : 'k held -> 'k array_expr
-  | Choose_held : { condition : comparison; chosen : 'k array_expr; otherwise : 'k array_expr } -> 'k array_expr
+  | Choose_held : { condition : condition; chosen : 'k array_expr; otherwise : 'k array_expr } -> 'k array_expr
 and _ arithmetic =
   | Operand : 'k operand -> 'k arithmetic
   | Binary : 'k operator * 'k arithmetic * 'k arithmetic -> 'k arithmetic
 and _ expr =
   | Arithmetic : 'k arithmetic -> 'k expr
-  | Choose : { condition : comparison; chosen : 'k expr; otherwise : 'k expr } -> 'k expr
+  | Choose : { condition : condition; chosen : 'k expr; otherwise : 'k expr } -> 'k expr
 and comparison = Compare : relation * 'k arithmetic * 'k arithmetic -> comparison
+and condition = Compared of comparison | And of condition * condition | Or of condition * condition | Not of condition
 
 type store = Store : { local : 'k Local.t; init : 'k expr } -> store
 type body_lengths = Some_length_may_change | Every_length_fixed of some_held list
@@ -116,13 +117,13 @@ type 'returns step =
   | Assign_proved : { proof : 'k Proof.t; value : 'k expr } -> 'returns step
   | Push : { held : 'k held; value : 'k expr } -> 'returns step
   | Expect : { at : position; relation : relation; actual : 'k arithmetic; expected : 'k arithmetic } -> 'returns step
-  | If : { condition : comparison; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns step
+  | If : { condition : condition; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns step
   | Run : { func : unit Func.t; arguments : argument list } -> 'returns step
   | Return : 'returns -> 'returns step
   | Loop : 'returns loop -> 'returns step
 and 'returns looped = Bind_each of store | Each of 'returns step
 and 'returns loop =
-  | While of { condition : comparison; body : 'returns looped list }
+  | While of { condition : condition; body : 'returns looped list }
   | Range of {
       counter : integer_valued Local.t;
       limit : integer_valued Local.t;
@@ -138,7 +139,7 @@ type counter_step = { counter : integer_valued Local.t; next : integer_valued ex
 type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : 'returns looped list; step : counter_step option }
 
 type 'r returning_block = { earlier : 'r statement list; last : 'r block_end }
-and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : comparison; chosen : 'r returning_block; otherwise : 'r returning_block }
+and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : condition; chosen : 'r returning_block; otherwise : 'r returning_block }
 
 type 'k valued_body =
   | Valued_returns_anywhere of 'k expr returning_block

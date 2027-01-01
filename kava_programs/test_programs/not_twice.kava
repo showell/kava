@@ -1,0 +1,6 @@
+// not not x says x; kava-rust's words.
+const a: i64 = 1;
+const b: i64 = 2;
+if (not not a < b) {
+  print_line(a);
+}

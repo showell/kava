@@ -1,0 +1,6 @@
+// A grouped condition is no operand, so no operator takes it; kava-rust's words.
+const a: i64 = 1;
+const b: i64 = 2;
+if ((a < b) + 1 > 0) {
+  print_line(a);
+}

@@ -141,17 +141,6 @@ let f64_jump s relation l r target =
   | Vocabulary.Equal -> puts s [ Ucomisd (l, r); Jump_equality (Ordered_equal, target) ]
   | Vocabulary.Not_equal -> puts s [ Ucomisd (l, r); Jump_equality (Unordered_or_unequal, target) ]
 
-let unless s (Lower.Compare (relation, left, right)) target =
-  match Lower.Value.scalar left with
-  | Vocabulary.Integer_scalar integer ->
-      compared s left right;
-      put s (Jump (holding integer (negated relation), target))
-  | Vocabulary.F64_scalar ->
-      let j = label s in
-      f64_jump s relation (float s left) (float s right) (Held_true j);
-      put s (Jump (Always, target));
-      mark s (Held_true j)
-
 type integer_code = In_place of (virtual_register -> selected list) | Through_rax of selected_step list
 
 let narrowed integer on =
@@ -298,13 +287,14 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
   | Lower.Choose { condition; chosen; otherwise } -> (
       let into = held_in s defined in
       match (into, condition, Lower.constant_given chosen, Lower.constant_given otherwise) with
-      | In_integer t, Lower.Compare (relation, left, right), Some chosen_bits, Some otherwise_bits -> (
+      | In_integer t, Lower.Compared (Lower.Compare (relation, left, right)), Some chosen_bits, Some otherwise_bits -> (
           match Lower.Value.scalar left with
           | Vocabulary.Integer_scalar integer ->
               compared s left right;
               puts s [ Mov_imm (t, otherwise_bits); Mov_imm (rdx, chosen_bits); Cmov (holding integer relation, t, rdx) ]
           | Vocabulary.F64_scalar -> branches s into condition chosen otherwise)
-      | (In_integer _ | In_float _), Lower.Compare _, (Some _ | None), (Some _ | None) -> branches s into condition chosen otherwise)
+      | (In_integer _ | In_float _), (Lower.Compared (Lower.Compare _) | Lower.And _ | Lower.Or _ | Lower.Not _), (Some _ | None), (Some _ | None) ->
+          branches s into condition chosen otherwise)
   | Lower.Global_header global -> put s (Lea_array (header s defined, Lower.Array_global.index global))
   | Lower.Choose_header { condition; chosen; otherwise } ->
       let t = header s defined in
@@ -334,7 +324,7 @@ and define : type t. selection -> t -> t Lower.operation -> unit =
       loaded s t (Lower.Bounded.index index);
       put s (Add_imm (t, imm (Lower.Small.int by)))
 
-and branches : type k. selection -> k held_in -> Lower.comparison -> k Lower.Value.t Lower.giving -> k Lower.Value.t Lower.giving -> unit =
+and branches : type k. selection -> k held_in -> Lower.condition -> k Lower.Value.t Lower.giving -> k Lower.Value.t Lower.giving -> unit =
  fun s into condition chosen otherwise ->
   let k = label s in
   unless s condition (Otherwise k);
@@ -345,6 +335,50 @@ and branches : type k. selection -> k held_in -> Lower.comparison -> k Lower.Val
   List.iter (definition s) otherwise.computed;
   moved_from s into otherwise.gives;
   mark s (Joined k)
+
+and unless s condition target =
+  match condition with
+  | Lower.Compared (Lower.Compare (relation, left, right)) -> (
+      match Lower.Value.scalar left with
+      | Vocabulary.Integer_scalar integer ->
+          compared s left right;
+          put s (Jump (holding integer (negated relation), target))
+      | Vocabulary.F64_scalar ->
+          let j = label s in
+          f64_jump s relation (float s left) (float s right) (Held_true j);
+          put s (Jump (Always, target));
+          mark s (Held_true j))
+  | Lower.And (left, right) ->
+      unless s left target;
+      List.iter (definition s) right.Lower.computed;
+      unless s right.Lower.gives target
+  | Lower.Or (left, right) ->
+      let j = label s in
+      jumps_if s left (Held_true j);
+      List.iter (definition s) right.Lower.computed;
+      unless s right.Lower.gives target;
+      mark s (Held_true j)
+  | Lower.Not negated -> jumps_if s negated target
+
+and jumps_if s condition target =
+  match condition with
+  | Lower.Compared (Lower.Compare (relation, left, right)) -> (
+      match Lower.Value.scalar left with
+      | Vocabulary.Integer_scalar integer ->
+          compared s left right;
+          put s (Jump (holding integer relation, target))
+      | Vocabulary.F64_scalar -> f64_jump s relation (float s left) (float s right) target)
+  | Lower.And (left, right) ->
+      let j = label s in
+      unless s left (Held_false j);
+      List.iter (definition s) right.Lower.computed;
+      jumps_if s right.Lower.gives target;
+      mark s (Held_false j)
+  | Lower.Or (left, right) ->
+      jumps_if s left target;
+      List.iter (definition s) right.Lower.computed;
+      jumps_if s right.Lower.gives target
+  | Lower.Not negated -> unless s negated target
 
 and invoke s index arguments =
   List.iter

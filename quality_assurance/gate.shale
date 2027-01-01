@@ -105,10 +105,11 @@
 --    ('\NNN'), names the opcode of each byte. An opcode in a branch no run
 --    takes counts as held: the check is of the code each program lowers to,
 --    not a trace of its run.
--- 5. Every Lower operation and statement is in some test program's lowered
---    code: `kava operations` lowers each test program as wasm and as x86 do
---    and prints each constructor it holds, by lower.ml's operation_name and
---    statement_name, which the check holds to the constructors' own names.
+-- 5. Every Lower operation, statement, valued end and condition is in some
+--    test program's lowered code: `kava operations` lowers each test program
+--    as wasm and as x86 do and prints each constructor it holds, by lower.ml's
+--    operation_name, statement_name, valued_end_name and condition_name,
+--    which the check holds to the constructors' own names.
 --    Benchmarks don't count (Steve 12-29): each constructor needs a test
 --    stating the rule it rests on. Held in the code, as in 4, not a trace.
 

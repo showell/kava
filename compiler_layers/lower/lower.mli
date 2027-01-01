@@ -73,9 +73,9 @@ type _ operation =
   | To_f64 : integer_valued Value.t -> f64_valued Value.t operation
   | Widened : { argument : integer_valued Value.t; wider : integer } -> integer_valued Value.t operation
   | Rounded_to_i64 : { argument : f64_valued Value.t; rounding : rounding } -> integer_valued Value.t operation
-  | Choose : { condition : comparison; chosen : 'k Value.t giving; otherwise : 'k Value.t giving } -> 'k Value.t operation
+  | Choose : { condition : condition; chosen : 'k Value.t giving; otherwise : 'k Value.t giving } -> 'k Value.t operation
   | Global_header : 'k Array_global.t -> 'k Header.t operation
-  | Choose_header : { condition : comparison; chosen : 'k Header.t giving; otherwise : 'k Header.t giving } -> 'k Header.t operation
+  | Choose_header : { condition : condition; chosen : 'k Header.t giving; otherwise : 'k Header.t giving } -> 'k Header.t operation
   | Length : 'k Header.t -> integer_valued Value.t operation
   | Elements_pointer : 'k Header.t -> 'k Elements.t operation
   | Fixed_elements : 'k Array_global.t -> 'k Elements.t operation
@@ -87,6 +87,7 @@ type _ operation =
 and 't giving = { computed : definition list; gives : 't }
 and definition = Define : 't * 't operation -> definition
 and argument = Scalar_argument : 'k Value.t -> argument | Array_argument : 'k Header.t -> argument
+and condition = Compared of comparison | And of condition * condition giving | Or of condition * condition giving | Not of condition
 
 type 'returns statement =
   | Compute : definition -> 'returns statement
@@ -97,8 +98,8 @@ type 'returns statement =
   | Draw_line : { x1 : f64_valued Value.t; y1 : f64_valued Value.t; x2 : f64_valued Value.t; y2 : f64_valued Value.t } -> 'returns statement
   | Expect : { at : position; relation : relation; actual : 'k Value.t; expected : 'k Value.t } -> 'returns statement
   | Run : { func : unit Func.t; arguments : argument list } -> 'returns statement
-  | If : { condition : comparison; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns statement
-  | While : { computed : definition list; condition : comparison; body : 'returns statement list } -> 'returns statement
+  | If : { condition : condition; chosen : 'returns statement list; otherwise : 'returns statement list } -> 'returns statement
+  | While : { computed : definition list; condition : condition; body : 'returns statement list } -> 'returns statement
   | Range : {
       counter : integer_valued Value.t;
       lo : integer_valued Value.t;
@@ -112,7 +113,7 @@ type 'returns statement =
 type parameter = Scalar_parameter : 'k Value.t -> parameter | Array_parameter : 'k Header.t -> parameter
 
 type 'k valued_body = { earlier : 'k Value.t statement list; last : 'k valued_end }
-and 'k valued_end = Ends_with_return of 'k Value.t | Ends_with_if of { condition : comparison; chosen : 'k valued_body; otherwise : 'k valued_body }
+and 'k valued_end = Ends_with_return of 'k Value.t | Ends_with_if of { condition : condition; chosen : 'k valued_body; otherwise : 'k valued_body }
 
 type func =
   | Valued : { id : 'k scalar Func.t; parameters : parameter list; body : 'k valued_body } -> func

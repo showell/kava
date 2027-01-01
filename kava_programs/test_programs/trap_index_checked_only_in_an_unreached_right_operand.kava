@@ -1,0 +1,9 @@
+// An index checked in a right operand that never runs proves nothing after the
+// condition: the same index is checked again there, and traps.
+const xs: i64[] = [1, 2];
+const far: i64 = 5;
+const none: i64 = 0;
+if (far < none and xs[far] > 0) {
+  print_line(none);
+}
+print_line(xs[far]);

@@ -345,7 +345,7 @@ end
 none_missing(missing_opcodes, "opcodes no program's VM code holds")
 ok("every VM opcode in some program's VM code")
 
--- 5. Every Lower operation, statement and valued end in some test program's lowered code
+-- 5. Every Lower operation, statement, valued end and condition in some test program's lowered code
 -- (Steve 12-29: only test programs count, so each one has a test stating
 -- the rule it rests on, and no benchmark stands in for it).
 const TESTS = arg("tests", "")
@@ -354,6 +354,7 @@ local lower_file = ocaml_file("compiler_layers/lower/lower.ml")
 local lower_names = lower_constructors(lower_file, "operation", "operation_name")
 for c in lower_constructors(lower_file, "statement", "statement_name") do push(lower_names, c) end
 for c in lower_constructors(lower_file, "valued_end", "valued_end_name") do push(lower_names, c) end
+for c in lower_constructors(lower_file, "condition", "condition_name") do push(lower_names, c) end
 local operations_argv = {"_build/default/command_line_tools/kava.exe", "operations"}
 for p in split(TESTS, ",") do push(operations_argv, p) end
 local operations = run(operations_argv, {timeout_ms = 120000, whole = 4000, want = "cases_exercised: the kava compiler the build just made, listing the Lower constructors the test programs lower to"})
@@ -365,4 +366,4 @@ for c in lower_names do
   if not has_key(held_lower, c) then push(missing_lower, "compiler_layers/lower/lower.ml: " .. c) end
 end
 none_missing(missing_lower, "Lower constructors no test program's lowered code holds")
-ok("every Lower operation, statement and valued end in some test program's lowered code")
+ok("every Lower operation, statement, valued end and condition in some test program's lowered code")

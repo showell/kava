@@ -1,0 +1,45 @@
+// A right operand of and or or runs only when the left doesn't decide: its
+// division, its call and its index never run once the left has decided, and
+// a ?: or a while reads its condition the same way; not runs its operand once.
+const log: i64[] = [];
+function noted(n: i64): i64 {
+  log.push(n);
+  return n;
+}
+function found_at(xs: i64[], target: i64): i64 {
+  let i: i64 = 0;
+  while (i < xs.length and xs[i] != target) {
+    i = i + 1;
+  }
+  return i;
+}
+const zero: i64 = 0;
+const one: i64 = 1;
+const ten: i64 = 10;
+const sixteen: i64 = 16;
+const ninety: i64 = 90;
+const items: i64[] = [4, 8, 15, 16, 23, 42];
+if (zero != 0 and ten / zero > 1) {
+  print_line(zero);
+}
+if (zero == 0 or ten / zero > 1) {
+  print_line(one);
+}
+if (zero == 1 and noted(ten) == ten) {
+  print_line(zero);
+}
+if (one == 1 or noted(sixteen) == sixteen) {
+  print_line(one);
+}
+if (one == 1 and noted(ninety) == ninety) {
+  print_line(ninety);
+}
+if (not (noted(one) == zero)) {
+  print_line(log.length);
+}
+const picked: i64 = zero != 0 and ten / zero > 1 ? zero : ten;
+print_line(picked);
+print_line(log.length);
+print_line(log[0]);
+print_line(found_at(items, sixteen));
+print_line(found_at(items, ninety));

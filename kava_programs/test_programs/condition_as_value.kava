@@ -1,0 +1,5 @@
+// A condition is no value, so it stands only in an if, a while or before a
+// ?:; kava-rust's words.
+const a: i64 = 1;
+const b: i64 = 2;
+print_line(a < b and b > a);

@@ -609,8 +609,8 @@ and define : type t. frame -> t -> t Lower.operation -> instr list =
       @ rounded @ f64 0xC3E0000000000000L @ [ F64_ge ]
       @ rounded @ f64 0x43E0000000000000L @ [ F64_lt; I32_and; I32_eqz; Trap_if Vocabulary.No_i64 ]
       @ rounded @ [ I64_trunc_f64_s; Local_set t ]
-  | Lower.Choose { condition; chosen; otherwise } -> (
-      let tested = comparison f condition in
+  | Lower.Choose { condition = found; chosen; otherwise } -> (
+      let tested = condition f found in
       match (Lower.constant_given chosen, Lower.constant_given otherwise) with
       | Some chosen_bits, Some otherwise_bits -> [ I64_const chosen_bits; I64_const otherwise_bits ] @ tested @ [ Select; into f defined ]
       | None, (Some _ | None) | Some _, None ->
@@ -622,8 +622,8 @@ and define : type t. frame -> t -> t Lower.operation -> instr list =
   | Lower.Global_header global ->
       alias f (Lower.Header.index defined) (Array_at (Lower.Array_global.index global));
       []
-  | Lower.Choose_header { condition; chosen; otherwise } ->
-      let tested = comparison f condition in
+  | Lower.Choose_header { condition = found; chosen; otherwise } ->
+      let tested = condition f found in
       let t = local f I64 in
       let chosen_code = given f (fun g -> header f g) chosen t in
       let otherwise_code = given f (fun g -> header f g) otherwise t in
@@ -647,6 +647,22 @@ and given : type g. frame -> (g -> instr) -> g Lower.giving -> int -> instr list
  fun f gives { Lower.computed; gives = g } t ->
   let code = List.concat_map (definition f) computed in
   code @ [ gives g; Local_set t ]
+
+and condition f = function
+  | Lower.Compared compared -> comparison f compared
+  | Lower.And (left, right) ->
+      let tested = condition f left in
+      let then_tested = right_operand f right in
+      tested @ [ If_i32 (then_tested, [ I32_const 0l ]) ]
+  | Lower.Or (left, right) ->
+      let tested = condition f left in
+      let else_tested = right_operand f right in
+      tested @ [ If_i32 ([ I32_const 1l ], else_tested) ]
+  | Lower.Not negated -> condition f negated @ [ I32_eqz ]
+
+and right_operand f { Lower.computed; gives } =
+  let code = List.concat_map (definition f) computed in
+  code @ condition f gives
 
 let rec statement : type r. frame -> (frame -> r -> instr list) -> r Lower.statement -> instr list =
  fun f returned found ->
@@ -678,14 +694,14 @@ let rec statement : type r. frame -> (frame -> r -> instr list) -> r Lower.state
   | Lower.Run { func; arguments } ->
       let pushed = List.map (argument f) arguments in
       pushed @ [ Call (Kava (Lower.Func.index func)) ]
-  | Lower.If { condition; chosen; otherwise } ->
-      let tested = comparison f condition in
+  | Lower.If { condition = found; chosen; otherwise } ->
+      let tested = condition f found in
       let chosen_code = statements chosen in
       let otherwise_code = statements otherwise in
       tested @ [ If (chosen_code, otherwise_code) ]
-  | Lower.While { computed; condition; body } ->
+  | Lower.While { computed; condition = found; body } ->
       let code = List.concat_map (definition f) computed in
-      let tested = comparison f condition in
+      let tested = condition f found in
       let body_code = statements body in
       [ Loop (code @ tested @ [ when_true (body_code @ [ Br 1 ]) ]) ]
   | Lower.Range { counter; lo; hi; proved; body } -> (
@@ -717,8 +733,8 @@ let rec valued_code : type k. frame -> k Lower.valued_body -> instr list =
   let code = List.concat_map (statement f returned_value) earlier in
   match last with
   | Lower.Ends_with_return v -> code @ [ value f v ]
-  | Lower.Ends_with_if { condition; chosen; otherwise } ->
-      let tested = comparison f condition in
+  | Lower.Ends_with_if { condition = found; chosen; otherwise } ->
+      let tested = condition f found in
       let chosen_code = valued_code f chosen in
       let otherwise_code = valued_code f otherwise in
       code @ tested @ [ If_i64 (chosen_code, otherwise_code) ]

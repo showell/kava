@@ -1,0 +1,6 @@
+// A ?: gives a value, and an if tests a condition; kava-rust's words.
+const a: i64 = 1;
+const b: i64 = 2;
+if (a < b ? a : b) {
+  print_line(a);
+}

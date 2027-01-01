@@ -1,6 +1,8 @@
 type operation = Add of Vocabulary.some_scalar | Subtract of Vocabulary.some_scalar | Multiply of Vocabulary.some_scalar | Divide of Vocabulary.some_scalar | Remainder of Vocabulary.integer
 
-type test = { number : Vocabulary.some_scalar; relation : Vocabulary.relation; left : number; right : number }
+type comparison = { number : Vocabulary.some_scalar; relation : Vocabulary.relation; left : number; right : number }
+
+and test = Compared of comparison | And of test * test | Or of test * test | Not of test
 
 and number =
   | Constant of Int64.t
@@ -162,6 +164,12 @@ let lower ({ Check.functions; main } as checked) : code =
     | Check.Choose { condition; chosen; otherwise } -> Chosen { test = test condition; chosen = expr chosen; otherwise = expr otherwise }
   
   and test = function
+    | Check.Compared compared -> Compared (comparison compared)
+    | Check.And (left, right) -> And (test left, test right)
+    | Check.Or (left, right) -> Or (test left, test right)
+    | Check.Not negated -> Not (test negated)
+
+  and comparison = function
     | Check.Compare (relation, left, right) -> { number = Vocabulary.Some_scalar (Check.arithmetic_scalar left); relation; left = arithmetic left; right = arithmetic right }
    in
 
@@ -190,11 +198,11 @@ let lower ({ Check.functions; main } as checked) : code =
     | Check.Bind_each found -> [ initialized found ]
     | Check.Each s -> step base enclosing returning s
   
-  and while_loop base enclosing returning checks condition body stepped =
-    [ While { checks; test = test condition; body = List.concat_map (looped base enclosing returning) body @ stepped } ]
+  and while_loop base enclosing returning checks tested body stepped =
+    [ While { checks; test = tested; body = List.concat_map (looped base enclosing returning) body @ stepped } ]
   
   and loop base enclosing returning = function
-    | Check.While { condition; body } -> while_loop base enclosing returning [] condition body []
+    | Check.While { condition; body } -> while_loop base enclosing returning [] (test condition) body []
     | Check.Range { counter; limit; lo; hi; body; lengths; guard = _ } ->
         let recording, fixed =
           match lengths with
@@ -207,7 +215,7 @@ let lower ({ Check.functions; main } as checked) : code =
         let range body = Check.range_loop ~counter ~limit ~lo ~hi body in
         let lowered { Check.set_counter = _; set_limit = _; condition; body; step } =
           let stepped = match step with Some { Check.counter; next } -> [ store counter next ] | None -> [] in
-          while_loop base fixed returning checks condition body stepped
+          while_loop base fixed returning checks (Compared (comparison condition)) body stepped
         in
         let checked = range body in
         [ initialized checked.Check.set_counter; initialized checked.Check.set_limit ] @ recorded @ lowered checked
@@ -296,6 +304,9 @@ type opcode =
   | Op_return
   | Op_returns
   | Op_branches
+  | Op_and
+  | Op_or
+  | Op_not
 
 let opcode_byte = function
   | Op_constant -> '\001'
@@ -332,6 +343,9 @@ let opcode_byte = function
   | Op_return -> '\032'
   | Op_returns -> '\033'
   | Op_branches -> '\034'
+  | Op_and -> '\035'
+  | Op_or -> '\036'
+  | Op_not -> '\037'
 
 let opcode_after = function
   | Op_constant -> Some Op_load
@@ -367,7 +381,10 @@ let opcode_after = function
   | Op_while -> Some Op_return
   | Op_return -> Some Op_returns
   | Op_returns -> Some Op_branches
-  | Op_branches -> None
+  | Op_branches -> Some Op_and
+  | Op_and -> Some Op_or
+  | Op_or -> Some Op_not
+  | Op_not -> None
 
 let opcodes = Vocabulary.listed opcode_after Op_constant
 let byte_opcode byte = List.find_opt (fun o -> opcode_byte o = byte) opcodes
@@ -449,11 +466,23 @@ and encode_array bytes = function
 
 and encode_argument bytes = function Number_argument value -> encode_number bytes value | Array_argument array -> encode_array bytes array
 
-and encode_test bytes { number; relation; left; right } =
-  Buffer.add_char bytes (number_byte number);
-  Buffer.add_char bytes (relation_byte relation);
-  encode_number bytes left;
-  encode_number bytes right
+and encode_test bytes = function
+  | Compared { number; relation; left; right } ->
+      Buffer.add_char bytes (number_byte number);
+      Buffer.add_char bytes (relation_byte relation);
+      encode_number bytes left;
+      encode_number bytes right
+  | And (left, right) ->
+      tag bytes Op_and;
+      encode_test bytes left;
+      encode_test bytes right
+  | Or (left, right) ->
+      tag bytes Op_or;
+      encode_test bytes left;
+      encode_test bytes right
+  | Not negated ->
+      tag bytes Op_not;
+      encode_test bytes negated
 
 let rec encode_statement : type r. (Buffer.t -> r -> unit) -> Buffer.t -> r statement -> unit =
  fun encode_returned bytes -> function
@@ -716,7 +745,7 @@ let decode bytes =
         let otherwise = number scope in
         Chosen { test; chosen; otherwise }
     | ( ( Op_parameter | Op_global_array | Op_chosen_array | Op_store | Op_store_global | Op_new_array | Op_store_index | Op_push
-        | Op_fail_unless_same_length | Op_print | Op_line | Op_run | Op_expect | Op_if | Op_while | Op_return | Op_returns | Op_branches ),
+        | Op_fail_unless_same_length | Op_print | Op_line | Op_run | Op_expect | Op_if | Op_while | Op_return | Op_returns | Op_branches | Op_and | Op_or | Op_not ),
         start ) ->
         fail_at start
   and binary scope operation =
@@ -738,17 +767,37 @@ let decode bytes =
     | ( ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
         | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_store | Op_store_global | Op_new_array
         | Op_store_index | Op_push | Op_fail_unless_same_length | Op_print | Op_line | Op_run | Op_expect | Op_if | Op_while
-        | Op_return | Op_returns | Op_branches ),
+        | Op_return | Op_returns | Op_branches | Op_and | Op_or | Op_not ),
         start ) ->
         fail_at start
   and arguments scope { parameters; slots = _ } =
     each (function Number_parameter -> Number_argument (number scope) | Array_parameter -> Array_argument (array_of scope)) parameters
   and test_of scope =
-    let n = read_as byte_number in
-    let relation = read_as byte_relation in
-    let left = number scope in
-    let right = number scope in
-    { number = n; relation; left; right }
+    match if !at < length then byte_opcode bytes.[!at] else None with
+    | Some Op_and ->
+        ignore (opcode ());
+        let left = test_of scope in
+        let right = test_of scope in
+        And (left, right)
+    | Some Op_or ->
+        ignore (opcode ());
+        let left = test_of scope in
+        let right = test_of scope in
+        Or (left, right)
+    | Some Op_not ->
+        ignore (opcode ());
+        Not (test_of scope)
+    | Some
+        ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
+        | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_parameter | Op_global_array | Op_chosen_array
+        | Op_store | Op_store_global | Op_new_array | Op_store_index | Op_push | Op_fail_unless_same_length | Op_print | Op_line | Op_run
+        | Op_expect | Op_if | Op_while | Op_return | Op_returns | Op_branches )
+    | None ->
+        let n = read_as byte_number in
+        let relation = read_as byte_relation in
+        let left = number scope in
+        let right = number scope in
+        Compared { number = n; relation; left; right }
   in
   let rec statement : type r. scope -> (int -> r) -> r statement =
    fun scope returned ->
@@ -809,7 +858,7 @@ let decode bytes =
     | Op_return, start -> Return (returned start)
     | ( ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
         | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_parameter | Op_global_array | Op_chosen_array
-        | Op_returns | Op_branches ),
+        | Op_returns | Op_branches | Op_and | Op_or | Op_not ),
         start ) ->
         fail_at start
   in
@@ -825,7 +874,7 @@ let decode bytes =
     | ( ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
         | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_parameter | Op_global_array | Op_chosen_array
         | Op_store | Op_store_global | Op_new_array | Op_store_index | Op_push | Op_fail_unless_same_length | Op_print | Op_line | Op_run
-        | Op_expect | Op_if | Op_while | Op_return ),
+        | Op_expect | Op_if | Op_while | Op_return | Op_and | Op_or | Op_not ),
         start ) ->
         fail_at start
   in
@@ -1018,10 +1067,14 @@ let execute ~emit { valued; void; main_slots; main; globals; arrays } =
       let callee = Array.make slots 0L in
       List.iteri (fun k value -> callee.(k) <- value) values;
       callee
-  and holds_test depth frame { number = n; relation; left; right } =
-    let a = number depth frame left in
-    let b = number depth frame right in
-    holds n relation a b
+  and holds_test depth frame = function
+    | Compared { number = n; relation; left; right } ->
+        let a = number depth frame left in
+        let b = number depth frame right in
+        holds n relation a b
+    | And (left, right) -> holds_test depth frame left && holds_test depth frame right
+    | Or (left, right) -> holds_test depth frame left || holds_test depth frame right
+    | Not negated -> not (holds_test depth frame negated)
   and given depth frame { statements; ending } =
     run depth frame (fun value -> raise (Returned (number depth frame value))) statements;
     match ending with

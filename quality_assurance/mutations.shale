@@ -33,6 +33,10 @@ const MUTATIONS = {
    old = [=[if depth >= Vocabulary.depth_limit then raise]=],
    new = [=[if depth > Vocabulary.depth_limit then raise]=],
    why = "the VM lets one call more than the depth limit through"},
+  {name = "vm_and_strict", file = "compiler_layers/vm/vm.ml",
+   old = [=[| And (left, right) -> holds_test depth frame left && holds_test depth frame right]=],
+   new = [=[| And (left, right) -> (fun l r -> l && r) (holds_test depth frame left) (holds_test depth frame right)]=],
+   why = "the VM runs an and's right operand when its left already failed"},
   {name = "vocabulary_depth_limit", file = "compiler_layers/vocabulary/vocabulary.ml",
    old = [=[let depth_limit = 1000]=],
    new = [=[let depth_limit = 999]=],
@@ -143,6 +147,14 @@ const MUTATIONS = {
    old = [=[Vocabulary.Greater_equal, Loop_exit k))]=],
    new = [=[Vocabulary.Greater, Loop_exit k))]=],
    why = "x86's range loop runs once more, through the limit itself"},
+  {name = "x86_and_right_inverted", file = "compiler_layers/x86/select.ml",
+   old = [=[      unless s left target;
+      List.iter (definition s) right.Lower.computed;
+      unless s right.Lower.gives target]=],
+   new = [=[      unless s left target;
+      List.iter (definition s) right.Lower.computed;
+      jumps_if s right.Lower.gives target]=],
+   why = "x86's and skips its branch when its right operand holds, not when it fails"},
   {name = "x86_erratum_padding", file = "compiler_layers/x86/x86.ml",
    old = [=[let own_padding at k = if unit_transfers units.(k) && in_loop k then]=],
    new = [=[let own_padding at k = if false && unit_transfers units.(k) && in_loop k then]=],
@@ -211,15 +223,15 @@ const MUTATIONS = {
   {name = "lower_while_keeps_checks", file = "compiler_layers/lower/lower.ml",
    old = [=[      let env = nested env in
       let defs = ref [] in
-      let condition = comparison env defs condition in
+      let condition = condition env defs tested in
       let computed = List.rev !defs in
       [ While { computed; condition; body = looped_block (nested env) returned body } ]]=],
    new = [=[      let env = env in
       let defs = ref [] in
-      let condition = comparison env defs condition in
+      let condition = condition env defs tested in
       let computed = List.rev !defs in
       [ While { computed; condition; body = looped_block env returned body } ]]=],
-   why = "Lower keeps a bounds check made in a while loop's body after the loop, where a loop that never ran never made it (either nesting alone holds it: the condition runs last before the loop exits, so its checks stand after it)"},
+   why = "Lower keeps a bounds check made in a while loop's body after the loop, where a loop that never ran never made it (either nesting alone holds it: the condition runs last before the loop exits, so the checks of its leftmost comparison stand after it; a right operand's stay inside it)"},
   {name = "check_inliner_renames_each_local_once", file = "compiler_layers/check/inline.ml",
    old = [=[        renamed := Renamed (found, fresh) :: !renamed;]=],
    new = [=[        renamed := Renamed (fresh, fresh) :: !renamed;]=],
@@ -232,6 +244,10 @@ const MUTATIONS = {
    old = [=[  let gives = lowered (nested env) defs in]=],
    new = [=[  let gives = lowered env defs in]=],
    why = "Lower keeps a bounds check made in one arm of a choice after the choice, where the other arm never made it"},
+  {name = "lower_and_right_hoisted", file = "compiler_layers/lower/lower.ml",
+   old = [=[And (left, giving env (fun env defs -> condition env defs right))]=],
+   new = [=[And (left, { computed = []; gives = condition env defs right })]=],
+   why = "Lower computes an and's right operand before its left, so it runs when the left already failed"},
 }
 
 -- One line for each mutation that breaks the rule, naming it and its file.

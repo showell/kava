@@ -70,13 +70,11 @@ end = struct
 end
 
 type type_word = U8_word | U32_word | I32_word | U64_word | I64_word | F64_word
-type kind = Let | Const | Function | Return | While | For | Of | If | Else | Expect | Void | Type of type_word | Name of string | Integer of Magnitude.t | F64_literal of F64.t | Punctuation of punctuation
+type kind = Let | Const | Function | Return | While | For | Of | If | Else | Expect | Void | And | Or | Not | Type of type_word | Name of string | Integer of Magnitude.t | F64_literal of F64.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
-type unbuilt = And | Or | Not
 
 type refusal =
-  | Unbuilt_word of unbuilt * position
   | Unexpected_character of char * position
   | Integer_too_large of position
   | Leading_zero of position
@@ -127,20 +125,20 @@ let text = function
   | Else -> "else"
   | Expect -> "expect"
   | Void -> "void"
+  | And -> "and"
+  | Or -> "or"
+  | Not -> "not"
   | Type word -> type_word_text word
   | Name spelling -> spelling
   | Integer n -> Magnitude.to_string n
   | F64_literal f -> F64.spelling f
   | Punctuation p -> punctuation_text p
 
-let unbuilt_text = function And -> "and" | Or -> "or" | Not -> "not"
-
 let line_column_text ~line ~column = Printf.sprintf "(line %d, column %d)" line column
 let refused what = "kava: refused: " ^ what ^ "\n"
 let refused_at what { line; column } = refused (what ^ " " ^ line_column_text ~line ~column)
 
 let refusal_text = function
-  | Unbuilt_word (word, at) -> refused_at (Printf.sprintf "`%s` is not in kava yet" (unbuilt_text word)) at
   | Unexpected_character (c, at) -> refused_at (Printf.sprintf "the character `%s` is not in kava" (Char.escaped c)) at
   | Integer_too_large at -> refused_at ("this integer is past the largest kava reads, " ^ Magnitude.to_string Magnitude.largest) at
   | Leading_zero at -> refused_at "a number starts with 0 only when its whole part is 0" at
@@ -155,29 +153,28 @@ let rec scan keep source i =
 let rec line_end source i =
   if i < String.length source && source.[i] <> '\n' then line_end source (i + 1) else i
 
-let word spelling at =
-  match spelling with
-  | "let" -> Ok Let
-  | "const" -> Ok Const
-  | "function" -> Ok Function
-  | "return" -> Ok Return
-  | "while" -> Ok While
-  | "for" -> Ok For
-  | "of" -> Ok Of
-  | "if" -> Ok If
-  | "else" -> Ok Else
-  | "and" -> Error (Unbuilt_word (And, at))
-  | "or" -> Error (Unbuilt_word (Or, at))
-  | "not" -> Error (Unbuilt_word (Not, at))
-  | "expect" -> Ok Expect
-  | "void" -> Ok Void
-  | "u8" -> Ok (Type U8_word)
-  | "u32" -> Ok (Type U32_word)
-  | "u64" -> Ok (Type U64_word)
-  | "i32" -> Ok (Type I32_word)
-  | "i64" -> Ok (Type I64_word)
-  | "f64" -> Ok (Type F64_word)
-  | _ -> Ok (Name spelling)
+let word = function
+  | "let" -> Let
+  | "const" -> Const
+  | "function" -> Function
+  | "return" -> Return
+  | "while" -> While
+  | "for" -> For
+  | "of" -> Of
+  | "if" -> If
+  | "else" -> Else
+  | "and" -> And
+  | "or" -> Or
+  | "not" -> Not
+  | "expect" -> Expect
+  | "void" -> Void
+  | "u8" -> Type U8_word
+  | "u32" -> Type U32_word
+  | "u64" -> Type U64_word
+  | "i32" -> Type I32_word
+  | "i64" -> Type I64_word
+  | "f64" -> Type F64_word
+  | spelling -> Name spelling
 
 let run source =
   let length = String.length source in
@@ -228,11 +225,9 @@ let run source =
             match Magnitude.of_digits (String.sub source i (stop - i)) with
             | None -> Error (Integer_too_large at)
             | Some n -> take stop (Integer n))
-      | c when is_word_start c -> (
+      | c when is_word_start c ->
           let stop = scan is_word source i in
-          match word (String.sub source i (stop - i)) at with
-          | Error refusal -> Error refusal
-          | Ok kind -> take stop kind)
+          take stop (word (String.sub source i (stop - i)))
       | c -> Error (Unexpected_character (c, at))
   in
   go 0 1 1 []

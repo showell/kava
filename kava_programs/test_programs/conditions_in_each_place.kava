@@ -1,0 +1,30 @@
+// A condition goes wherever a comparison went: an if, a while, a ?: on values,
+// on a grouped operand and on arrays, and a function's last if that returns
+// from both arms.
+const xs: i64[] = [1, 2];
+const ys: i64[] = [3, 4, 5];
+const one: i64 = 1;
+const two: i64 = 2;
+const seven: i64 = 7;
+function size(found: i64[]): i64 {
+  return found.length;
+}
+function inside_or_low(n: i64, lo: i64, hi: i64): i64 {
+  if (n < lo or n > hi) {
+    return lo;
+  } else {
+    return n;
+  }
+}
+let i: i64 = 0;
+while (i < two or i == two) {
+  i = i + 1;
+}
+print_line(i);
+if (i > two and not (i < one)) {
+  print_line(seven);
+}
+print_line(size(xs.length < ys.length and not (xs.length == 0) ? ys : xs));
+print_line((one < two and two > one ? one : two) + one);
+print_line(inside_or_low(seven, one, two));
+print_line(inside_or_low(two, one, two));
