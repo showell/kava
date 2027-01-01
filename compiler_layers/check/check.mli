@@ -179,7 +179,6 @@ type refusal =
   | Bare_literal_in_operation of Parse.position
   | Zero_divisor of Parse.position
   | Argument_count of { at : Parse.name; wanted : int; found : int }
-  | Nested_function of Parse.name
   | Missing_return of Parse.name
   | Unreachable of { exit : exit; at : Parse.position }
   | Return_outside_function of Parse.position

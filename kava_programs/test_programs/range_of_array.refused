@@ -1,1 +1,1 @@
-kava: refused: for takes only range(lo, hi) (line 2, column 17)
+kava: refused: expected `range` (line 2, column 17)

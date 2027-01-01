@@ -1,0 +1,4 @@
+// A range loop reads for (const i of range(lo, hi)), with of, not in.
+for (const i in range(0, 3)) {
+  print_line(i);
+}

@@ -1,1 +1,1 @@
-kava: refused: `print_line` expects 1 arguments, got 0 (line 1, column 1)
+kava: refused: expected an expression (line 1, column 12)

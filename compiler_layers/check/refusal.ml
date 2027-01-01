@@ -19,7 +19,6 @@ type refusal =
   | Bare_literal_in_operation of Parse.position
   | Zero_divisor of Parse.position
   | Argument_count of { at : Parse.name; wanted : int; found : int }
-  | Nested_function of Parse.name
   | Missing_return of Parse.name
   | Unreachable of { exit : exit; at : Parse.position }
   | Return_outside_function of Parse.position
@@ -61,8 +60,6 @@ let refusal_text = function
   | Bare_literal_in_operation at ->
       Parse.refused_at "inside an integer operation only 0, 1, 2 may stand bare; name this number with a const" at
   | Zero_divisor at -> Parse.refused_at "division or remainder by literal 0 always traps" at
-  | Nested_function name ->
-      Parse.refused_at (Printf.sprintf "`%s` is defined inside a function; kava functions are defined at the top level" name.Parse.spelling) name.Parse.at
   | Missing_return name -> Parse.refused_at (Printf.sprintf "function `%s` may end without returning" name.Parse.spelling) name.Parse.at
   | Unreachable { exit; at } -> Parse.refused_at ("unreachable code after " ^ exit_text exit) at
   | Return_outside_function at -> Parse.refused_at (Printf.sprintf "`%s` is only valid inside a function" Parse.return_text) at

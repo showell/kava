@@ -1,4 +1,4 @@
-// A group still open at a comma is refused at its (.
+// A group still open at a comma is refused at the comma, where ) is expected.
 function sum(a: i64, b: i64): i64 {
   return a + b;
 }

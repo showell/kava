@@ -1,0 +1,5 @@
+// An if's condition stands in parentheses, as in JavaScript.
+const a: i64 = 1;
+if a < 2 {
+  print_line(a);
+}

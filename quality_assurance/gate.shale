@@ -95,6 +95,20 @@
 --    of a case's literals in the source need not be the order of their text
 --    in the message. What a hole stands for (a name, a type, a token's text)
 --    comes from a helper and is not checked; the fragments around it are.
+--    But a case of Parse's refusal_text that quotes another function of
+--    cases of parse.ml (Expected, "expected " ^ expected_text of what it
+--    expected) is held through that function: each constructor of the type
+--    it takes has each of its texts, after the case's literal, whole in some
+--    .refused, and a case of it that quotes a further function of cases
+--    (Name_expected, wanted_name_text) is held through that one in turn. A
+--    text is its case's string literal, or its format with each hole filled:
+--    a hole's argument is a top-level value of parse.ml bound to a literal or
+--    to Lex's text of a Lex constructor (let_text), or Lex's text of what
+--    the case binds (Punctuation_expected punctuation), which stands for
+--    Lex's text of each Lex constructor parse.ml passes that constructor,
+--    directly or through a top-level function that passes it an argument of
+--    its own (expect Lex.Semicolon). So each punctuation and keyword the
+--    parser expects has a program it refuses for it.
 -- 2. Every constructor of Check.trap has its trap_text, read the same way,
 --    in some .trap, but those cases_exercised.shale's UNTESTED_TRAPS names,
 --    each with why no program can be its test.
@@ -107,7 +121,11 @@
 --    the hole its format quotes (`%s`). kava_library/math.kava's functions
 --    and consts are not builtins: they are kava declarations, whose
 --    arguments are counted, and whose names are held to one binding, by the
---    same code as a program's own functions and consts.
+--    same code as a program's own functions and consts. Every printer, each
+--    name parse.ml's printer_text spells, is named in INFLUENCES.md so too,
+--    and some .refused holds its Bound_twice: check binds it before a program
+--    begins, but its one argument is the parser's (Parse's Print step), so a
+--    wrong count is a parse refusal.
 -- 4. Every VM opcode is in some program's VM code: `kava_vm opcodes` reads
 --    each .kvm this gate wrote with the VM's own decoder and prints the byte
 --    of each opcode they hold. vm.ml's opcode type holds one kind of opcode

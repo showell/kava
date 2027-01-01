@@ -1,1 +1,1 @@
-kava: refused: a minus followed by a minus subtracts a negation; write x + y, not x - -y (line 4, column 13)
+kava: refused: subtracting a negation (`x - -y`) is not allowed; write `x + y` (line 4, column 13)

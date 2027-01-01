@@ -1,0 +1,4 @@
+// A function is named after its word.
+function (n: i64): i64 {
+  return n;
+}

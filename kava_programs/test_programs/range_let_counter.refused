@@ -1,1 +1,1 @@
-kava: refused: a range's counter is const: write for (const i of range(lo, hi)) (line 2, column 6)
+kava: refused: expected `const` (line 2, column 6)

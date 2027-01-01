@@ -200,6 +200,172 @@ const UNTESTED_TRAPS = {
   Machine_out_of_memory = "a program reaches it only when its host refuses memory before kava's heap budget is spent (wasm's memory.grow, x86's brk, the VM's or Pascal's heap), which no fast gate can do and which differs by machine and by load",
 }
 
+-- The top-level value that holds node k, by name.
+function top_level_name(file, k)
+  local j = k
+  while file.nodes[j].depth > 2 do j = file.nodes[j].parent end
+  local n = file.nodes[j]
+  if n.kind ~= "value_binding" then gate_fail(file.path .. ":" .. n.line .. ": a node outside any top-level value") end
+  return file.nodes[unannotated(file.nodes, n.kids[1])].name
+end
+
+-- Lex's text of a Lex constructor, as lex.ml's function of cases spells it:
+-- the case's one string literal.
+function lex_text(lex, text_name, ctor)
+  local literals = case_literals(lex, get(function_cases(lex, text_name), ctor, {}))
+  if #literals ~= 1 or #literals[1] ~= 1 then gate_fail(lex.path .. "'s " .. text_name .. " gives " .. ctor .. " no one string literal the gate reads") end
+  return literals[1][1]
+end
+
+-- The one text node k stands for, or nil: a string literal, a top-level
+-- value of the file bound to one, or Lex's text of a Lex constructor
+-- (Lex.keyword_text Lex.Let, which let_text is bound to).
+function one_text(file, lex, k)
+  local n = file.nodes[k]
+  if n.kind == "Pexp_constant" and get(n, "lit", "") == "string" then return n.value end
+  if n.kind == "Pexp_ident" then
+    local bound = get(file.items.values, n.name, {})
+    if #bound == 1 then return one_text(file, lex, bound[1]) end
+    return nil
+  end
+  if n.kind == "Pexp_apply" and #n.kids == 2 then
+    local f = file.nodes[n.kids[1]]
+    local arg = file.nodes[n.kids[2]]
+    if f.kind == "Pexp_ident" and starts_with(f.name, "Lex.") and arg.kind == "Pexp_construct" and starts_with(arg.name, "Lex.") then
+      return lex_text(lex, sub(f.name, 5), sub(arg.name, 5))
+    end
+  end
+  return nil
+end
+
+-- The Lex constructors the file passes to ctor, each once, by name: as its
+-- argument (Punctuation_expected Lex.Close_paren), or as the first argument
+-- of a top-level function that passes ctor an argument of its own
+-- (expect Lex.Semicolon).
+function passed_to(file, ctor)
+  local builders = {}
+  for k = 1, #file.nodes do
+    local n = file.nodes[k]
+    if n.kind == "Pexp_construct" and n.name == ctor and #n.kids == 1 and file.nodes[n.kids[1]].kind == "Pexp_ident" then
+      builders[top_level_name(file, k)] = true
+    end
+  end
+  local found = {}
+  local seen = {}
+  for k = 1, #file.nodes do
+    local n = file.nodes[k]
+    local arg = nil
+    if n.kind == "Pexp_construct" and n.name == ctor and #n.kids == 1 then arg = file.nodes[n.kids[1]] end
+    if n.kind == "Pexp_apply" and #n.kids >= 2 and file.nodes[n.kids[1]].kind == "Pexp_ident" and has_key(builders, file.nodes[n.kids[1]].name) then
+      arg = file.nodes[n.kids[2]]
+    end
+    if arg ~= nil and arg.kind == "Pexp_construct" and starts_with(arg.name, "Lex.") and not has_key(seen, arg.name) then
+      seen[arg.name] = true
+      push(found, sub(arg.name, 5))
+    end
+  end
+  return found
+end
+
+-- What a hole of ctor's text stands for: one_text's one text, or, where the
+-- hole is Lex's text of what the case binds (Lex.punctuation_text
+-- punctuation), Lex's text of each constructor passed_to finds.
+function hole_fills(file, lex, k, ctor)
+  local one = one_text(file, lex, k)
+  if one ~= nil then return {one} end
+  local n = file.nodes[k]
+  if n.kind == "Pexp_apply" and #n.kids == 2 then
+    local f = file.nodes[n.kids[1]]
+    if f.kind == "Pexp_ident" and starts_with(f.name, "Lex.") and file.nodes[n.kids[2]].kind == "Pexp_ident" then
+      local fills = {}
+      for c in passed_to(file, ctor) do push(fills, lex_text(lex, sub(f.name, 5), c)) end
+      if #fills == 0 then gate_fail(file.path .. ": nothing passes " .. ctor .. " a Lex constructor, so its text stands for none") end
+      return fills
+    end
+  end
+  gate_fail(file.path .. ":" .. n.line .. ": a hole in " .. ctor .. "'s text the gate doesn't fill")
+end
+
+-- The top-level type whose constructors a function of cases takes.
+function cases_type(file, text_name)
+  local ctor = keys(function_cases(file, text_name))[1]
+  for name in keys(file.items.types) do
+    for t in file.items.types[name] do
+      for c in file.nodes[t].kids do
+        if file.nodes[c].kind == "constructor_declaration" and file.nodes[c].name == ctor then return name end
+      end
+    end
+  end
+  gate_fail(file.path .. ": no top-level type holds " .. ctor .. ", which " .. text_name .. " takes")
+end
+
+-- Each constructor of the type text_name takes whose texts, each after
+-- prefix, are in no .refused, as "path: type Ctor, text". A case's texts are
+-- its string literal, or its format with each hole filled (hole_fills), one
+-- text for each fill. A case that applies another function of cases of the
+-- file to what it binds is read through that function, after the same prefix.
+function filled_unexercised(file, lex, text_name, prefix, oracles)
+  local type_name = cases_type(file, text_name)
+  local cases = function_cases(file, text_name)
+  local missing = {}
+  for ctor in type_constructors(file, type_name) do
+    if not has_key(cases, ctor) or #cases[ctor] ~= 1 then gate_fail(file.path .. "'s " .. text_name .. " has no one body for " .. ctor) end
+    local body = file.nodes[cases[ctor][1]]
+    local f = nil
+    if body.kind == "Pexp_apply" then f = file.nodes[body.kids[1]] end
+    local texts = {}
+    if body.kind == "Pexp_constant" and get(body, "lit", "") == "string" then
+      texts = {body.value}
+    elseif f ~= nil and f.kind == "Pexp_ident" and f.name == "Printf.sprintf" then
+      local format = file.nodes[body.kids[2]]
+      if format.kind ~= "Pexp_constant" or get(format, "lit", "") ~= "string" then gate_fail(file.path .. ":" .. body.line .. ": " .. ctor .. "'s format is no string literal") end
+      local frags = fragments(file.path, format.value, true)
+      if #frags ~= #body.kids - 1 then gate_fail(file.path .. ":" .. body.line .. ": " .. ctor .. "'s format has " .. (#frags - 1) .. " holes for " .. (#body.kids - 2) .. " arguments") end
+      texts = {frags[1]}
+      for i = 2, #frags do
+        local longer = {}
+        for t in texts do
+          for fill in hole_fills(file, lex, body.kids[i + 1], ctor) do push(longer, t .. fill .. frags[i]) end
+        end
+        texts = longer
+      end
+    elseif f ~= nil and f.kind == "Pexp_ident" and #body.kids == 2 and has_key(file.items.functions, f.name) then
+      for m in filled_unexercised(file, lex, f.name, prefix, oracles) do push(missing, m) end
+    else
+      gate_fail(file.path .. ":" .. body.line .. ": " .. text_name .. " gives " .. ctor .. " a text the gate doesn't read")
+    end
+    for t in texts do
+      local seen = false
+      for o in oracles do
+        if not seen and find(o, prefix .. t) ~= nil then seen = true end
+      end
+      if not seen then push(missing, file.path .. ": " .. type_name .. " " .. ctor .. ", " .. prefix .. t) end
+    end
+  end
+  return missing
+end
+
+-- Each case of the file's refusal_text that quotes another function of cases
+-- of the file (Parse's Expected, expected_text of what it expected), read
+-- through that function by filled_unexercised, after the case's one literal.
+function quoted_unexercised(file, lex, oracles)
+  local cases = function_cases(file, "refusal_text")
+  local missing = {}
+  for ctor in keys(cases) do
+    for b in cases[ctor] do
+      for j = b, subtree_last(file.nodes, b) do
+        local n = file.nodes[j]
+        if n.kind == "Pexp_apply" and file.nodes[n.kids[1]].kind == "Pexp_ident" and has_key(file.items.functions, file.nodes[n.kids[1]].name) then
+          local literals = case_literals(file, cases[ctor])
+          if #literals ~= 1 or #literals[1] ~= 1 then gate_fail(file.path .. "'s refusal_text gives " .. ctor .. " no one literal to read its quoted text after") end
+          for m in filled_unexercised(file, lex, file.nodes[n.kids[1]].name, literals[1][1], oracles) do push(missing, m) end
+        end
+      end
+    end
+  end
+  return missing
+end
+
 const CHECK_REFUSALS = "compiler_layers/check/refusal.ml"
 
 -- check.ml's file and refusal.ml's, {check, refusal}, once check's
@@ -213,6 +379,7 @@ function refusals_and_traps_unexercised(refused_texts)
     for m in unexercised(file, "refusal", "refusal_text", refused_texts, {}) do push(missing, m) end
     if path == CHECK_REFUSALS then refusal = file end
   end
+  for m in quoted_unexercised(ocaml_file("compiler_layers/parse/parse.ml"), ocaml_file("compiler_layers/lex/lex.ml"), refused_texts) do push(missing, m) end
   none_missing(missing, "refusals no .refused holds")
   ok("every refusal in some .refused")
   none_missing(unexercised(ocaml_file("compiler_layers/vocabulary/vocabulary.ml"), "trap", "trap_text", oracle_texts(".trap"), UNTESTED_TRAPS), "traps no .trap holds")
@@ -261,33 +428,50 @@ function named_literals(file, cases, ctor, name)
   return named
 end
 
--- Each builtin INFLUENCES.md names in no backtick span of its own (the name,
--- or the name called, `line(x1, ...)`), and each no .refused holds a
--- refusal of, for a wrong argument count and for a second binding: the
--- builtins check.ml binds, the refusals' texts refusal.ml's.
+-- The printers parse.ml's printer_text spells, in order.
+function printer_names()
+  local file = ocaml_file("compiler_layers/parse/parse.ml")
+  local cases = function_cases(file, "printer_text")
+  local names = {}
+  for ctor in type_constructors(file, "printer") do
+    local literals = case_literals(file, get(cases, ctor, {}))
+    if #literals ~= 1 or #literals[1] ~= 1 then gate_fail(file.path .. "'s printer_text gives " .. ctor .. " no one string literal the gate reads") end
+    push(names, literals[1][1])
+  end
+  return names
+end
+
+-- Each builtin and printer INFLUENCES.md names in no backtick span of its own
+-- (the name, or the name called, `line(x1, ...)`), and each no .refused holds
+-- a refusal of, for a second binding and, a builtin, for a wrong argument
+-- count: the builtins check.ml binds and the printers parse.ml spells, the
+-- refusals' texts refusal.ml's.
 function builtins_unexercised(files, refused_texts)
   local file = files.refusal
   local cases = function_cases(file, "refusal_text")
   local spans = {}
   for m in re_find_all(read("INFLUENCES.md"), "`[^`]+`") do push(spans, sub(m.text, 2, #m.text - 1)) end
+  local bound = {}
+  for name in builtin_names(files.check) do push(bound, {name = name, kind = "builtin", refusals = {"Argument_count", "Bound_twice"}}) end
+  for name in printer_names() do push(bound, {name = name, kind = "printer", refusals = {"Bound_twice"}}) end
   local missing = {}
-  for name in builtin_names(files.check) do
+  for b in bound do
     local named = false
     for s in spans do
-      if s == name or starts_with(s, name .. "(") then named = true end
+      if s == b.name or starts_with(s, b.name .. "(") then named = true end
     end
-    if not named then push(missing, "INFLUENCES.md names no `" .. name .. "`") end
-    for ctor in {"Argument_count", "Bound_twice"} do
-      local literals = named_literals(file, cases, ctor, name)
+    if not named then push(missing, "INFLUENCES.md names no `" .. b.name .. "`") end
+    for ctor in b.refusals do
+      local literals = named_literals(file, cases, ctor, b.name)
       local seen = false
       for o in refused_texts do
         if not seen and holds_literals(o, literals) then seen = true end
       end
-      if not seen then push(missing, files.check.path .. ": builtin " .. name .. ", refused as " .. ctor .. " by no .refused") end
+      if not seen then push(missing, files.check.path .. ": " .. b.kind .. " " .. b.name .. ", refused as " .. ctor .. " by no .refused") end
     end
   end
-  none_missing(missing, "builtins undocumented or untested")
-  ok("every builtin named in INFLUENCES.md, and refused for a wrong argument count and a second binding")
+  none_missing(missing, "builtins and printers undocumented or untested")
+  ok("every builtin and printer named in INFLUENCES.md, each refused for a second binding and each builtin for a wrong argument count")
   return nil
 end
 

@@ -1,1 +1,1 @@
-kava: refused: `size` is not expected here (line 2, column 14)
+kava: refused: `a` has no member `size` (line 2, column 14)

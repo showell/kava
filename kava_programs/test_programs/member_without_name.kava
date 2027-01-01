@@ -1,0 +1,4 @@
+// A member is named after its dot, as in xs.length.
+const xs: i64[] = [1];
+const n: i64 = xs.;
+print_line(n);

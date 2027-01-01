@@ -1,0 +1,3 @@
+// A statement on an array's member is a push; its length is a value.
+const xs: i64[] = [1];
+xs.length;

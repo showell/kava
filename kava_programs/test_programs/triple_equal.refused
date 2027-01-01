@@ -1,1 +1,1 @@
-kava: refused: `=` is not expected here (line 3, column 12)
+kava: refused: expected an expression (line 3, column 12)

@@ -1,0 +1,4 @@
+// A range loop names its counter after const.
+for (const of range(0, 3)) {
+  print_line(1);
+}

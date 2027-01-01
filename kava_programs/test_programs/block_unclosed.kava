@@ -1,0 +1,3 @@
+// A block closes with its }; a program that ends inside one is refused.
+function twice(n: i64): i64 {
+  return n + n;

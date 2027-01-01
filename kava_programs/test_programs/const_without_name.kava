@@ -1,0 +1,2 @@
+// A const names what it binds.
+const = 1;

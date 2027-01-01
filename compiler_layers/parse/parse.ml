@@ -9,10 +9,19 @@ let return_text = Lex.keyword_text Lex.Return
 let let_text = Lex.keyword_text Lex.Let
 let const_text = Lex.keyword_text Lex.Const
 let remainder_text = Lex.punctuation_text Lex.Percent
+let range_text = "range"
+let length_text = "length"
+let push_text = "push"
 
 type jump = Break | Continue
 
 let jump_text = function Break -> Lex.keyword_text Lex.Break | Continue -> Lex.keyword_text Lex.Continue
+
+type printer = Print_line_word | Print_word
+
+let printer_text = function Print_line_word -> "print_line" | Print_word -> "print"
+let printers = [ Print_line_word; Print_word ]
+let printer_named spelling = List.find_opt (fun printer -> printer_text printer = spelling) printers
 
 type annotation = U8 | U32 | I32 | U64 | I64 | F64
 
@@ -96,6 +105,7 @@ type step =
   | Assign_index of { array : name; index : arithmetic; value : expr }
   | Push of { array : name; value : expr }
   | Invoke of call
+  | Print of { at : position; printer : printer; value : expr }
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
   | If of { at : position; condition : condition; chosen : nested list; otherwise : nested list }
   | Return of { at : position; value : expr }
@@ -107,29 +117,37 @@ and loop =
   | While of { at : position; condition : condition; body : nested list }
   | Range of { counter : name; lo : arithmetic; hi : arithmetic; body : nested list }
 
-type statement =
-  | Const of binding
-  | Let of scalar_binding
-  | Function of { named : name; parameters : parameter list; gives : gives; body : statement list }
-  | Step of step
+type statement = Const of binding | Let of scalar_binding | Step of step
 
-type program = statement list
+type top =
+  | Function of { named : name; parameters : parameter list; gives : gives; body : statement list }
+  | Statement of statement
+
+type program = top list
+
+type wanted_name = Function_name | Parameter_name | Loop_variable_name | Member_name | Let_name | Const_name
+
+type expected =
+  | Punctuation_expected of Lex.punctuation
+  | Keyword_expected of Lex.keyword
+  | Range_expected
+  | Push_expected
+  | Name_expected of wanted_name
+  | Expression_expected
+  | Type_expected
+  | Statement_expected
+  | Comparison_expected
+
 type refusal =
-  | Unexpected of Lex.token
-  | Ended_early of position
-  | Untyped of name
-  | Untyped_return of name
+  | Expected of { expected : expected; at : position }
+  | Empty_program
   | Array_of_arrays of position
   | Array_return of name
   | Array_alias of name
   | Array_literal_here of position
   | Array_let of name
-  | Range_let of position
-  | Range_only of position
-  | Range_arguments of position
-  | Empty_group of position
-  | Unclosed_group of position
-  | Unmatched_close of position
+  | No_member of { base : name; member : name }
+  | Push_as_value of position
   | Negated_twice of position
   | Subtracts_negation of position
   | Condition_as_value of position
@@ -138,11 +156,28 @@ type refusal =
   | Let_in_block of position
   | Empty_block of position
 
+let wanted_name_text = function
+  | Function_name -> "a function name"
+  | Parameter_name -> "a parameter name"
+  | Loop_variable_name -> "a loop variable name"
+  | Member_name -> "a member name"
+  | Let_name -> Printf.sprintf "a name after `%s`" let_text
+  | Const_name -> Printf.sprintf "a name after `%s`" const_text
+
+let expected_text = function
+  | Punctuation_expected punctuation -> Printf.sprintf "`%s`" (Lex.punctuation_text punctuation)
+  | Keyword_expected keyword -> Printf.sprintf "`%s`" (Lex.keyword_text keyword)
+  | Range_expected -> Printf.sprintf "`%s`" range_text
+  | Push_expected -> Printf.sprintf "`%s`" push_text
+  | Name_expected wanted -> wanted_name_text wanted
+  | Expression_expected -> "an expression"
+  | Type_expected -> "a type"
+  | Statement_expected -> "a statement"
+  | Comparison_expected -> "a comparison operator"
+
 let refusal_text = function
-  | Unexpected token -> refused_at (Printf.sprintf "`%s` is not expected here" (Lex.text token.Lex.kind)) token.Lex.at
-  | Ended_early at -> refused_at "the program ends before it is complete" at
-  | Untyped name -> refused_at (Printf.sprintf "`%s` has no type; for now kava requires one" name.spelling) name.at
-  | Untyped_return name -> refused_at (Printf.sprintf "`%s` has no return type; for now kava requires one" name.spelling) name.at
+  | Expected { expected; at } -> refused_at ("expected " ^ expected_text expected) at
+  | Empty_program -> refused "the program is empty"
   | Array_of_arrays at -> refused_at "an array of arrays: for now an array holds integers or f64s" at
   | Array_return name ->
       refused_at (Printf.sprintf "`%s` returns an array; for now a function returns an integer, an f64 or nothing" name.spelling) name.at
@@ -150,30 +185,29 @@ let refusal_text = function
   | Array_literal_here at -> refused_at "an array literal is only a const's value, for now" at
   | Array_let name ->
       refused_at (Printf.sprintf "`%s` is an array, which is never assigned again, so it is a const" name.spelling) name.at
-  | Range_let at -> refused_at "a range's counter is const: write for (const i of range(lo, hi))" at
-  | Range_only at -> refused_at "for takes only range(lo, hi)" at
-  | Range_arguments at -> refused_at "range takes two arguments, lo and hi" at
-  | Empty_group at -> refused_at "`()` groups nothing; parentheses hold an expression" at
-  | Unclosed_group at -> refused_at "this `(` has no matching `)`" at
-  | Unmatched_close at -> refused_at "this `)` has no matching `(`" at
-  | Negated_twice at -> refused_at "a minus followed by a minus negates twice; write x, not - -x" at
-  | Subtracts_negation at -> refused_at "a minus followed by a minus subtracts a negation; write x + y, not x - -y" at
+  | No_member { base; member } -> refused_at (Printf.sprintf "`%s` has no member `%s`" base.spelling member.spelling) member.at
+  | Push_as_value at -> refused_at "array method `.push()` is a statement and gives no value" at
+  | Negated_twice at -> refused_at "double negation (`--x` or `- -x`) is not allowed; write `x`" at
+  | Subtracts_negation at -> refused_at "subtracting a negation (`x - -y`) is not allowed; write `x + y`" at
   | Condition_as_value at -> refused_at "expected a numeric expression" at
   | Value_as_condition at -> refused_at "expected a boolean condition" at
-  | Not_twice at -> refused_at "double `not` (`not not x`) is not allowed; write `x`" at
-  | Let_in_block at ->
-      refused_at (Printf.sprintf "`%s` is not allowed inside `%s` or a loop" (Lex.keyword_text Lex.Let) (Lex.keyword_text Lex.If)) at
+  | Not_twice at -> refused_at (Printf.sprintf "double `%s` (`not not x`) is not allowed; write `x`" (Lex.keyword_text Lex.Not)) at
+  | Let_in_block at -> refused_at (Printf.sprintf "`%s` is not allowed inside `%s` or a loop" let_text (Lex.keyword_text Lex.If)) at
   | Empty_block at -> refused_at "empty block is not allowed" at
 
 let ( let* ) = Result.bind
 
-let next end_at = function
-  | [] -> Error (Ended_early end_at)
-  | token :: rest -> Ok (token, rest)
+let expected_at expected at = Error (Expected { expected; at })
+let expected_token expected token = expected_at expected token.Lex.at
+let expected_next expected end_at = function [] -> expected_at expected end_at | token :: _ -> expected_token expected token
+let next expected end_at = function [] -> expected_at expected end_at | token :: rest -> Ok (token, rest)
 
-let expect wanted end_at tokens =
-  let* token, rest = next end_at tokens in
-  if token.Lex.kind = wanted then Ok rest else Error (Unexpected token)
+let expect_kind expected kind end_at tokens =
+  let* token, rest = next expected end_at tokens in
+  if token.Lex.kind = kind then Ok rest else expected_token expected token
+
+let expect wanted = expect_kind (Punctuation_expected wanted) (Lex.Punctuation wanted)
+let expect_keyword wanted = expect_kind (Keyword_expected wanted) (Lex.Keyword wanted)
 
 let precedence = function Add | Subtract -> 1 | Multiply | Divide | Remainder -> 2
 
@@ -254,26 +288,29 @@ let bracket_at = function
       | Opens_index _ -> Some token.Lex.at
       | Opens_call | Selects _ | Operates _ | Compares _ | Assigns _ | Ends -> None)
 
-let name end_at tokens =
-  let* token, rest = next end_at tokens in
+let opens_call tokens =
+  match continuation tokens with Opens_call -> true | Opens_index _ | Selects _ | Operates _ | Compares _ | Assigns _ | Ends -> false
+
+let name wanted end_at tokens =
+  let* token, rest = next (Name_expected wanted) end_at tokens in
   match token.Lex.kind with
   | Lex.Name spelling -> Ok ({ spelling; at = token.Lex.at }, rest)
   | Lex.Keyword _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
-      Error (Unexpected token)
+      expected_token (Name_expected wanted) token
 
 let listed end_at item tokens =
   let rec more acc tokens =
     let* found, rest = item tokens in
-    let* token, after = next end_at rest in
+    let* token, after = next (Punctuation_expected Lex.Close_paren) end_at rest in
     match role token.Lex.kind with
     | Separator -> more (found :: acc) after
     | Closing Paren -> Ok (List.rev (found :: acc), after)
     | Closing (Bracket | Brace) | Opening _ | Annotation | Operator _ | Relation _ | Assignment | Selection | Connective _
     | Question_mark | Plain ->
-        Error (Unexpected token)
+        expected_token (Punctuation_expected Lex.Close_paren) token
   in
   match tokens with
-  | [] -> Error (Ended_early end_at)
+  | [] -> more [] tokens
   | token :: rest -> (
       match role token.Lex.kind with
       | Closing Paren -> Ok ([], rest)
@@ -311,7 +348,7 @@ let expr_start = function
 let as_condition = function Condition condition -> Ok condition | Value value -> Error (Value_as_condition (arithmetic_start value))
 
 let rec operand end_at tokens =
-  let* token, rest = next end_at tokens in
+  let* token, rest = next Expression_expected end_at tokens in
   match token.Lex.kind with
   | Lex.Integer value -> Ok (Integer { value = Magnitude.of_lex value; at = token.Lex.at }, rest)
   | Lex.F64_literal value -> Ok (F64_literal { value = F64.of_lex value; at = token.Lex.at }, rest)
@@ -323,14 +360,16 @@ let rec operand end_at tokens =
           Ok (Call found, rest)
       | Opens_index rest ->
           let* index, rest = numeric end_at rest in
-          let* rest = expect (Lex.Punctuation Lex.Close_bracket) end_at rest in
+          let* rest = expect Lex.Close_bracket end_at rest in
           Ok (Index { array = named; index }, rest)
       | Selects rest -> (
-          let* member, rest = next end_at rest in
+          let* member, rest = next (Name_expected Member_name) end_at rest in
           match member.Lex.kind with
-          | Lex.Name "length" -> Ok (Length named, rest)
-          | Lex.Name _ | Lex.Keyword _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
-              Error (Unexpected member))
+          | Lex.Name spelling when spelling = length_text -> Ok (Length named, rest)
+          | Lex.Name spelling when spelling = push_text && opens_call rest -> Error (Push_as_value member.Lex.at)
+          | Lex.Name spelling -> Error (No_member { base = named; member = { spelling; at = member.Lex.at } })
+          | Lex.Keyword _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
+              expected_token (Name_expected Member_name) member)
       | Operates _ | Compares _ | Assigns _ | Ends -> Ok (Variable named, rest))
   | Lex.Keyword _ | Lex.Type _ | Lex.Punctuation _ -> (
       match role token.Lex.kind with
@@ -343,10 +382,10 @@ let rec operand end_at tokens =
       | Opening Paren -> grouped end_at token.Lex.at rest
       | Operator (Add | Multiply | Divide | Remainder) | Opening Brace | Closing _ | Separator | Annotation | Relation _
       | Assignment | Selection | Connective _ | Question_mark | Plain ->
-          Error (Unexpected token))
+          expected_token Expression_expected token)
 
 and call end_at callee tokens =
-  let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at tokens in
+  let* rest = expect Lex.Open_paren end_at tokens in
   let* arguments, rest = listed end_at (expr end_at) rest in
   Ok ({ callee; arguments }, rest)
 
@@ -368,29 +407,16 @@ and climb_from end_at least left tokens =
   | Opens_call | Opens_index _ | Selects _ | Compares _ | Assigns _ | Ends -> Ok (left, tokens)
 
 and grouped end_at opened tokens =
-  let* inner, rest = group_contents end_at opened tokens in
+  let* inner, rest = group_contents end_at tokens in
   match inner with
   | Ternary grouped -> Ok (Grouped { at = opened; grouped }, rest)
   | Plain_side (Value grouped) -> Ok (Grouped { at = opened; grouped = Arithmetic grouped }, rest)
   | Plain_side (Condition condition) -> Error (Condition_as_value (top_at condition))
 
-and group_contents end_at opened tokens =
-  match tokens with
-  | [] -> Error (Unclosed_group opened)
-  | first :: _ -> (
-      match role first.Lex.kind with
-      | Closing Paren -> Error (Empty_group opened)
-      | Closing (Bracket | Brace) | Opening _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection | Connective _
-      | Question_mark | Plain -> (
-          let* inner, rest = choice end_at tokens in
-          match rest with
-          | [] -> Error (Unclosed_group opened)
-          | token :: after -> (
-              match role token.Lex.kind with
-              | Closing Paren -> Ok (inner, after)
-              | Closing (Bracket | Brace) | Opening _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
-              | Connective _ | Question_mark | Plain ->
-                  Error (Unclosed_group opened))))
+and group_contents end_at tokens =
+  let* inner, rest = choice end_at tokens in
+  let* rest = expect Lex.Close_paren end_at rest in
+  Ok (inner, rest)
 
 and expr end_at tokens =
   let* found, rest = choice end_at tokens in
@@ -412,7 +438,7 @@ and choice end_at tokens =
       | Question_mark ->
           let* condition = as_condition found in
           let* chosen, after = expr end_at after in
-          let* after = expect (Lex.Punctuation Lex.Colon) end_at after in
+          let* after = expect Lex.Colon end_at after in
           let* otherwise, after = expr end_at after in
           Ok (Ternary (Choose { condition; chosen; otherwise }), after)
       | Opening _ | Closing _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection | Connective _ | Plain ->
@@ -498,7 +524,7 @@ and primary end_at tokens =
   | token :: after -> (
       match role token.Lex.kind with
       | Opening Paren -> (
-          let* inner, rest = group_contents end_at token.Lex.at after in
+          let* inner, rest = group_contents end_at after in
           let continued grouped =
             let* value, rest = climb_from end_at 1 (Operand (Grouped { at = token.Lex.at; grouped })) rest in
             Ok (Value value, rest)
@@ -526,75 +552,49 @@ let comparison end_at tokens =
   | Compares (relation, _, rest) ->
       let* right, rest = arithmetic end_at rest in
       Ok (Compare (relation, left, right), rest)
-  | Opens_call | Opens_index _ | Selects _ | Operates _ | Assigns _ | Ends -> (
-      match rest with [] -> Error (Ended_early end_at) | token :: _ -> Error (Unexpected token))
+  | Opens_call | Opens_index _ | Selects _ | Operates _ | Assigns _ | Ends -> expected_next Comparison_expected end_at rest
 
-let stray_close = function
-  | [] -> None
-  | token :: _ -> (
-      match role token.Lex.kind with
-      | Closing Paren -> Some token.Lex.at
-      | Closing (Bracket | Brace) | Opening _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
-      | Connective _ | Question_mark | Plain ->
-          None)
-
-let expect_unless_stray wanted end_at tokens =
-  match stray_close tokens with Some at -> Error (Unmatched_close at) | None -> expect wanted end_at tokens
-
-let semicolon = expect_unless_stray (Lex.Punctuation Lex.Semicolon)
-let opening_brace = expect_unless_stray (Lex.Punctuation Lex.Open_brace)
+let semicolon = expect Lex.Semicolon
+let opening_brace = expect Lex.Open_brace
 
 let annotation end_at tokens =
-  let* token, rest = next end_at tokens in
+  let* token, rest = next Type_expected end_at tokens in
   match token.Lex.kind with
   | Lex.Type word -> Ok (annotation_of word, rest)
-  | Lex.Name _ | Lex.Keyword _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
-      Error (Unexpected token)
+  | Lex.Name _ | Lex.Keyword _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ -> expected_token Type_expected token
 
 let held_type end_at tokens =
   let* annotation, rest = annotation end_at tokens in
-  match expect (Lex.Punctuation Lex.Open_bracket) end_at rest with
-  | Ok after -> (
-      let* after = expect (Lex.Punctuation Lex.Close_bracket) end_at after in
+  match continuation rest with
+  | Opens_index after -> (
+      let* after = expect Lex.Close_bracket end_at after in
       match bracket_at after with Some at -> Error (Array_of_arrays at) | None -> Ok (Array_typed annotation, after))
-  | Error _ -> Ok (Scalar_typed annotation, rest)
+  | Opens_call | Selects _ | Operates _ | Compares _ | Assigns _ | Ends -> Ok (Scalar_typed annotation, rest)
 
-let typed end_at untyped tokens =
-  match tokens with
-  | [] -> Error (Ended_early end_at)
-  | token :: rest -> (
-      match role token.Lex.kind with
-      | Annotation -> held_type end_at rest
-      | Opening _ | Closing _ | Separator | Operator _ | Relation _ | Assignment | Selection | Connective _ | Question_mark
-      | Plain -> Error untyped)
+let typed end_at tokens =
+  let* rest = expect Lex.Colon end_at tokens in
+  held_type end_at rest
 
 let parameter end_at tokens =
-  let* bound, rest = name end_at tokens in
-  let* takes, rest = typed end_at (Untyped bound) rest in
+  let* bound, rest = name Parameter_name end_at tokens in
+  let* takes, rest = typed end_at rest in
   Ok ({ bound; takes }, rest)
 
 let given end_at named tokens =
-  match tokens with
-  | [] -> Error (Ended_early end_at)
-  | token :: rest -> (
-      match role token.Lex.kind with
-      | Annotation -> (
-          let* found, rest = next end_at rest in
-          match found.Lex.kind with
-          | Lex.Type word -> (
-              match bracket_at rest with Some _ -> Error (Array_return named) | None -> Ok (Gives (annotation_of word), rest))
-          | Lex.Keyword Lex.Void -> Ok (Gives_nothing, rest)
-          | Lex.Keyword
-              ( Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of
-              | Lex.If | Lex.Else | Lex.Expect | Lex.And | Lex.Or | Lex.Not )
-          | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
-              Error (Unexpected found))
-      | Opening _ | Closing _ | Separator | Operator _ | Relation _ | Assignment | Selection | Connective _ | Question_mark | Plain ->
-          Error (Untyped_return named))
+  let* rest = expect Lex.Colon end_at tokens in
+  let* found, rest = next Type_expected end_at rest in
+  match found.Lex.kind with
+  | Lex.Type word -> ( match bracket_at rest with Some _ -> Error (Array_return named) | None -> Ok (Gives (annotation_of word), rest))
+  | Lex.Keyword Lex.Void -> Ok (Gives_nothing, rest)
+  | Lex.Keyword
+      ( Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If
+      | Lex.Else | Lex.Expect | Lex.And | Lex.Or | Lex.Not )
+  | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
+      expected_token Type_expected found
 
 let items end_at tokens =
   let rec more acc tokens =
-    let* token, after = next end_at tokens in
+    let* token, after = next (Punctuation_expected Lex.Close_bracket) end_at tokens in
     match role token.Lex.kind with
     | Separator ->
         let* found, rest = expr end_at after in
@@ -602,112 +602,119 @@ let items end_at tokens =
     | Closing Bracket -> Ok (List.rev acc, after)
     | Closing (Paren | Brace) | Opening _ | Annotation | Operator _ | Relation _ | Assignment | Selection | Connective _
     | Question_mark | Plain ->
-        Error (Unexpected token)
+        expected_token (Punctuation_expected Lex.Close_bracket) token
+  in
+  let some () =
+    let* first, rest = expr end_at tokens in
+    let* others, rest = more [] rest in
+    Ok (first :: others, rest)
   in
   match tokens with
-  | [] -> Error (Ended_early end_at)
+  | [] -> some ()
   | token :: after -> (
       match role token.Lex.kind with
       | Closing Bracket -> Ok ([], after)
       | Closing (Paren | Brace) | Opening _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
       | Connective _ | Question_mark | Plain ->
-          let* first, rest = expr end_at tokens in
-          let* others, rest = more [] rest in
-          Ok (first :: others, rest))
+          some ())
 
 let scalar_binding end_at at bound annotation tokens =
-  let* rest = expect (Lex.Punctuation Lex.Equals) end_at tokens in
+  let* rest = expect Lex.Equals end_at tokens in
   let* init, rest = expr end_at rest in
   let* rest = semicolon end_at rest in
   Ok ({ at; bound; typed = annotation; init }, rest)
 
 let binding end_at at tokens =
-  let* bound, rest = name end_at tokens in
-  let* typed, rest = typed end_at (Untyped bound) rest in
+  let* bound, rest = name Const_name end_at tokens in
+  let* typed, rest = typed end_at rest in
   match typed with
   | Scalar_typed annotation ->
       let* found, rest = scalar_binding end_at at bound annotation rest in
       Ok (Scalar_binding found, rest)
   | Array_typed element -> (
-      let* rest = expect (Lex.Punctuation Lex.Equals) end_at rest in
-      match bracket_at rest with
-      | None -> Error (Array_alias bound)
-      | Some _ ->
-          let* rest = expect (Lex.Punctuation Lex.Open_bracket) end_at rest in
+      let* rest = expect Lex.Equals end_at rest in
+      match continuation rest with
+      | Opens_index rest ->
           let* elements, rest = items end_at rest in
           let* rest = semicolon end_at rest in
-          Ok (Array_binding { at; bound; element; elements }, rest))
+          Ok (Array_binding { at; bound; element; elements }, rest)
+      | Opens_call | Selects _ | Operates _ | Compares _ | Assigns _ | Ends -> Error (Array_alias bound))
 
 let range end_at tokens =
-  let* token, rest = next end_at tokens in
-  let only = Error (Range_only token.Lex.at) in
+  let* token, rest = next Range_expected end_at tokens in
   match token.Lex.kind with
-  | Lex.Name "range" -> (
-      match expect (Lex.Punctuation Lex.Open_paren) end_at rest with
-      | Error _ -> only
-      | Ok rest -> (
-          let* bounds, rest = listed end_at (numeric end_at) rest in
-          match bounds with
-          | [ lo; hi ] -> Ok (lo, hi, rest)
-          | [] | [ _ ] | _ :: _ :: _ :: _ -> Error (Range_arguments token.Lex.at)))
+  | Lex.Name spelling when spelling = range_text ->
+      let* rest = expect Lex.Open_paren end_at rest in
+      let* lo, rest = numeric end_at rest in
+      let* rest = expect Lex.Comma end_at rest in
+      let* hi, rest = numeric end_at rest in
+      let* rest = expect Lex.Close_paren end_at rest in
+      Ok (lo, hi, rest)
   | Lex.Name _ | Lex.Keyword _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
-      only
+      expected_token Range_expected token
 
 let rec step end_at tokens =
-  let* token, rest = next end_at tokens in
+  let* token, rest = next Statement_expected end_at tokens in
   match token.Lex.kind with
   | Lex.Name spelling -> (
       let named = { spelling; at = token.Lex.at } in
-      match continuation rest with
-      | Assigns rest ->
+      match printer_named spelling with
+      | Some printer ->
+          let* rest = expect Lex.Open_paren end_at rest in
           let* value, rest = expr end_at rest in
+          let* rest = expect Lex.Close_paren end_at rest in
           let* rest = semicolon end_at rest in
-          Ok (Assign { target = named; value }, rest)
-      | Opens_index rest ->
-          let* index, rest = numeric end_at rest in
-          let* rest = expect (Lex.Punctuation Lex.Close_bracket) end_at rest in
-          let* rest = expect (Lex.Punctuation Lex.Equals) end_at rest in
-          let* value, rest = expr end_at rest in
-          let* rest = semicolon end_at rest in
-          Ok (Assign_index { array = named; index; value }, rest)
-      | Selects rest -> (
-          let* member, rest = next end_at rest in
-          match member.Lex.kind with
-          | Lex.Name "push" ->
-              let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
+          Ok (Print { at = token.Lex.at; printer; value }, rest)
+      | None -> (
+          match continuation rest with
+          | Assigns rest ->
               let* value, rest = expr end_at rest in
-              let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
               let* rest = semicolon end_at rest in
-              Ok (Push { array = named; value }, rest)
-          | Lex.Name _ | Lex.Keyword _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
-              Error (Unexpected member))
-      | Opens_call | Operates _ | Compares _ | Ends ->
-          let* found, rest = call end_at named rest in
-          let* rest = semicolon end_at rest in
-          Ok (Invoke found, rest))
+              Ok (Assign { target = named; value }, rest)
+          | Opens_index rest ->
+              let* index, rest = numeric end_at rest in
+              let* rest = expect Lex.Close_bracket end_at rest in
+              let* rest = expect Lex.Equals end_at rest in
+              let* value, rest = expr end_at rest in
+              let* rest = semicolon end_at rest in
+              Ok (Assign_index { array = named; index; value }, rest)
+          | Selects rest -> (
+              let* member, rest = next Push_expected end_at rest in
+              match member.Lex.kind with
+              | Lex.Name spelling when spelling = push_text ->
+                  let* rest = expect Lex.Open_paren end_at rest in
+                  let* value, rest = expr end_at rest in
+                  let* rest = expect Lex.Close_paren end_at rest in
+                  let* rest = semicolon end_at rest in
+                  Ok (Push { array = named; value }, rest)
+              | Lex.Name spelling when opens_call rest -> Error (No_member { base = named; member = { spelling; at = member.Lex.at } })
+              | Lex.Name _ | Lex.Keyword _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
+                  expected_token Push_expected member)
+          | Opens_call ->
+              let* found, rest = call end_at named rest in
+              let* rest = semicolon end_at rest in
+              Ok (Invoke found, rest)
+          | Operates _ | Compares _ | Ends -> expected_next (Punctuation_expected Lex.Equals) end_at rest))
   | Lex.Keyword Lex.Expect -> (
       let* found, rest = comparison end_at rest in
       let* rest = semicolon end_at rest in
       match found with
       | Compare (relation, actual, expected) -> Ok (Expect { at = token.Lex.at; relation; actual; expected }, rest))
   | Lex.Keyword Lex.If ->
-      let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
+      let* rest = expect Lex.Open_paren end_at rest in
       let* condition, rest = condition end_at rest in
-      let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
+      let* rest = expect Lex.Close_paren end_at rest in
       let* rest = opening_brace end_at rest in
       let* chosen, rest = nested end_at rest [] in
       let* otherwise, rest = alternative end_at rest in
       Ok (If { at = token.Lex.at; condition; chosen; otherwise }, rest)
   | Lex.Keyword Lex.Return -> (
-      match stray_close rest with
-      | Some at -> Error (Unmatched_close at)
-      | None -> (
-          match semicolon end_at rest with
-          | Ok after -> Ok (Return_nothing { at = token.Lex.at }, after)
-          | Error _ ->
-              let* value, rest = expr end_at rest in
-              let* rest = semicolon end_at rest in
-              Ok (Return { at = token.Lex.at; value }, rest)))
+      match semicolon end_at rest with
+      | Ok after -> Ok (Return_nothing { at = token.Lex.at }, after)
+      | Error _ ->
+          let* value, rest = expr end_at rest in
+          let* rest = semicolon end_at rest in
+          Ok (Return { at = token.Lex.at; value }, rest))
   | Lex.Keyword Lex.Break ->
       let* rest = semicolon end_at rest in
       Ok (Jump { at = token.Lex.at; jump = Break }, rest)
@@ -715,35 +722,25 @@ let rec step end_at tokens =
       let* rest = semicolon end_at rest in
       Ok (Jump { at = token.Lex.at; jump = Continue }, rest)
   | Lex.Keyword Lex.While ->
-      let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
+      let* rest = expect Lex.Open_paren end_at rest in
       let* condition, rest = condition end_at rest in
-      let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
+      let* rest = expect Lex.Close_paren end_at rest in
       let* rest = opening_brace end_at rest in
       let* body, rest = nested end_at rest [] in
       Ok (Loop (While { at = token.Lex.at; condition; body }), rest)
   | Lex.Keyword Lex.For ->
-      let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
-      let* word, rest = next end_at rest in
-      let* () =
-        match word.Lex.kind with
-        | Lex.Keyword Lex.Const -> Ok ()
-        | Lex.Keyword Lex.Let -> Error (Range_let word.Lex.at)
-        | Lex.Keyword
-            ( Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else
-            | Lex.Expect | Lex.Void | Lex.And | Lex.Or | Lex.Not )
-        | Lex.Type _ | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
-            Error (Unexpected word)
-      in
-      let* counter, rest = name end_at rest in
-      let* rest = expect (Lex.Keyword Lex.Of) end_at rest in
+      let* rest = expect Lex.Open_paren end_at rest in
+      let* rest = expect_keyword Lex.Const end_at rest in
+      let* counter, rest = name Loop_variable_name end_at rest in
+      let* rest = expect_keyword Lex.Of end_at rest in
       let* lo, hi, rest = range end_at rest in
-      let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
+      let* rest = expect Lex.Close_paren end_at rest in
       let* rest = opening_brace end_at rest in
       let* body, rest = nested end_at rest [] in
       Ok (Loop (Range { counter; lo; hi; body }), rest)
   | Lex.Keyword (Lex.Let | Lex.Const | Lex.Function | Lex.Of | Lex.Else | Lex.Void | Lex.And | Lex.Or | Lex.Not) | Lex.Type _
   | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
-      Error (Unexpected token)
+      expected_token Statement_expected token
 
 and alternative end_at tokens =
   match tokens with
@@ -751,7 +748,7 @@ and alternative end_at tokens =
   | token :: rest -> (
       match token.Lex.kind with
       | Lex.Keyword Lex.Else -> (
-          let* after, inside = next end_at rest in
+          let* after, inside = next (Punctuation_expected Lex.Open_brace) end_at rest in
           match after.Lex.kind with
           | Lex.Keyword Lex.If ->
               let* found, rest = step end_at rest in
@@ -764,7 +761,7 @@ and alternative end_at tokens =
               | Opening Brace -> nested end_at inside []
               | Opening (Paren | Bracket) | Closing _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
               | Connective _ | Question_mark | Plain ->
-                  Error (Unexpected after)))
+                  expected_token (Punctuation_expected Lex.Open_brace) after))
       | Lex.Keyword
           ( Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If
           | Lex.Expect | Lex.Void | Lex.And | Lex.Or | Lex.Not )
@@ -773,7 +770,7 @@ and alternative end_at tokens =
 
 and nested end_at tokens acc =
   match tokens with
-  | [] -> Error (Ended_early end_at)
+  | [] -> expected_at (Punctuation_expected Lex.Close_brace) end_at
   | token :: rest -> (
       match token.Lex.kind with
       | Lex.Keyword Lex.Const ->
@@ -792,14 +789,14 @@ and nested end_at tokens acc =
               nested end_at rest (Nested_step found :: acc)))
 
 let let_binding end_at at tokens =
-  let* bound, rest = name end_at tokens in
-  let* typed, rest = typed end_at (Untyped bound) rest in
+  let* bound, rest = name Let_name end_at tokens in
+  let* typed, rest = typed end_at rest in
   match typed with
   | Scalar_typed annotation -> scalar_binding end_at at bound annotation rest
   | Array_typed _ -> Error (Array_let bound)
 
-let rec statement end_at tokens =
-  let* token, rest = next end_at tokens in
+let statement end_at tokens =
+  let* token, rest = next Statement_expected end_at tokens in
   match token.Lex.kind with
   | Lex.Keyword Lex.Let ->
       let* found, rest = let_binding end_at token.Lex.at rest in
@@ -807,43 +804,47 @@ let rec statement end_at tokens =
   | Lex.Keyword Lex.Const ->
       let* found, rest = binding end_at token.Lex.at rest in
       Ok (Const found, rest)
-  | Lex.Keyword Lex.Function ->
-      let* named, rest = name end_at rest in
-      let* rest = expect (Lex.Punctuation Lex.Open_paren) end_at rest in
-      let* parameters, rest = listed end_at (parameter end_at) rest in
-      let* gives, rest = given end_at named rest in
-      let* rest = expect (Lex.Punctuation Lex.Open_brace) end_at rest in
-      let* body, rest = block end_at rest [] in
-      Ok (Function { named; parameters; gives; body }, rest)
-  | Lex.Name _
   | Lex.Keyword
-      ( Lex.Expect | Lex.Void | Lex.And | Lex.Or | Lex.Not | Lex.If | Lex.Return | Lex.Break | Lex.Continue | Lex.While
-      | Lex.For ) ->
+      ( Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else | Lex.Expect
+      | Lex.Void | Lex.And | Lex.Or | Lex.Not )
+  | Lex.Name _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
       let* found, rest = step end_at tokens in
       Ok (Step found, rest)
-  | Lex.Keyword (Lex.Of | Lex.Else) | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _
-  | Lex.Punctuation _ -> Error (Unexpected token)
 
-and block end_at tokens acc =
-  let more () =
-    let* found, rest = statement end_at tokens in
-    block end_at rest (found :: acc)
-  in
+let rec block end_at tokens acc =
   match tokens with
-  | [] -> more ()
+  | [] -> expected_at (Punctuation_expected Lex.Close_brace) end_at
   | token :: rest -> (
       match role token.Lex.kind with
       | Closing Brace -> Ok (List.rev acc, rest)
       | Closing (Paren | Bracket) | Opening _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
       | Connective _ | Question_mark | Plain ->
-          more ())
+          let* found, rest = statement end_at tokens in
+          block end_at rest (found :: acc))
+
+let top end_at token rest =
+  match token.Lex.kind with
+  | Lex.Keyword Lex.Function ->
+      let* named, rest = name Function_name end_at rest in
+      let* rest = expect Lex.Open_paren end_at rest in
+      let* parameters, rest = listed end_at (parameter end_at) rest in
+      let* gives, rest = given end_at named rest in
+      let* rest = opening_brace end_at rest in
+      let* body, rest = block end_at rest [] in
+      Ok (Function { named; parameters; gives; body }, rest)
+  | Lex.Keyword
+      ( Lex.Let | Lex.Const | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else
+      | Lex.Expect | Lex.Void | Lex.And | Lex.Or | Lex.Not )
+  | Lex.Name _ | Lex.Type _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
+      let* found, rest = statement end_at (token :: rest) in
+      Ok (Statement found, rest)
 
 let run { Lex.tokens; end_at } =
   let rec go tokens acc =
     match tokens with
     | [] -> Ok (List.rev acc)
-    | _ :: _ ->
-        let* found, rest = statement end_at tokens in
+    | token :: rest ->
+        let* found, rest = top end_at token rest in
         go rest (found :: acc)
   in
-  match tokens with [] -> Error (Ended_early end_at) | _ :: _ -> go tokens []
+  match tokens with [] -> Error Empty_program | _ :: _ -> go tokens []

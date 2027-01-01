@@ -1,1 +1,1 @@
-kava: refused: `a` is not expected here (line 3, column 12)
+kava: refused: expected `{` (line 3, column 12)

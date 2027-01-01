@@ -1,4 +1,4 @@
-// A group still open at the index's ] is refused at its (.
+// A group still open at the index's ] is refused at the ], where ) is expected.
 const XS: i64[] = [4, 5, 6];
 const I: i64 = 1;
 print_line(XS[(I]);
