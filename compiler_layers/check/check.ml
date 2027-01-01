@@ -577,11 +577,13 @@ let rec exit_of = function
   | Parse.Return _ | Parse.Return_nothing _ -> Some Returned
   | Parse.Jump { at = _; jump } -> Some (Jumped jump)
   | Parse.If { at = _; condition = _; chosen; otherwise } -> (
-      let last steps = match List.rev steps with found :: _ -> exit_of found | [] -> None in
+      let last items = match List.rev items with found :: _ -> nested_exit found | [] -> None in
       match (last chosen, last otherwise) with
       | Some chosen, Some otherwise -> Some (if chosen = otherwise then chosen else Branched)
       | None, (Some _ | None) | Some _, None -> None)
   | Parse.Assign _ | Parse.Assign_index _ | Parse.Push _ | Parse.Invoke _ | Parse.Expect _ | Parse.Loop _ -> None
+
+and nested_exit = function Parse.Nested_const _ -> None | Parse.Nested_step s -> exit_of s
 
 module Walk_block_to_list_every_local_it_assigns = struct
   let rec step : type r j. some_local list -> (r, j) step -> some_local list =
@@ -640,8 +642,8 @@ let rec step : type r k j.
  fun scope returning jumping local -> function
   | Parse.If { at = _; condition = tested; chosen; otherwise } ->
       let* condition = condition scope tested in
-      let* chosen, local = steps scope returning jumping local chosen in
-      let* otherwise, local = steps scope returning jumping local otherwise in
+      let* chosen, local = nested scope returning jumping local chosen in
+      let* otherwise, local = nested scope returning jumping local otherwise in
       Ok (If { condition; chosen; otherwise }, local)
   | Parse.Loop found ->
       let* found, local = loop scope returning local found in
@@ -730,26 +732,31 @@ let rec step : type r k j.
           let* value = declared scope (held_scalar held) value in
           Ok (Push { held; value }, local))
 
-and steps : type r k j.
-    (string * bound) list -> (r, k) returning -> (Parse.position -> Parse.jump -> (j, refusal) result) -> int -> Parse.step list -> ((r, j) statement list * int, refusal) result =
- fun scope returning jumping local parsed ->
-  let rec go local acc exited = function
+and nested : type r k j.
+    (string * bound) list -> (r, k) returning -> (Parse.position -> Parse.jump -> (j, refusal) result) -> int -> Parse.nested list -> ((r, j) statement list * int, refusal) result =
+ fun scope returning jumping local body ->
+  let rec go scope local acc exited = function
     | [] -> Ok (List.rev acc, local)
     | found :: rest -> (
         match exited with
-        | Some exit -> Error (Unreachable { exit; at = step_at found })
-        | None ->
-            let exits = exit_of found in
-            let* found, local = step scope returning jumping local found in
-            go local (Step found :: acc) exits rest)
+        | Some exit -> Error (Unreachable { exit; at = nested_at found })
+        | None -> (
+            let exits = nested_exit found in
+            match found with
+            | Parse.Nested_const b ->
+                let* id, store = bind scope local b in
+                go (((binding_name b).Parse.spelling, bound_local id) :: scope) (local + 1) (Bind store :: acc) exits rest
+            | Parse.Nested_step s ->
+                let* s, local = step scope returning jumping local s in
+                go scope local (Step s :: acc) exits rest))
   in
-  go local [] None parsed
+  go scope local [] None body
 
 and loop : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.loop -> (r loop * int, refusal) result =
  fun scope returning local -> function
   | Parse.While { at = _; condition = tested; body } ->
       let* condition = condition scope tested in
-      let* body, local = looped_body scope returning local body in
+      let* body, local = nested scope returning inside_a_loop local body in
       Ok (While { condition; body }, local)
   | Parse.Range { counter = named; lo = low; hi = high; body } -> (
       if Option.is_some (lookup scope named) then Error (Bound_twice named)
@@ -764,27 +771,8 @@ and loop : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.l
                 let counter = Local.make local scalar Const in
                 let limit = Local.make (local + 1) scalar Const in
                 let range_proof = proof_of counter lo hi in
-                let* body, local = looped_body ((named.Parse.spelling, Bound_counter range_proof) :: scope) returning (local + 2) body in
+                let* body, local = nested ((named.Parse.spelling, Bound_counter range_proof) :: scope) returning inside_a_loop (local + 2) body in
                 Ok (range_with_lengths_and_guard returning.values ~counter ~limit ~lo ~hi range_proof body, local)))
-
-and looped_body : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.nested list -> ((r, jump) statement list * int, refusal) result =
- fun scope returning local body ->
-  let rec go scope local acc exited = function
-    | [] -> Ok (List.rev acc, local)
-    | found :: rest -> (
-        match exited with
-        | Some exit -> Error (Unreachable { exit; at = nested_at found })
-        | None -> (
-            match found with
-            | Parse.Nested_const b ->
-                let* id, store = bind scope local b in
-                go (((binding_name b).Parse.spelling, bound_local id) :: scope) (local + 1) (Bind store :: acc) None rest
-            | Parse.Nested_step s ->
-                let exits = exit_of s in
-                let* s, local = step scope returning inside_a_loop local s in
-                go scope local (Step s :: acc) exits rest))
-  in
-  go scope local [] None body
 
 let statement scope returning local = function
   | Parse.Const b ->
@@ -919,7 +907,7 @@ module Walk_parsed_program_to_list_the_library_functions_and_globals_it_reaches 
     | Parse.Push { array; value } -> array.Parse.spelling :: expr value
     | Parse.Invoke { callee; arguments } -> callee.Parse.spelling :: List.concat_map expr arguments
     | Parse.Expect { at = _; relation = _; actual; expected } -> arithmetic actual @ arithmetic expected
-    | Parse.If { at = _; condition = tested; chosen; otherwise } -> condition tested @ List.concat_map step chosen @ List.concat_map step otherwise
+    | Parse.If { at = _; condition = tested; chosen; otherwise } -> condition tested @ List.concat_map nested chosen @ List.concat_map nested otherwise
     | Parse.Return { at = _; value } -> expr value
     | Parse.Return_nothing { at = _ } -> []
     | Parse.Jump { at = _; jump = _ } -> []

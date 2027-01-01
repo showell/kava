@@ -13,7 +13,11 @@ kava's subset has no holes, so a type goes everywhere its kind goes
   Unlike TypeScript, kava requires them and infers nothing.
 - **`const` and `let`**: JavaScript's spelling, Zig's strictness. A
   `const` is never assigned again, and a `let` that nothing assigns
-  again is refused, as Zig refuses a `var` that is never mutated.
+  again is refused, as Zig refuses a `var` that is never mutated. A
+  scalar `const` may stand inside an `if`'s branch or a loop's body, bound
+  to the end of that block as in JavaScript. An array is a top-level
+  `const` for now, and a `let` stands only at a function's or the
+  program's top, a provisional refusal (WORKING.md, section 3).
 - **Integer types `u8`, `u32`, `i32`, `u64`, `i64`**: Rust and Zig's
   names, and Roc's fixed-width integers. Machine integers, never a
   JavaScript number.

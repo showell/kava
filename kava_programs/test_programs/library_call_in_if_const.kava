@@ -1,0 +1,8 @@
+// A library function called only in a const inside an if's branch is still
+// reached, so the program takes it from the library.
+const x: f64 = -2.5;
+const zero: f64 = 0.0;
+if (x < zero) {
+  const size: f64 = abs(x);
+  print_line(size);
+}

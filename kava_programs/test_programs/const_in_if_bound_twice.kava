@@ -1,0 +1,7 @@
+// A const inside an if's branch may not bind again a name bound outside
+// it: a name is bound once.
+const limit: i64 = 5;
+if (limit > 2) {
+  const limit: i64 = 3;
+  print_line(limit);
+}

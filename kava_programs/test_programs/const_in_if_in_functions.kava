@@ -1,0 +1,25 @@
+// A const in an if's branch inside a function, valued or void: each branch
+// binds its own. The void function is kept small, so the inliner may take
+// it into its callers, branch const and all.
+function gap_over(n: i64, top: i64): i64 {
+  if (n > top) {
+    const over: i64 = n - top;
+    return over;
+  }
+  return 0;
+}
+function show_half(n: i64): void {
+  if (n % 2 == 0) {
+    const half: i64 = n / 2;
+    print_line(half);
+  } else {
+    print_line(n);
+  }
+}
+const SEVEN: i64 = 7;
+const TEN: i64 = 10;
+const FOURTEEN: i64 = 14;
+print_line(gap_over(FOURTEEN, TEN));
+print_line(gap_over(SEVEN, TEN));
+show_half(TEN);
+show_half(SEVEN);

@@ -1,0 +1,7 @@
+// An array inside an if's branch is refused for now, as in a loop or a
+// function.
+const limit: i64 = 5;
+if (limit > 2) {
+  const found: i64[] = [limit];
+  print_line(found[0]);
+}

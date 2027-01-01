@@ -1,4 +1,20 @@
-const a: i64 = 1;
-if (a < 2) {
-  const b: i64 = a;
+// A const inside an if's branch is bound for the rest of that branch only,
+// so each branch, and a later if, may bind the same name for a value of
+// its own, inside a loop too.
+const limit: i64 = 5;
+const THREE: i64 = 3;
+const SEVEN: i64 = 7;
+for (const v of range(THREE, SEVEN)) {
+  if (v < limit) {
+    const gap: i64 = limit - v;
+    print_line(gap);
+  } else {
+    const gap: i64 = v - limit;
+    const doubled: i64 = gap + gap;
+    print_line(doubled);
+  }
+}
+if (limit > 2) {
+  const gap: i64 = limit;
+  print_line(gap);
 }

@@ -94,7 +94,7 @@ type step =
   | Push of { array : name; value : expr }
   | Invoke of call
   | Expect of { at : position; relation : relation; actual : arithmetic; expected : arithmetic }
-  | If of { at : position; condition : condition; chosen : step list; otherwise : step list }
+  | If of { at : position; condition : condition; chosen : nested list; otherwise : nested list }
   | Return of { at : position; value : expr }
   | Return_nothing of { at : position }
   | Jump of { at : position; jump : jump }
@@ -132,6 +132,8 @@ type refusal =
   | Condition_as_value of position
   | Value_as_condition of position
   | Not_twice of position
+  | Let_in_block of position
+  | Empty_block of position
 
 let refusal_text = function
   | Unexpected token -> refused_at (Printf.sprintf "`%s` is not expected here" (Lex.text token.Lex.kind)) token.Lex.at
@@ -156,6 +158,9 @@ let refusal_text = function
   | Condition_as_value at -> refused_at "expected a numeric expression" at
   | Value_as_condition at -> refused_at "expected a boolean condition" at
   | Not_twice at -> refused_at "double `not` (`not not x`) is not allowed; write `x`" at
+  | Let_in_block at ->
+      refused_at (Printf.sprintf "`%s` is not allowed inside `%s` or a loop" (Lex.keyword_text Lex.Let) (Lex.keyword_text Lex.If)) at
+  | Empty_block at -> refused_at "empty block is not allowed" at
 
 let ( let* ) = Result.bind
 
@@ -687,7 +692,7 @@ let rec step end_at tokens =
       let* condition, rest = condition end_at rest in
       let* rest = expect (Lex.Punctuation Lex.Close_paren) end_at rest in
       let* rest = opening_brace end_at rest in
-      let* chosen, rest = steps end_at rest [] in
+      let* chosen, rest = nested end_at rest [] in
       let* otherwise, rest = alternative end_at rest in
       Ok (If { at = token.Lex.at; condition; chosen; otherwise }, rest)
   | Lex.Keyword Lex.Return -> (
@@ -747,13 +752,13 @@ and alternative end_at tokens =
           match after.Lex.kind with
           | Lex.Keyword Lex.If ->
               let* found, rest = step end_at rest in
-              Ok ([ found ], rest)
+              Ok ([ Nested_step found ], rest)
           | Lex.Keyword
               ( Lex.Let | Lex.Const | Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of
               | Lex.Else | Lex.Expect | Lex.Void | Lex.And | Lex.Or | Lex.Not )
           | Lex.Type _ | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ -> (
               match role after.Lex.kind with
-              | Opening Brace -> steps end_at inside []
+              | Opening Brace -> nested end_at inside []
               | Opening (Paren | Bracket) | Closing _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
               | Connective _ | Question_mark | Plain ->
                   Error (Unexpected after)))
@@ -763,17 +768,6 @@ and alternative end_at tokens =
       | Lex.Type _ | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ ->
           Ok ([], tokens))
 
-and steps end_at tokens acc =
-  match tokens with
-  | [] -> Error (Ended_early end_at)
-  | token :: rest -> (
-      match role token.Lex.kind with
-      | Closing Brace -> ( match acc with [] -> Error (Unexpected token) | _ :: _ -> Ok (List.rev acc, rest))
-      | Closing (Paren | Bracket) | Opening _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
-      | Connective _ | Question_mark | Plain ->
-          let* found, rest = step end_at tokens in
-          steps end_at rest (found :: acc))
-
 and nested end_at tokens acc =
   match tokens with
   | [] -> Error (Ended_early end_at)
@@ -782,12 +776,13 @@ and nested end_at tokens acc =
       | Lex.Keyword Lex.Const ->
           let* found, rest = binding end_at token.Lex.at rest in
           nested end_at rest (Nested_const found :: acc)
+      | Lex.Keyword Lex.Let -> Error (Let_in_block token.Lex.at)
       | Lex.Keyword
-          ( Lex.Let | Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else
+          ( Lex.Function | Lex.Return | Lex.Break | Lex.Continue | Lex.While | Lex.For | Lex.Of | Lex.If | Lex.Else
           | Lex.Expect | Lex.Void | Lex.And | Lex.Or | Lex.Not )
       | Lex.Type _ | Lex.Name _ | Lex.Integer _ | Lex.F64_literal _ | Lex.Punctuation _ -> (
           match role token.Lex.kind with
-          | Closing Brace -> ( match acc with [] -> Error (Unexpected token) | _ :: _ -> Ok (List.rev acc, rest))
+          | Closing Brace -> ( match acc with [] -> Error (Empty_block token.Lex.at) | _ :: _ -> Ok (List.rev acc, rest))
           | Closing (Paren | Bracket) | Opening _ | Separator | Annotation | Operator _ | Relation _ | Assignment | Selection
           | Connective _ | Question_mark | Plain ->
               let* found, rest = step end_at tokens in

@@ -1,0 +1,7 @@
+// A const inside an if's branch is unknown once the branch ends.
+const limit: i64 = 5;
+if (limit > 2) {
+  const half: i64 = limit / 2;
+  print_line(half);
+}
+print_line(half);
