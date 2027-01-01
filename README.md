@@ -71,7 +71,10 @@ targets: x86-64 executables, wasm, and kava's own VM, with Pascal a fourth
   brief (`brief.shale`) carries and refuses without. And `x86_diff.shale`,
   which shows how two x86 executables' code differs, addresses and padding
   aside: one program's base and now after a failing same_bytes, a
-  benchmark's frozen code against the last gate's build, or any two.
+  benchmark's frozen code against the last gate's build, or any two. And
+  `kava_rust_conformance.shale`, run by hand after the gate: kava-rust's
+  programs, read where they live, each held to what kava-rust expects of it,
+  with the features kava still lacks grouped by refusal.
 - `WORKING.md`: how kava is built, and the decisions it is built on.
 - `GOALS.md`: the kava programs we want to run.
 - `INFLUENCES.md`: the languages each built feature comes from.

@@ -68,6 +68,16 @@ optimizing work belongs to wasm and x86 (Steve 12-28: "We generally want
 our VM to be the backend that does the most straightforward
 'interpretation' of what the user wrote. Likewise for Pascal.").
 
+**kava stays aligned with kava-rust.** kava-rust, Gemini's Rust compiler
+for the same language, leads on features, and kava catches up and keeps
+pace (Steve 2027-01-01: "the general goal is to stay aligned with the rust
+compiler"). kava-rust's programs are kava's acceptance tests, read where
+they live and never copied (Steve 2027-01-01: "agree with leans"):
+quality_assurance/kava_rust_conformance.shale runs each one through kava
+as kava-rust expects it to go, and a catch-up column is done when its
+feature's programs run the same. The report measures; it is no part of
+the gate, since kava-rust's corpus grows daily.
+
 **kava is a fresh start; kava-compiler is a quarry.** kava-compiler carried
 too much debt to build on, so kava began again on 12-26, in columns from
 day one (Steve: "The amount of debt in kava-compiler is just too

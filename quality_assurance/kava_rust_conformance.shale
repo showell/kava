@@ -1,0 +1,105 @@
+-- quality_assurance/kava_rust_conformance.shale: how far kava agrees with
+-- kava-rust on kava-rust's own programs, the acceptance tests of kava's
+-- catch-up (WORKING.md, "kava stays aligned with kava-rust"). Each program
+-- in kava-rust's kava-programs/ is read where it lives, never copied,
+-- compiled by kava for the VM and run, and held to what kava-rust expects of
+-- it: its .out (and .trap, for one that traps) or its refusal (.refused).
+-- Run from kava's root after the gate, which builds the kava it reads:
+--
+--   shale quality_assurance/kava_rust_conformance.shale
+--   shale quality_assurance/kava_rust_conformance.shale save=_build/conformance.before
+--   shale quality_assurance/kava_rust_conformance.shale baseline=_build/conformance.before
+--
+-- It prints one line of counts, then the programs only kava accepts, the
+-- ones whose output differs, and the ones kava refuses that kava-rust runs,
+-- grouped by kava's refusal (the first line, without its position), most
+-- first: the first gap each program meets, so the features kava lacks.
+-- Two refusals count as agreeing whatever their words. `save=` writes each
+-- program's verdict to a file, and `baseline=` such a file, so the run
+-- prints only the programs whose verdict changed since: what a catch-up
+-- column moved. A measure, not a check: it fails only when it can't run.
+-- budget: steps=900000000 arena_bytes=2000000000 output_bytes=8000000 reads=100000
+
+const KAVA_PATH = "_build/default/command_line_tools/kava.exe"
+const KAVA_VM_PATH = "_build/default/command_line_tools/kava_vm.exe"
+if not exists(KAVA_PATH) or not exists(KAVA_VM_PATH) then fail("kava_rust_conformance: no kava build in _build: run the gate first") end
+const KAVA = real(KAVA_PATH)
+const KAVA_VM = real(KAVA_VM_PATH)
+const CORPUS = "repos:kava-rust/kava-programs"
+const SAVE = arg("save", "")
+const BASELINE = arg("baseline", "")
+
+function refusal_of(text)
+  local first = trim(split(trim(text), "\n")[1])
+  local m = re_find(first, "^(.*) \\(line [0-9]+, column [0-9]+\\)$")
+  if m ~= nil then return m.group end
+  return first
+end
+
+-- The verdict on one program, {verdict, why}.
+function verdict_of(src, work)
+  local stem = sub(src, 1, #src - 5)
+  local expect = "run"
+  if exists(stem .. ".refused") then expect = "refused" elseif exists(stem .. ".trap") then expect = "trap" end
+  local c = run({KAVA, "vm", real(src), work .. "/p.kvm"}, {timeout_ms = 30000, whole = 65536, want = "nonzero: kava_rust_conformance: kava refusing a kava-rust program is the finding"})
+  if c.code ~= 0 then
+    if expect == "refused" then return {verdict = "refused by both", why = ""} end
+    return {verdict = "refused by kava only", why = refusal_of(c.out)}
+  end
+  if expect == "refused" then return {verdict = "accepted by kava only", why = refusal_of(read(stem .. ".refused"))} end
+  local r = run({KAVA_VM, work .. "/p.kvm"}, {timeout_ms = 60000, whole = 8000000, want = "nonzero: kava_rust_conformance: a trap's exit is the finding"})
+  local want = read(stem .. ".out")
+  if expect == "trap" then want = want .. read(stem .. ".trap") end
+  if r.out == want then return {verdict = "same", why = ""} end
+  return {verdict = "output differs", why = ""}
+end
+
+const work = real(fresh_dir("scratch:", "kava_rust_conformance"))
+const head = trim(run({"git", "-C", real("repos:kava-rust"), "log", "-1", "--format=%h"}, {timeout_ms = 20000, whole = 100}).out)
+const programs = sort(glob(CORPUS .. "/*.kava"))
+if #programs == 0 then fail("kava_rust_conformance: " .. CORPUS .. " holds no program") end
+local counts = {}
+local listed = {}
+local refusals = {}
+local saved = {}
+for src in programs do
+  local name = basename(sub(src, 1, #src - 5))
+  local v = verdict_of(src, work)
+  counts[v.verdict] = get(counts, v.verdict, 0) + 1
+  push(saved, name .. "\t" .. v.verdict)
+  if v.verdict == "refused by kava only" then
+    push_at(refusals, v.why, name)
+  elseif v.verdict ~= "same" and v.verdict ~= "refused by both" then
+    push_at(listed, v.verdict, name .. (v.why ~= "" and (" (kava-rust: " .. v.why .. ")") or ""))
+  end
+end
+
+local tally = {}
+for v in {"same", "refused by both", "refused by kava only", "accepted by kava only", "output differs"} do push(tally, get(counts, v, 0) .. " " .. v) end
+print("kava_rust_conformance: " .. #programs .. " kava-rust programs at " .. head .. ": " .. join(tally, ", "))
+if BASELINE ~= "" then
+  local before = {}
+  for l in lines(read(BASELINE)) do
+    local parts = split(l, "\t")
+    before[parts[1]] = parts[2]
+  end
+  for l in saved do
+    local parts = split(l, "\t")
+    local was = get(before, parts[1], "new")
+    if was ~= parts[2] then print("  " .. parts[1] .. ": " .. was .. " -> " .. parts[2]) end
+  end
+else
+  for v in {"accepted by kava only", "output differs"} do
+    for n in get(listed, v, {}) do print(v .. ": " .. n) end
+  end
+  local order = {}
+  for why in keys(refusals) do push(order, tostring(1000000 - #refusals[why]) .. "\t" .. why) end
+  for k in sort(order) do
+    local why = sub(k, find(k, "\t") + 1)
+    print(#refusals[why] .. "  " .. why .. ": " .. join(refusals[why], ", "))
+  end
+end
+if SAVE ~= "" then
+  if exists(SAVE) then remove(SAVE) end
+  create(SAVE, join(saved, "\n") .. "\n")
+end
