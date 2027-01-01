@@ -15,9 +15,12 @@
 -- on different lines, and the ones kava refuses that kava-rust runs,
 -- grouped by kava's refusal (the first line, without its position), most
 -- first: the first gap each program meets, so the features kava lacks.
--- Two refusals agree whatever their words, counted apart by whether they
--- name the same line, so a refusal kava gives early (a syntax kava lacks)
--- shows beside kava-rust's later one. A run of kava or its VM that ends
+-- Two refusals on the same line are alike when their words are too, and
+-- otherwise are listed in other words, each kind once with kava's and
+-- kava-rust's words, since kava takes kava-rust's (WORKING.md, "kava stays
+-- aligned with kava-rust"). Refusals on different lines are counted apart,
+-- so a refusal kava gives early (a syntax kava lacks) shows beside
+-- kava-rust's later one. A run of kava or its VM that ends
 -- other than by exit 0 or 1 (a crash, a timeout) is a failure of kava's,
 -- and a program's exit is held to kava-rust's: 0, or 1 for a trap.
 -- `save=` writes each program's verdict to a file, and `baseline=` such a
@@ -67,8 +70,10 @@ function verdict_of(src, work)
   if failed ~= "" then return {verdict = "kava failed", why = "compiling, " .. failed} end
   if c.code ~= 0 then
     if expect ~= "refused" then return {verdict = "refused by kava only", why = refusal_of(c.out)} end
-    if line_of(c.out) == line_of(read(stem .. ".refused")) then return {verdict = "refused by both on the same line", why = ""} end
-    return {verdict = "refused by both on another line", why = ""}
+    local theirs = read(stem .. ".refused")
+    if line_of(c.out) ~= line_of(theirs) then return {verdict = "refused by both on another line", why = ""} end
+    if refusal_of(c.out) == refusal_of(theirs) then return {verdict = "refused alike", why = ""} end
+    return {verdict = "refused in other words", why = refusal_of(c.out) .. "\n    kava-rust: " .. refusal_of(theirs)}
   end
   if expect == "refused" then return {verdict = "accepted by kava only", why = refusal_of(read(stem .. ".refused"))} end
   local r = run({KAVA_VM, work .. "/p.kvm"}, {timeout_ms = 60000, whole = 8000000, want = "nonzero: kava_rust_conformance: a trap's exit is the finding"})
@@ -93,6 +98,7 @@ if #programs == 0 then fail("kava_rust_conformance: " .. CORPUS .. " holds no pr
 local counts = {}
 local listed = {}
 local refusals = {}
+local reworded = {}
 local saved = {}
 for src in programs do
   local name = basename(sub(src, 1, #src - 5))
@@ -101,13 +107,15 @@ for src in programs do
   push(saved, name .. "\t" .. v.verdict)
   if v.verdict == "refused by kava only" then
     push_at(refusals, v.why, name)
-  elseif v.verdict ~= "same" and v.verdict ~= "refused by both on the same line" then
+  elseif v.verdict == "refused in other words" then
+    push_at(reworded, v.why, name)
+  elseif v.verdict ~= "same" and v.verdict ~= "refused alike" then
     push_at(listed, v.verdict, name .. (v.why ~= "" and (" (kava-rust: " .. v.why .. ")") or ""))
   end
 end
 
 local tally = {}
-for v in {"same", "refused by both on the same line", "refused by both on another line", "refused by kava only", "accepted by kava only", "output differs", "kava failed"} do
+for v in {"same", "refused alike", "refused in other words", "refused by both on another line", "refused by kava only", "accepted by kava only", "output differs", "kava failed"} do
   push(tally, get(counts, v, 0) .. " " .. v)
 end
 print("kava_rust_conformance: " .. #programs .. " kava-rust programs at " .. head .. ": " .. join(tally, ", "))
@@ -133,6 +141,12 @@ else
   end
   local elsewhere = get(listed, "refused by both on another line", {})
   if #elsewhere > 0 then print("refused by both on another line: " .. join(elsewhere, ", ")) end
+  local worded = {}
+  for why in keys(reworded) do push(worded, tostring(1000000 - #reworded[why]) .. "\t" .. why) end
+  for k in sort(worded) do
+    local why = sub(k, find(k, "\t") + 1)
+    print("in other words, " .. #reworded[why] .. ": " .. join(reworded[why], ", ") .. "\n    kava: " .. why)
+  end
   local order = {}
   for why in keys(refusals) do push(order, tostring(1000000 - #refusals[why]) .. "\t" .. why) end
   for k in sort(order) do

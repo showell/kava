@@ -76,7 +76,9 @@ they live and never copied (Steve 2027-01-01: "agree with leans"):
 quality_assurance/kava_rust_conformance.shale runs each one through kava
 as kava-rust expects it to go, and a catch-up column is done when its
 feature's programs run the same. The report measures; it is no part of
-the gate, since kava-rust's corpus grows daily.
+the gate, since kava-rust's corpus grows daily. A refusal takes kava-rust's
+words, everywhere (Steve 2027-01-01: "agree, take kava-rust's wording
+everywhere, go"), and the report names each one whose words still differ.
 
 **kava is a fresh start; kava-compiler is a quarry.** kava-compiler carried
 too much debt to build on, so kava began again on 12-26, in columns from
