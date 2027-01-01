@@ -70,7 +70,8 @@ end = struct
 end
 
 type type_word = U8_word | U32_word | I32_word | U64_word | I64_word | F64_word
-type kind = Let | Const | Function | Return | While | For | Of | If | Else | Expect | Void | And | Or | Not | Type of type_word | Name of string | Integer of Magnitude.t | F64_literal of F64.t | Punctuation of punctuation
+type keyword = Let | Const | Function | Return | While | For | Of | If | Else | Expect | Void | And | Or | Not
+type kind = Keyword of keyword | Type of type_word | Name of string | Integer of Magnitude.t | F64_literal of F64.t | Punctuation of punctuation
 type token = { kind : kind; at : position }
 type tokens = { tokens : token list; end_at : position }
 
@@ -113,7 +114,7 @@ let type_word_text = function
   | I64_word -> "i64"
   | F64_word -> "f64"
 
-let text = function
+let keyword_text = function
   | Let -> "let"
   | Const -> "const"
   | Function -> "function"
@@ -128,6 +129,9 @@ let text = function
   | And -> "and"
   | Or -> "or"
   | Not -> "not"
+
+let text = function
+  | Keyword k -> keyword_text k
   | Type word -> type_word_text word
   | Name spelling -> spelling
   | Integer n -> Magnitude.to_string n
@@ -154,20 +158,20 @@ let rec line_end source i =
   if i < String.length source && source.[i] <> '\n' then line_end source (i + 1) else i
 
 let word = function
-  | "let" -> Let
-  | "const" -> Const
-  | "function" -> Function
-  | "return" -> Return
-  | "while" -> While
-  | "for" -> For
-  | "of" -> Of
-  | "if" -> If
-  | "else" -> Else
-  | "and" -> And
-  | "or" -> Or
-  | "not" -> Not
-  | "expect" -> Expect
-  | "void" -> Void
+  | "let" -> Keyword Let
+  | "const" -> Keyword Const
+  | "function" -> Keyword Function
+  | "return" -> Keyword Return
+  | "while" -> Keyword While
+  | "for" -> Keyword For
+  | "of" -> Keyword Of
+  | "if" -> Keyword If
+  | "else" -> Keyword Else
+  | "and" -> Keyword And
+  | "or" -> Keyword Or
+  | "not" -> Keyword Not
+  | "expect" -> Keyword Expect
+  | "void" -> Keyword Void
   | "u8" -> Type U8_word
   | "u32" -> Type U32_word
   | "u64" -> Type U64_word
