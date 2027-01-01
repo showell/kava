@@ -588,11 +588,9 @@ module Walk_block_to_list_every_local_it_assigns = struct
    fun found -> function
     | Assign { local; value = _ } -> Some_local (Let_local.local local) :: found
     | If { condition = _; chosen; otherwise } -> List.fold_left statement (List.fold_left statement found chosen) otherwise
-    | Loop (While { condition = _; body }) -> List.fold_left looped found body
-    | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> List.fold_left looped found body
+    | Loop (While { condition = _; body }) -> List.fold_left statement found body
+    | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> List.fold_left statement found body
     | Print _ | Draw_line _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ | Loop_jump _ -> found
-
-  and looped : type r j. some_local list -> (r, j) looped -> some_local list = fun found -> function Bind_each _ -> found | Each s -> step found s
 
   and statement : type r j. some_local list -> (r, j) statement -> some_local list = fun found -> function Bind _ -> found | Step s -> step found s
 
@@ -769,7 +767,7 @@ and loop : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.l
                 let* body, local = looped_body ((named.Parse.spelling, Bound_counter range_proof) :: scope) returning (local + 2) body in
                 Ok (range_with_lengths_and_guard returning.values ~counter ~limit ~lo ~hi range_proof body, local)))
 
-and looped_body : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.nested list -> ((r, jump) looped list * int, refusal) result =
+and looped_body : type r k. (string * bound) list -> (r, k) returning -> int -> Parse.nested list -> ((r, jump) statement list * int, refusal) result =
  fun scope returning local body ->
   let rec go scope local acc exited = function
     | [] -> Ok (List.rev acc, local)
@@ -780,11 +778,11 @@ and looped_body : type r k. (string * bound) list -> (r, k) returning -> int -> 
             match found with
             | Parse.Nested_const b ->
                 let* id, store = bind scope local b in
-                go (((binding_name b).Parse.spelling, bound_local id) :: scope) (local + 1) (Bind_each store :: acc) None rest
+                go (((binding_name b).Parse.spelling, bound_local id) :: scope) (local + 1) (Bind store :: acc) None rest
             | Parse.Nested_step s ->
                 let exits = exit_of s in
                 let* s, local = step scope returning inside_a_loop local s in
-                go scope local (Each s :: acc) exits rest))
+                go scope local (Step s :: acc) exits rest))
   in
   go scope local [] None body
 
@@ -838,13 +836,9 @@ module Walk_function_body_to_retype_it_as_returning_nothing_if_it_holds_no_retur
         match (each_rebuilt statement chosen, each_rebuilt statement otherwise) with
         | Some chosen, Some otherwise -> Some (If { condition; chosen; otherwise })
         | None, (Some _ | None) | Some _, None -> None)
-    | Loop (While { condition; body }) -> Option.map (fun body -> Loop (While { condition; body })) (each_rebuilt looped body)
+    | Loop (While { condition; body }) -> Option.map (fun body -> Loop (While { condition; body })) (each_rebuilt statement body)
     | Loop (Range { counter; limit; lo; hi; body; lengths; guard }) ->
-        Option.map (fun body -> Loop (Range { counter; limit; lo; hi; body; lengths; guard })) (each_rebuilt looped body)
-
-  and looped : type r j. (r, j) looped -> (nothing, j) looped option = function
-    | Bind_each found -> Some (Bind_each found)
-    | Each s -> Option.map (fun s -> Each s) (step s)
+        Option.map (fun body -> Loop (Range { counter; limit; lo; hi; body; lengths; guard })) (each_rebuilt statement body)
 
   and statement : type r j. (r, j) statement -> (nothing, j) statement option = function
     | Bind found -> Some (Bind found)

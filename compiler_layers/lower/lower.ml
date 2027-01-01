@@ -617,17 +617,6 @@ let rec block : type a r j. env -> (env -> defs -> a -> r) -> (a, j) Check.state
       let more, env = block env returned rest in
       (code @ more, env)
 
-and looped_block : type a r j. env -> (env -> defs -> a -> r) -> (a, j) Check.looped list -> (r, j) statement list =
- fun env returned body ->
-  match body with
-  | [] -> []
-  | Check.Bind_each store :: rest ->
-      let code, env = bind env store in
-      code @ looped_block env returned rest
-  | Check.Each s :: rest ->
-      let code = step env returned s in
-      code @ looped_block env returned rest
-
 and step : type a r j. env -> (env -> defs -> a -> r) -> (a, j) Check.step -> (r, j) statement list =
  fun env returned found ->
   match found with
@@ -679,7 +668,8 @@ and step : type a r j. env -> (env -> defs -> a -> r) -> (a, j) Check.step -> (r
       let defs = ref [] in
       let condition = condition env defs tested in
       let computed = List.rev !defs in
-      [ While { computed; condition; body = looped_block (nested env) returned body } ]
+      let body, _ = block (nested env) returned body in
+      [ While { computed; condition; body } ]
   | Check.Loop (Check.Range { counter; limit; lo; hi; body; lengths; guard }) ->
       let defs = ref [] in
       let lo = arithmetic env defs lo in
@@ -697,7 +687,7 @@ and step : type a r j. env -> (env -> defs -> a -> r) -> (a, j) Check.step -> (r
         let value = Value.make (fresh env.numbering) (Value.scalar lo) in
         let proving = { counter; pairs = [] } in
         let inner = nested { env with consts = Consts.add counter value env.consts; ranges = proving :: env.ranges } in
-        let body = looped_block inner returned body in
+        let body, _ = block inner returned body in
         let proved = List.rev_map (fun (Proved_pair (_, at)) -> at) proving.pairs in
         [ Range { counter = value; lo; hi; proved; body } ]
       in

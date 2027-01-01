@@ -197,16 +197,11 @@ let lower ({ Check.functions; main } as checked) : code =
     | Check.Loop_jump jump -> jumped jump
     | Check.Loop found -> loop base enclosing returning found
   
-  and looped : type a r j. int -> Check.some_held list -> (a -> r) -> (j -> (r, j) statement list) -> (a, j) Check.looped -> (r, j) statement list =
-   fun base enclosing returning jumped -> function
-    | Check.Bind_each found -> [ initialized found ]
-    | Check.Each s -> step base enclosing returning jumped s
-  
   and while_loop : type a r j.
-      int -> Check.some_held list -> (a -> r) -> (r, Vocabulary.nothing) statement list -> test -> (a, Vocabulary.jump) Check.looped list -> (r, Vocabulary.jump) statement list -> (r, j) statement list =
+      int -> Check.some_held list -> (a -> r) -> (r, Vocabulary.nothing) statement list -> test -> (a, Vocabulary.jump) Check.statement list -> (r, Vocabulary.jump) statement list -> (r, j) statement list =
    fun base enclosing returning checks tested body stepped ->
     let jumped = function Vocabulary.Break -> [ Loop_jump Vocabulary.Break ] | Vocabulary.Continue -> stepped @ [ Loop_jump Vocabulary.Continue ] in
-    [ While { checks; test = tested; body = List.concat_map (looped base enclosing returning jumped) body @ stepped } ]
+    [ While { checks; test = tested; body = List.concat_map (statement base enclosing returning jumped) body @ stepped } ]
   
   and loop : type a r j. int -> Check.some_held list -> (a -> r) -> a Check.loop -> (r, j) statement list =
    fun base enclosing returning -> function

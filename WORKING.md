@@ -237,7 +237,7 @@ checked or parsed tree is a module `Walk_<root>_to_<what it does and
 returns>`, named as a sentence; the long name says it is expensive and does
 real work. It has one entry point, `walk`, and its levels in this order,
 those it reaches: operand, argument, array_expr, arithmetic, expr,
-comparison, condition, step, looped (nested, in the parsed tree), statement,
+comparison, condition, step, nested (in the parsed tree), statement,
 top. A walk answers one question. Several walks are cleaner than one walk
 doing several jobs at each node; a second walk answering a question another
 already answers is the smell (Steve 12-27: "What I want to really avoid is actually redundant walks").

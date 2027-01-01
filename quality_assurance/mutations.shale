@@ -233,12 +233,12 @@ const MUTATIONS = {
       let defs = ref [] in
       let condition = condition env defs tested in
       let computed = List.rev !defs in
-      [ While { computed; condition; body = looped_block (nested env) returned body } ]]=],
+      let body, _ = block (nested env) returned body in]=],
    new = [=[      let env = env in
       let defs = ref [] in
       let condition = condition env defs tested in
       let computed = List.rev !defs in
-      [ While { computed; condition; body = looped_block env returned body } ]]=],
+      let body, _ = block env returned body in]=],
    why = "Lower keeps a bounds check made in a while loop's body after the loop, where a loop that never ran never made it (either nesting alone holds it: the condition runs before every way out of the loop, its own failure or a break, so the checks of its leftmost comparison stand after it; a right operand's stay inside it)"},
   {name = "check_inliner_renames_each_local_once", file = "compiler_layers/check/inline.ml",
    old = [=[        renamed := Renamed (found, fresh) :: !renamed;]=],

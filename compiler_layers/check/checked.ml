@@ -220,22 +220,21 @@ type ('returns, 'jumps) step =
   | Return : 'returns -> ('returns, 'jumps) step
   | Loop : 'returns loop -> ('returns, 'jumps) step
   | Loop_jump : 'jumps -> ('returns, 'jumps) step
-and ('returns, 'jumps) looped = Bind_each of store | Each of ('returns, 'jumps) step
 and 'returns loop =
-  | While of { condition : condition; body : ('returns, jump) looped list }
+  | While of { condition : condition; body : ('returns, jump) statement list }
   | Range of {
       counter : integer_valued Local.t;
       limit : integer_valued Local.t;
       lo : integer_valued arithmetic;
       hi : integer_valued arithmetic;
-      body : ('returns, jump) looped list;
+      body : ('returns, jump) statement list;
       lengths : lengths;
       guard : guard;
     }
 and ('returns, 'jumps) statement = Bind of store | Step of ('returns, 'jumps) step
 
 type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
-type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : ('returns, jump) looped list; step : counter_step }
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : ('returns, jump) statement list; step : counter_step }
 
 type 'r returning_block = { earlier : ('r, nothing) statement list; last : 'r block_end }
 and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : condition; chosen : 'r returning_block; otherwise : 'r returning_block }
@@ -294,12 +293,9 @@ let as_literal : type k. k expr -> k operand option = function
 
 let rec step_binds : type r j. (r, j) step -> int = function
   | If { condition = _; chosen; otherwise } -> binds chosen + binds otherwise
-  | Loop (While { condition = _; body }) -> looped_binds body
-  | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> 2 + looped_binds body
+  | Loop (While { condition = _; body }) -> binds body
+  | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths = _; guard = _ }) -> 2 + binds body
   | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ | Loop_jump _ -> 0
-
-and looped_binds : type r j. (r, j) looped list -> int =
- fun body -> List.fold_left (fun count item -> match item with Bind_each _ -> count + 1 | Each s -> count + step_binds s) 0 body
 
 and statement_binds : type r j. (r, j) statement -> int = function Bind _ -> 1 | Step s -> step_binds s
 
@@ -315,12 +311,9 @@ let indexed_count = function
 
 let rec step_most_indexed : type r j. (r, j) step -> int = function
   | If { condition = _; chosen; otherwise } -> max (most_indexed chosen) (most_indexed otherwise)
-  | Loop (While { condition = _; body }) -> looped_most_indexed body
-  | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths; guard = _ }) -> max (indexed_count lengths) (looped_most_indexed body)
+  | Loop (While { condition = _; body }) -> most_indexed body
+  | Loop (Range { counter = _; limit = _; lo = _; hi = _; body; lengths; guard = _ }) -> max (indexed_count lengths) (most_indexed body)
   | Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Return _ | Loop_jump _ -> 0
-
-and looped_most_indexed : type r j. (r, j) looped list -> int =
- fun body -> List.fold_left (fun most item -> match item with Bind_each _ -> most | Each s -> max most (step_most_indexed s)) 0 body
 
 and most_indexed : type r j. (r, j) statement list -> int =
  fun statements -> List.fold_left (fun most statement -> match statement with Step s -> max most (step_most_indexed s) | Bind _ -> most) 0 statements
@@ -373,6 +366,3 @@ let rec returning_block_of statements =
       | None, _ | _, None -> None)
   | Step (Print _ | Draw_line _ | Assign _ | Assign_index _ | Assign_proved _ | Push _ | Expect _ | Run _ | Loop _) :: _ | Bind _ :: _ | [] -> None
   | Step (Loop_jump _) :: _ -> .
-
-let looped_of = function Bind store -> Bind_each store | Step s -> Each s
-let statement_of = function Bind_each store -> Bind store | Each s -> Step s

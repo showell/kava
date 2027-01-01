@@ -122,22 +122,21 @@ type ('returns, 'jumps) step =
   | Return : 'returns -> ('returns, 'jumps) step
   | Loop : 'returns loop -> ('returns, 'jumps) step
   | Loop_jump : 'jumps -> ('returns, 'jumps) step
-and ('returns, 'jumps) looped = Bind_each of store | Each of ('returns, 'jumps) step
 and 'returns loop =
-  | While of { condition : condition; body : ('returns, jump) looped list }
+  | While of { condition : condition; body : ('returns, jump) statement list }
   | Range of {
       counter : integer_valued Local.t;
       limit : integer_valued Local.t;
       lo : integer_valued arithmetic;
       hi : integer_valued arithmetic;
-      body : ('returns, jump) looped list;
+      body : ('returns, jump) statement list;
       lengths : lengths;
       guard : guard;
     }
 and ('returns, 'jumps) statement = Bind of store | Step of ('returns, 'jumps) step
 
 type counter_step = { counter : integer_valued Local.t; next : integer_valued expr }
-type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : ('returns, jump) looped list; step : counter_step }
+type 'returns range_loop = { set_counter : store; set_limit : store; condition : comparison; body : ('returns, jump) statement list; step : counter_step }
 
 type 'r returning_block = { earlier : ('r, nothing) statement list; last : 'r block_end }
 and 'r block_end = Ends_with_return of 'r | Ends_with_if of { condition : condition; chosen : 'r returning_block; otherwise : 'r returning_block }
@@ -233,12 +232,12 @@ module Inlined : sig
 end
 
 val inlined : checked -> Inlined.t
-val guarded_loop : limit:integer_valued Local.t -> Guard.t -> ('returns, jump) looped list -> comparison * ('returns, jump) looped list
+val guarded_loop : limit:integer_valued Local.t -> Guard.t -> ('returns, jump) statement list -> comparison * ('returns, jump) statement list
 
 val range_loop :
   counter:integer_valued Local.t ->
   limit:integer_valued Local.t ->
   lo:integer_valued arithmetic ->
   hi:integer_valued arithmetic ->
-  ('returns, jump) looped list ->
+  ('returns, jump) statement list ->
   'returns range_loop

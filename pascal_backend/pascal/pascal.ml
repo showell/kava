@@ -246,22 +246,17 @@ let rec step : type a j. temporaries -> (a -> statement list) -> (j -> statement
   | Check.Loop_jump jump -> jumping jump
   | Check.Loop found -> loop counter returning found
 
-and looped : type a j. temporaries -> (a -> statement list) -> (j -> statement list) -> (a, j) Check.looped -> statement list =
- fun counter returning jumping -> function
-  | Check.Bind_each found -> initialized counter found
-  | Check.Each s -> step counter returning jumping s
-
 and loop : type a. temporaries -> (a -> statement list) -> a Check.loop -> statement list =
  fun counter returning -> function
   | Check.While { condition = tested; body } ->
       let test, condition = condition counter tested in
-      [ While { test; condition; body = List.concat_map (looped counter returning (loop_jumped (fun () -> []))) body } ]
+      [ While { test; condition; body = List.concat_map (statement counter returning (loop_jumped (fun () -> []))) body } ]
   | Check.Range { counter = c; limit; lo; hi; body; lengths = _; guard = _ } ->
       let { Check.set_counter; set_limit; condition; body; step } = Check.range_loop ~counter:c ~limit ~lo ~hi body in
       let test, condition = comparison counter condition in
       let { Check.counter = stepped_counter; next } = step in
       let step_code () = assigned counter (local_slot stepped_counter) next in
-      let looped_body = List.concat_map (looped counter returning (loop_jumped step_code)) body in
+      let looped_body = List.concat_map (statement counter returning (loop_jumped step_code)) body in
       let stepped = step_code () in
       initialized counter set_counter @ initialized counter set_limit @ [ While { test; condition; body = looped_body @ stepped } ]
 
