@@ -190,7 +190,7 @@ type refusal =
   | Expression_not_an_array of Parse.position
   | F64_where_integer of Parse.position
   | Integer_literal_where_f64 of Parse.position
-  | To_f64_of_f64 of Parse.name
+  | To_f64_of_f64 of { callee : Parse.name; at : Parse.position }
   | No_conversion of { at : Parse.position; wanted : integer; found : some_scalar }
   | F64_remainder of Parse.position
   | F64_bare_literal of Parse.position

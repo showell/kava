@@ -15,7 +15,9 @@
 -- on different lines, and the ones kava refuses that kava-rust runs,
 -- grouped by kava's refusal (the first line, without its position), most
 -- first: the first gap each program meets, so the features kava lacks.
--- Two refusals on the same line are alike when their words are too, and
+-- Two refusals on the same line are alike when their words and column are
+-- too; alike but for the column when only the column differs, listed with
+-- each program's kava and kava-rust places; and
 -- otherwise are listed in other words, each kind once with kava's and
 -- kava-rust's words, since kava takes kava-rust's (WORKING.md, "kava stays
 -- aligned with kava-rust"). Refusals on different lines are counted apart,
@@ -52,6 +54,13 @@ function line_of(text)
   return ""
 end
 
+-- The line and column a refusal names, as "line:column", "" for none.
+function place_of(text)
+  local m = re_find(trim(split(trim(text), "\n")[1]), "\\(line ([0-9]+), column ([0-9]+)\\)$")
+  if m ~= nil then return m.groups[1] .. ":" .. m.groups[2] end
+  return ""
+end
+
 -- How a run of kava or its VM ended when not as kava ends, by exit 0 or 1
 -- (a crash's exit, a timeout, a signal); "" when it did.
 function failure_of(r)
@@ -72,7 +81,10 @@ function verdict_of(src, work)
     if expect ~= "refused" then return {verdict = "refused by kava only", why = refusal_of(c.out)} end
     local theirs = read(stem .. ".refused")
     if line_of(c.out) ~= line_of(theirs) then return {verdict = "refused by both on another line", why = ""} end
-    if refusal_of(c.out) == refusal_of(theirs) then return {verdict = "refused alike", why = ""} end
+    if refusal_of(c.out) == refusal_of(theirs) then
+      if place_of(c.out) == place_of(theirs) then return {verdict = "refused alike", why = ""} end
+      return {verdict = "refused alike but for the column", why = refusal_of(theirs), at = place_of(c.out) .. " against " .. place_of(theirs)}
+    end
     return {verdict = "refused in other words", why = refusal_of(c.out) .. "\n    kava-rust: " .. refusal_of(theirs)}
   end
   if expect == "refused" then return {verdict = "accepted by kava only", why = refusal_of(read(stem .. ".refused"))} end
@@ -99,6 +111,7 @@ local counts = {}
 local listed = {}
 local refusals = {}
 local reworded = {}
+local recolumned = {}
 local saved = {}
 for src in programs do
   local name = basename(sub(src, 1, #src - 5))
@@ -109,13 +122,15 @@ for src in programs do
     push_at(refusals, v.why, name)
   elseif v.verdict == "refused in other words" then
     push_at(reworded, v.why, name)
+  elseif v.verdict == "refused alike but for the column" then
+    push_at(recolumned, v.why, name .. " " .. v.at)
   elseif v.verdict ~= "same" and v.verdict ~= "refused alike" then
     push_at(listed, v.verdict, name .. (v.why ~= "" and (" (kava-rust: " .. v.why .. ")") or ""))
   end
 end
 
 local tally = {}
-for v in {"same", "refused alike", "refused in other words", "refused by both on another line", "refused by kava only", "accepted by kava only", "output differs", "kava failed"} do
+for v in {"same", "refused alike", "refused alike but for the column", "refused in other words", "refused by both on another line", "refused by kava only", "accepted by kava only", "output differs", "kava failed"} do
   push(tally, get(counts, v, 0) .. " " .. v)
 end
 print("kava_rust_conformance: " .. #programs .. " kava-rust programs at " .. head .. ": " .. join(tally, ", "))
@@ -141,6 +156,12 @@ else
   end
   local elsewhere = get(listed, "refused by both on another line", {})
   if #elsewhere > 0 then print("refused by both on another line: " .. join(elsewhere, ", ")) end
+  local columned = {}
+  for why in keys(recolumned) do push(columned, tostring(1000000 - #recolumned[why]) .. "\t" .. why) end
+  for k in sort(columned) do
+    local why = sub(k, find(k, "\t") + 1)
+    print("other column, " .. #recolumned[why] .. ": " .. why .. "\n    " .. join(recolumned[why], "\n    "))
+  end
   local worded = {}
   for why in keys(reworded) do push(worded, tostring(1000000 - #reworded[why]) .. "\t" .. why) end
   for k in sort(worded) do

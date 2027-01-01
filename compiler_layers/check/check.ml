@@ -133,9 +133,9 @@ let divisor operator right =
   | (Parse.Divide | Parse.Remainder), Parse.Operand o -> (
       match bare o with
       | Parse.Integer { value; at } -> zero_divisor value at
-      | Parse.Negated { at = _; operand } -> (
+      | Parse.Negated { at = negated_at; operand } -> (
           match bare operand with
-          | Parse.Integer { value; at } -> zero_divisor value at
+          | Parse.Integer { value; at = _ } -> zero_divisor value negated_at
           | Parse.F64_literal _ | Parse.Negated _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> Ok ())
       | Parse.F64_literal _ | Parse.Variable _ | Parse.Call _ | Parse.Index _ | Parse.Length _ | Parse.Grouped _ -> Ok ())
 
@@ -436,7 +436,7 @@ and builtin_call : type k. (string * bound) list -> k scalar -> Parse.name -> Pa
               | Typed (Some_scalar (Integer_scalar _ as scalar)) ->
                   let* argument = declared scope scalar argument in
                   Ok (To_f64 argument)
-              | Typed (Some_scalar F64_scalar) -> Error (To_f64_of_f64 callee)
+              | Typed (Some_scalar F64_scalar) -> Error (To_f64_of_f64 { callee; at = Parse.expr_start argument })
               | Literal at -> Error (Untyped_literal at)
               | Not_scalar ->
                   let* argument = expr scope i64_scalar Outside_an_operation argument in
@@ -450,8 +450,8 @@ and builtin_call : type k. (string * bound) list -> k scalar -> Parse.name -> Pa
                   if widens narrower wider then
                     let* argument = declared scope scalar argument in
                     Ok (Widened { argument; wider })
-                  else Error (No_conversion { at = callee.Parse.at; wanted = wider; found = Some_scalar scalar })
-              | Typed (Some_scalar F64_scalar as found) -> Error (No_conversion { at = callee.Parse.at; wanted = wider; found })
+                  else Error (No_conversion { at = Parse.expr_start argument; wanted = wider; found = Some_scalar scalar })
+              | Typed (Some_scalar F64_scalar as found) -> Error (No_conversion { at = Parse.expr_start argument; wanted = wider; found })
               | Literal at -> Error (Untyped_literal at)
               | Not_scalar ->
                   let* argument = expr scope i64_scalar Outside_an_operation argument in
@@ -461,7 +461,7 @@ and builtin_call : type k. (string * bound) list -> k scalar -> Parse.name -> Pa
           | None -> mismatch (Some_scalar i64_scalar)
           | Some Same -> (
               match expr_type scope argument with
-              | Typed (Some_scalar (Integer_scalar _) as found) -> Error (No_conversion { at = callee.Parse.at; wanted = I64; found })
+              | Typed (Some_scalar (Integer_scalar _) as found) -> Error (No_conversion { at = Parse.expr_start argument; wanted = I64; found })
               | Typed (Some_scalar F64_scalar) | Literal _ | Not_scalar ->
                   let* argument = declared scope F64_scalar argument in
                   Ok (Rounded_to_i64 { argument; rounding }))))

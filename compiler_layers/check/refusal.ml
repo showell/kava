@@ -30,7 +30,7 @@ type refusal =
   | Expression_not_an_array of Parse.position
   | F64_where_integer of Parse.position
   | Integer_literal_where_f64 of Parse.position
-  | To_f64_of_f64 of Parse.name
+  | To_f64_of_f64 of { callee : Parse.name; at : Parse.position }
   | No_conversion of { at : Parse.position; wanted : integer; found : some_scalar }
   | F64_remainder of Parse.position
   | F64_bare_literal of Parse.position
@@ -71,7 +71,7 @@ let refusal_text = function
   | Expression_not_an_array at -> Parse.refused_at "`<expr>` is not an array" at
   | F64_where_integer at -> Parse.refused_at (Printf.sprintf "%s where an integer is expected" (scalar_text (Some_scalar F64_scalar))) at
   | Integer_literal_where_f64 at -> Parse.refused_at (Printf.sprintf "integer literal where %s is expected" (scalar_text (Some_scalar F64_scalar))) at
-  | To_f64_of_f64 name -> Parse.refused_at (Printf.sprintf "%s expects an integer, not %s" name.Parse.spelling (scalar_text (Some_scalar F64_scalar))) name.Parse.at
+  | To_f64_of_f64 { callee; at } -> Parse.refused_at (Printf.sprintf "%s expects an integer, not %s" callee.Parse.spelling (scalar_text (Some_scalar F64_scalar))) at
   | No_conversion { at; wanted; found } -> Parse.refused_at (Printf.sprintf "no conversion from %s to %s" (scalar_text found) (integer_text wanted)) at
   | F64_remainder at -> Parse.refused_at (Printf.sprintf "`%s` is not defined for %s" Parse.remainder_text (scalar_text (Some_scalar F64_scalar))) at
   | F64_bare_literal at -> Parse.refused_at "inside an operation only 0.0, 1.0 and 2.0 stand bare; name this number with a const" at

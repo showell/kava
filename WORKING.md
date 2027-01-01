@@ -81,7 +81,10 @@ words, everywhere (Steve 2027-01-01: "agree, take kava-rust's wording
 everywhere, go"), and the report names each one whose words still differ.
 The array refusals keep kava's words, which say why (Steve 2027-01-01:
 "Yes, keep the clearly superior array refusals."), and kava-rust is asked
-to take them.
+to take them. A refusal's position follows kava-rust's where kava-rust's is
+the more logical, and Gemini hears where kava's is (Steve 2027-01-01: "Make
+sure that the kava-rust column positions are actually more logical than the
+ocaml positions. To the extent that they are, emulate them.").
 
 **kava is a fresh start; kava-compiler is a quarry.** kava-compiler carried
 too much debt to build on, so kava began again on 12-26, in columns from
