@@ -291,21 +291,37 @@ function builtins_unexercised(files, refused_texts)
   return nil
 end
 
--- vm.ml's opcodes, in order, and the opcode of each byte as opcode_byte
--- writes it, '\NNN', by the byte's decimal value.
+-- vm.ml's opcodes, in order, and the opcode of each byte as its kind's byte
+-- function writes it, '\NNN', by the byte's decimal value. Each constructor
+-- of opcode holds a kind of opcode, a type whose constructors are the
+-- opcodes and whose byte function is named for it (Number_op of number_op,
+-- whose bytes number_op_byte gives).
 function vm_opcodes()
   local file = ocaml_file("compiler_layers/vm/vm.ml")
   local source_lines = split(read(file.path), "\n")
-  local byte_cases = function_cases(file, "opcode_byte")
-  local opcodes = type_constructors(file, "opcode")
+  local opcodes = {}
   local of_byte = {}
-  for o in opcodes do
-    if not has_key(byte_cases, o) or #byte_cases[o] ~= 1 then gate_fail(file.path .. "'s opcode_byte has no one case for " .. o) end
-    local n = file.nodes[byte_cases[o][1]]
-    local written = sub(source_lines[n.line], n.column, n.end_column - 1)
-    local m = re_find(written, "^'\\\\([0-9][0-9][0-9])'$")
-    if n.kind ~= "Pexp_constant" or m == nil then gate_fail(file.path .. ":" .. n.line .. ": opcode_byte gives " .. o .. " " .. written .. ", not a '\\NNN' the gate reads") end
-    of_byte[tostring(tonumber(m.group))] = o
+  local found = get(file.items.types, "opcode", {})
+  if #found ~= 1 then gate_fail(file.path .. " has " .. #found .. " top-level types named opcode, not one") end
+  for c in file.nodes[found[1]].kids do
+    local decl = file.nodes[c]
+    if decl.kind == "constructor_declaration" then
+      local held = nil
+      for k in decl.kids do
+        if file.nodes[k].kind == "Ptyp_constr" then held = file.nodes[k].name end
+      end
+      if held == nil then gate_fail(file.path .. ":" .. decl.line .. ": opcode's " .. decl.name .. " holds no kind of opcode the gate reads") end
+      local byte_cases = function_cases(file, held .. "_byte")
+      for o in type_constructors(file, held) do
+        if not has_key(byte_cases, o) or #byte_cases[o] ~= 1 then gate_fail(file.path .. "'s " .. held .. "_byte has no one case for " .. o) end
+        local n = file.nodes[byte_cases[o][1]]
+        local written = sub(source_lines[n.line], n.column, n.end_column - 1)
+        local m = re_find(written, "^'\\\\([0-9][0-9][0-9])'$")
+        if n.kind ~= "Pexp_constant" or m == nil then gate_fail(file.path .. ":" .. n.line .. ": " .. held .. "_byte gives " .. o .. " " .. written .. ", not a '\\NNN' the gate reads") end
+        push(opcodes, o)
+        of_byte[tostring(tonumber(m.group))] = o
+      end
+    end
   end
   return {opcodes = opcodes, of_byte = of_byte}
 end

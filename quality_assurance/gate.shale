@@ -110,8 +110,10 @@
 --    same code as a program's own functions and consts.
 -- 4. Every VM opcode is in some program's VM code: `kava_vm opcodes` reads
 --    each .kvm this gate wrote with the VM's own decoder and prints the byte
---    of each opcode they hold, and vm.ml's opcode_byte, read as written
---    ('\NNN'), names the opcode of each byte. An opcode in a branch no run
+--    of each opcode they hold. vm.ml's opcode type holds one kind of opcode
+--    in each constructor (Number_op of number_op), and the kind's byte
+--    function (number_op_byte), read as written ('\NNN'), names the opcode of
+--    each byte. An opcode in a branch no run
 --    takes counts as held: the check is of the code each program lowers to,
 --    not a trace of its run.
 -- 5. Every Lower operation, statement, valued end and condition is in some

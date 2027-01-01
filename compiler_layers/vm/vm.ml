@@ -269,7 +269,7 @@ let lower ({ Check.functions; main } as checked) : code =
     arrays = List.length (Check.main_arrays checked);
   }
 
-type opcode =
+type number_op =
   | Op_constant
   | Op_load
   | Op_load_global
@@ -286,9 +286,18 @@ type opcode =
   | Op_negate
   | Op_call
   | Op_chosen
+
+type array_op =
   | Op_parameter
   | Op_global_array
   | Op_chosen_array
+
+type test_op =
+  | Op_and
+  | Op_or
+  | Op_not
+
+type statement_op =
   | Op_store
   | Op_store_global
   | Op_new_array
@@ -302,13 +311,14 @@ type opcode =
   | Op_if
   | Op_while
   | Op_return
+
+type ending_op =
   | Op_returns
   | Op_branches
-  | Op_and
-  | Op_or
-  | Op_not
 
-let opcode_byte = function
+type opcode = Number_op of number_op | Array_op of array_op | Test_op of test_op | Statement_op of statement_op | Ending_op of ending_op
+
+let number_op_byte = function
   | Op_constant -> '\001'
   | Op_load -> '\002'
   | Op_load_global -> '\003'
@@ -325,9 +335,18 @@ let opcode_byte = function
   | Op_negate -> '\014'
   | Op_call -> '\015'
   | Op_chosen -> '\016'
+
+let array_op_byte = function
   | Op_parameter -> '\017'
   | Op_global_array -> '\018'
   | Op_chosen_array -> '\019'
+
+let test_op_byte = function
+  | Op_and -> '\035'
+  | Op_or -> '\036'
+  | Op_not -> '\037'
+
+let statement_op_byte = function
   | Op_store -> '\020'
   | Op_store_global -> '\021'
   | Op_new_array -> '\022'
@@ -341,13 +360,19 @@ let opcode_byte = function
   | Op_if -> '\030'
   | Op_while -> '\031'
   | Op_return -> '\032'
+
+let ending_op_byte = function
   | Op_returns -> '\033'
   | Op_branches -> '\034'
-  | Op_and -> '\035'
-  | Op_or -> '\036'
-  | Op_not -> '\037'
 
-let opcode_after = function
+let opcode_byte = function
+  | Number_op o -> number_op_byte o
+  | Array_op o -> array_op_byte o
+  | Test_op o -> test_op_byte o
+  | Statement_op o -> statement_op_byte o
+  | Ending_op o -> ending_op_byte o
+
+let number_op_after = function
   | Op_constant -> Some Op_load
   | Op_load -> Some Op_load_global
   | Op_load_global -> Some Op_index
@@ -363,10 +388,19 @@ let opcode_after = function
   | Op_round_to_i64 -> Some Op_negate
   | Op_negate -> Some Op_call
   | Op_call -> Some Op_chosen
-  | Op_chosen -> Some Op_parameter
+  | Op_chosen -> None
+
+let array_op_after = function
   | Op_parameter -> Some Op_global_array
   | Op_global_array -> Some Op_chosen_array
-  | Op_chosen_array -> Some Op_store
+  | Op_chosen_array -> None
+
+let test_op_after = function
+  | Op_and -> Some Op_or
+  | Op_or -> Some Op_not
+  | Op_not -> None
+
+let statement_op_after = function
   | Op_store -> Some Op_store_global
   | Op_store_global -> Some Op_new_array
   | Op_new_array -> Some Op_store_index
@@ -379,14 +413,19 @@ let opcode_after = function
   | Op_expect -> Some Op_if
   | Op_if -> Some Op_while
   | Op_while -> Some Op_return
-  | Op_return -> Some Op_returns
-  | Op_returns -> Some Op_branches
-  | Op_branches -> Some Op_and
-  | Op_and -> Some Op_or
-  | Op_or -> Some Op_not
-  | Op_not -> None
+  | Op_return -> None
 
-let opcodes = Vocabulary.listed opcode_after Op_constant
+let ending_op_after = function
+  | Op_returns -> Some Op_branches
+  | Op_branches -> None
+
+let opcodes =
+  List.map (fun o -> Number_op o) (Vocabulary.listed number_op_after Op_constant)
+  @ List.map (fun o -> Array_op o) (Vocabulary.listed array_op_after Op_parameter)
+  @ List.map (fun o -> Test_op o) (Vocabulary.listed test_op_after Op_and)
+  @ List.map (fun o -> Statement_op o) (Vocabulary.listed statement_op_after Op_store)
+  @ List.map (fun o -> Ending_op o) (Vocabulary.listed ending_op_after Op_returns)
+
 let byte_opcode byte = List.find_opt (fun o -> opcode_byte o = byte) opcodes
 
 let u32 bytes n = Buffer.add_int32_le bytes (Int32.of_int n)
@@ -404,62 +443,62 @@ let operation_opcode = function
 
 let rec encode_number bytes = function
   | Constant n ->
-      tag bytes Op_constant;
+      tag bytes (Number_op Op_constant);
       Buffer.add_int64_le bytes n
   | Load s ->
-      tag bytes Op_load;
+      tag bytes (Number_op Op_load);
       u32 bytes s
   | Load_global g ->
-      tag bytes Op_load_global;
+      tag bytes (Number_op Op_load_global);
       u32 bytes g
   | Index { array; index } ->
-      tag bytes Op_index;
+      tag bytes (Number_op Op_index);
       encode_array bytes array;
       encode_number bytes index
   | Length array ->
-      tag bytes Op_length;
+      tag bytes (Number_op Op_length);
       encode_array bytes array
   | Binary { operation; left; right } ->
-      tag bytes (operation_opcode operation);
+      tag bytes (Number_op (operation_opcode operation));
       (match operation with
       | Add n | Subtract n | Multiply n | Divide n -> Buffer.add_char bytes (number_byte n)
       | Remainder integer -> Buffer.add_char bytes (type_byte integer));
       encode_number bytes left;
       encode_number bytes right
   | Sqrt argument ->
-      tag bytes Op_sqrt;
+      tag bytes (Number_op Op_sqrt);
       encode_number bytes argument
   | To_f64 { integer; argument } ->
-      tag bytes Op_to_f64;
+      tag bytes (Number_op Op_to_f64);
       Buffer.add_char bytes (type_byte integer);
       encode_number bytes argument
   | Round_to_i64 { rounding; argument } ->
-      tag bytes Op_round_to_i64;
+      tag bytes (Number_op Op_round_to_i64);
       Buffer.add_char bytes (rounding_byte rounding);
       encode_number bytes argument
   | Negate { number; argument } ->
-      tag bytes Op_negate;
+      tag bytes (Number_op Op_negate);
       Buffer.add_char bytes (number_byte number);
       encode_number bytes argument
   | Call { func; arguments } ->
-      tag bytes Op_call;
+      tag bytes (Number_op Op_call);
       u32 bytes func;
       List.iter (encode_argument bytes) arguments
   | Chosen { test; chosen; otherwise } ->
-      tag bytes Op_chosen;
+      tag bytes (Number_op Op_chosen);
       encode_test bytes test;
       encode_number bytes chosen;
       encode_number bytes otherwise
 
 and encode_array bytes = function
   | Parameter s ->
-      tag bytes Op_parameter;
+      tag bytes (Array_op Op_parameter);
       u32 bytes s
   | Global_array index ->
-      tag bytes Op_global_array;
+      tag bytes (Array_op Op_global_array);
       u32 bytes index
   | Chosen_array { test; chosen; otherwise } ->
-      tag bytes Op_chosen_array;
+      tag bytes (Array_op Op_chosen_array);
       encode_test bytes test;
       encode_array bytes chosen;
       encode_array bytes otherwise
@@ -473,59 +512,59 @@ and encode_test bytes = function
       encode_number bytes left;
       encode_number bytes right
   | And (left, right) ->
-      tag bytes Op_and;
+      tag bytes (Test_op Op_and);
       encode_test bytes left;
       encode_test bytes right
   | Or (left, right) ->
-      tag bytes Op_or;
+      tag bytes (Test_op Op_or);
       encode_test bytes left;
       encode_test bytes right
   | Not negated ->
-      tag bytes Op_not;
+      tag bytes (Test_op Op_not);
       encode_test bytes negated
 
 let rec encode_statement : type r. (Buffer.t -> r -> unit) -> Buffer.t -> r statement -> unit =
  fun encode_returned bytes -> function
   | Store { slot; value } ->
-      tag bytes Op_store;
+      tag bytes (Statement_op Op_store);
       u32 bytes slot;
       encode_number bytes value
   | Store_global { global; value } ->
-      tag bytes Op_store_global;
+      tag bytes (Statement_op Op_store_global);
       u32 bytes global;
       encode_number bytes value
   | New_array { index; number; elements } ->
-      tag bytes Op_new_array;
+      tag bytes (Statement_op Op_new_array);
       u32 bytes index;
       Buffer.add_char bytes (number_byte number);
       counted bytes encode_number elements
   | Store_index { array; index; value } ->
-      tag bytes Op_store_index;
+      tag bytes (Statement_op Op_store_index);
       encode_array bytes array;
       encode_number bytes index;
       encode_number bytes value
   | Push { array; value } ->
-      tag bytes Op_push;
+      tag bytes (Statement_op Op_push);
       encode_array bytes array;
       encode_number bytes value
   | Fail_unless_same_length { now; recorded } ->
-      tag bytes Op_fail_unless_same_length;
+      tag bytes (Statement_op Op_fail_unless_same_length);
       encode_number bytes now;
       encode_number bytes recorded
   | Print { number; ending; value } ->
-      tag bytes Op_print;
+      tag bytes (Statement_op Op_print);
       Buffer.add_char bytes (number_byte number);
       Buffer.add_char bytes (ending_byte ending);
       encode_number bytes value
   | Line { x1; y1; x2; y2 } ->
-      tag bytes Op_line;
+      tag bytes (Statement_op Op_line);
       List.iter (encode_number bytes) [ x1; y1; x2; y2 ]
   | Run { func; arguments } ->
-      tag bytes Op_run;
+      tag bytes (Statement_op Op_run);
       u32 bytes func;
       List.iter (encode_argument bytes) arguments
   | Expect { number; relation; at = { Vocabulary.line; column }; actual; expected } ->
-      tag bytes Op_expect;
+      tag bytes (Statement_op Op_expect);
       Buffer.add_char bytes (number_byte number);
       Buffer.add_char bytes (relation_byte relation);
       u32 bytes line;
@@ -533,27 +572,27 @@ let rec encode_statement : type r. (Buffer.t -> r -> unit) -> Buffer.t -> r stat
       encode_number bytes actual;
       encode_number bytes expected
   | If { test; chosen; otherwise } ->
-      tag bytes Op_if;
+      tag bytes (Statement_op Op_if);
       encode_test bytes test;
       counted bytes (encode_statement encode_returned) chosen;
       counted bytes (encode_statement encode_returned) otherwise
   | While { checks; test; body } ->
-      tag bytes Op_while;
+      tag bytes (Statement_op Op_while);
       counted bytes (encode_statement encode_returned) checks;
       encode_test bytes test;
       counted bytes (encode_statement encode_returned) body
   | Return r ->
-      tag bytes Op_return;
+      tag bytes (Statement_op Op_return);
       encode_returned bytes r
 
 let rec encode_block bytes { statements; ending } =
   counted bytes (encode_statement encode_number) statements;
   match ending with
   | Returns value ->
-      tag bytes Op_returns;
+      tag bytes (Ending_op Op_returns);
       encode_number bytes value
   | Branches { test; chosen; otherwise } ->
-      tag bytes Op_branches;
+      tag bytes (Ending_op Op_branches);
       encode_test bytes test;
       encode_block bytes chosen;
       encode_block bytes otherwise
@@ -711,42 +750,40 @@ let decode bytes =
   in
   let rec number scope =
     match opcode () with
-    | Op_constant, _ -> Constant (i64 ())
-    | Op_load, _ -> Load (number_slot scope)
-    | Op_load_global, _ -> Load_global (below globals)
-    | Op_index, _ ->
+    | Number_op Op_constant, _ -> Constant (i64 ())
+    | Number_op Op_load, _ -> Load (number_slot scope)
+    | Number_op Op_load_global, _ -> Load_global (below globals)
+    | Number_op Op_index, _ ->
         let array = array_of scope in
         let index = number scope in
         Index { array; index }
-    | Op_length, _ -> Length (array_of scope)
-    | Op_add, _ -> binary scope (Add (read_as byte_number))
-    | Op_subtract, _ -> binary scope (Subtract (read_as byte_number))
-    | Op_multiply, _ -> binary scope (Multiply (read_as byte_number))
-    | Op_divide, _ -> binary scope (Divide (read_as byte_number))
-    | Op_remainder, _ ->
+    | Number_op Op_length, _ -> Length (array_of scope)
+    | Number_op Op_add, _ -> binary scope (Add (read_as byte_number))
+    | Number_op Op_subtract, _ -> binary scope (Subtract (read_as byte_number))
+    | Number_op Op_multiply, _ -> binary scope (Multiply (read_as byte_number))
+    | Number_op Op_divide, _ -> binary scope (Divide (read_as byte_number))
+    | Number_op Op_remainder, _ ->
         let integer = read_as byte_type in
         binary scope (Remainder integer)
-    | Op_sqrt, _ -> Sqrt (number scope)
-    | Op_to_f64, _ ->
+    | Number_op Op_sqrt, _ -> Sqrt (number scope)
+    | Number_op Op_to_f64, _ ->
         let integer = read_as byte_type in
         To_f64 { integer; argument = number scope }
-    | Op_round_to_i64, _ ->
+    | Number_op Op_round_to_i64, _ ->
         let rounding = read_as byte_rounding in
         Round_to_i64 { rounding; argument = number scope }
-    | Op_negate, _ ->
+    | Number_op Op_negate, _ ->
         let n = read_as byte_number in
         Negate { number = n; argument = number scope }
-    | Op_call, _ ->
+    | Number_op Op_call, _ ->
         let func = below (Array.length valued_headers) in
         Call { func; arguments = arguments scope valued_headers.(func) }
-    | Op_chosen, _ ->
+    | Number_op Op_chosen, _ ->
         let test = test_of scope in
         let chosen = number scope in
         let otherwise = number scope in
         Chosen { test; chosen; otherwise }
-    | ( ( Op_parameter | Op_global_array | Op_chosen_array | Op_store | Op_store_global | Op_new_array | Op_store_index | Op_push
-        | Op_fail_unless_same_length | Op_print | Op_line | Op_run | Op_expect | Op_if | Op_while | Op_return | Op_returns | Op_branches | Op_and | Op_or | Op_not ),
-        start ) ->
+    | (Array_op _ | Statement_op _ | Ending_op _ | Test_op _), start ->
         fail_at start
   and binary scope operation =
     let left = number scope in
@@ -754,44 +791,36 @@ let decode bytes =
     Binary { operation; left; right }
   and array_of scope =
     match opcode () with
-    | Op_parameter, _ ->
+    | Array_op Op_parameter, _ ->
         let start = !at in
         let s = u32 () in
         if s < Array.length scope.held && scope.held.(s) = Array_parameter then Parameter s else fail_at start
-    | Op_global_array, _ -> Global_array (below arrays)
-    | Op_chosen_array, _ ->
+    | Array_op Op_global_array, _ -> Global_array (below arrays)
+    | Array_op Op_chosen_array, _ ->
         let test = test_of scope in
         let chosen = array_of scope in
         let otherwise = array_of scope in
         Chosen_array { test; chosen; otherwise }
-    | ( ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
-        | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_store | Op_store_global | Op_new_array
-        | Op_store_index | Op_push | Op_fail_unless_same_length | Op_print | Op_line | Op_run | Op_expect | Op_if | Op_while
-        | Op_return | Op_returns | Op_branches | Op_and | Op_or | Op_not ),
-        start ) ->
+    | (Number_op _ | Statement_op _ | Ending_op _ | Test_op _), start ->
         fail_at start
   and arguments scope { parameters; slots = _ } =
     each (function Number_parameter -> Number_argument (number scope) | Array_parameter -> Array_argument (array_of scope)) parameters
   and test_of scope =
     match if !at < length then byte_opcode bytes.[!at] else None with
-    | Some Op_and ->
+    | Some (Test_op Op_and) ->
         ignore (opcode ());
         let left = test_of scope in
         let right = test_of scope in
         And (left, right)
-    | Some Op_or ->
+    | Some (Test_op Op_or) ->
         ignore (opcode ());
         let left = test_of scope in
         let right = test_of scope in
         Or (left, right)
-    | Some Op_not ->
+    | Some (Test_op Op_not) ->
         ignore (opcode ());
         Not (test_of scope)
-    | Some
-        ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
-        | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_parameter | Op_global_array | Op_chosen_array
-        | Op_store | Op_store_global | Op_new_array | Op_store_index | Op_push | Op_fail_unless_same_length | Op_print | Op_line | Op_run
-        | Op_expect | Op_if | Op_while | Op_return | Op_returns | Op_branches )
+    | Some (Number_op _ | Array_op _ | Statement_op _ | Ending_op _)
     | None ->
         let n = read_as byte_number in
         let relation = read_as byte_relation in
@@ -802,42 +831,42 @@ let decode bytes =
   let rec statement : type r. scope -> (int -> r) -> r statement =
    fun scope returned ->
     match opcode () with
-    | Op_store, _ ->
+    | Statement_op Op_store, _ ->
         let slot = number_slot scope in
         Store { slot; value = number scope }
-    | Op_store_global, _ ->
+    | Statement_op Op_store_global, _ ->
         let global = below globals in
         Store_global { global; value = number scope }
-    | Op_new_array, _ ->
+    | Statement_op Op_new_array, _ ->
         let index = below arrays in
         let n = read_as byte_number in
         New_array { index; number = n; elements = counted (fun () -> number scope) }
-    | Op_store_index, _ ->
+    | Statement_op Op_store_index, _ ->
         let array = array_of scope in
         let index = number scope in
         let value = number scope in
         Store_index { array; index; value }
-    | Op_push, _ ->
+    | Statement_op Op_push, _ ->
         let array = array_of scope in
         Push { array; value = number scope }
-    | Op_fail_unless_same_length, _ ->
+    | Statement_op Op_fail_unless_same_length, _ ->
         let now = number scope in
         let recorded = number scope in
         Fail_unless_same_length { now; recorded }
-    | Op_print, _ ->
+    | Statement_op Op_print, _ ->
         let n = read_as byte_number in
         let ending = read_as byte_ending in
         Print { number = n; ending; value = number scope }
-    | Op_line, _ ->
+    | Statement_op Op_line, _ ->
         let x1 = number scope in
         let y1 = number scope in
         let x2 = number scope in
         let y2 = number scope in
         Line { x1; y1; x2; y2 }
-    | Op_run, _ ->
+    | Statement_op Op_run, _ ->
         let func = below (Array.length void_headers) in
         Run { func; arguments = arguments scope void_headers.(func) }
-    | Op_expect, _ ->
+    | Statement_op Op_expect, _ ->
         let n = read_as byte_number in
         let relation = read_as byte_relation in
         let line = u32 () in
@@ -845,37 +874,30 @@ let decode bytes =
         let actual = number scope in
         let expected = number scope in
         Expect { number = n; relation; at = { Vocabulary.line; column }; actual; expected }
-    | Op_if, _ ->
+    | Statement_op Op_if, _ ->
         let test = test_of scope in
         let chosen = counted (fun () -> statement scope returned) in
         let otherwise = counted (fun () -> statement scope returned) in
         If { test; chosen; otherwise }
-    | Op_while, _ ->
+    | Statement_op Op_while, _ ->
         let checks = counted (fun () -> statement scope returned) in
         let test = test_of scope in
         let body = counted (fun () -> statement scope returned) in
         While { checks; test; body }
-    | Op_return, start -> Return (returned start)
-    | ( ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
-        | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_parameter | Op_global_array | Op_chosen_array
-        | Op_returns | Op_branches | Op_and | Op_or | Op_not ),
-        start ) ->
+    | Statement_op Op_return, start -> Return (returned start)
+    | (Number_op _ | Array_op _ | Ending_op _ | Test_op _), start ->
         fail_at start
   in
   let rec block scope =
     let statements = counted (fun () -> statement scope (fun _ -> number scope)) in
     match opcode () with
-    | Op_returns, _ -> { statements; ending = Returns (number scope) }
-    | Op_branches, _ ->
+    | Ending_op Op_returns, _ -> { statements; ending = Returns (number scope) }
+    | Ending_op Op_branches, _ ->
         let test = test_of scope in
         let chosen = block scope in
         let otherwise = block scope in
         { statements; ending = Branches { test; chosen; otherwise } }
-    | ( ( Op_constant | Op_load | Op_load_global | Op_index | Op_length | Op_add | Op_subtract | Op_multiply | Op_divide | Op_remainder
-        | Op_sqrt | Op_to_f64 | Op_round_to_i64 | Op_negate | Op_call | Op_chosen | Op_parameter | Op_global_array | Op_chosen_array
-        | Op_store | Op_store_global | Op_new_array | Op_store_index | Op_push | Op_fail_unless_same_length | Op_print | Op_line | Op_run
-        | Op_expect | Op_if | Op_while | Op_return | Op_and | Op_or | Op_not ),
-        start ) ->
+    | (Number_op _ | Array_op _ | Statement_op _ | Test_op _), start ->
         fail_at start
   in
   let scope_of { parameters; slots } = { held = Array.of_list parameters; room = slots } in
