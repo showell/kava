@@ -200,16 +200,18 @@ const UNTESTED_TRAPS = {
   Machine_out_of_memory = "a program reaches it only when its host refuses memory before kava's heap budget is spent (wasm's memory.grow, x86's brk, the VM's or Pascal's heap), which no fast gate can do and which differs by machine and by load",
 }
 
+const CHECK_REFUSALS = "compiler_layers/check/refusal.ml"
+
 -- check.ml's file and refusal.ml's, {check, refusal}, once check's
 -- refusals (refusal.ml's, beside lex's and parse's) and vocabulary.ml's
 -- traps are found in the oracles.
 function refusals_and_traps_unexercised(refused_texts)
   local missing = {}
   local refusal = nil
-  for path in {"compiler_layers/lex/lex.ml", "compiler_layers/parse/parse.ml", "compiler_layers/check/refusal.ml"} do
+  for path in {"compiler_layers/lex/lex.ml", "compiler_layers/parse/parse.ml", CHECK_REFUSALS} do
     local file = ocaml_file(path)
     for m in unexercised(file, "refusal", "refusal_text", refused_texts, {}) do push(missing, m) end
-    refusal = file
+    if path == CHECK_REFUSALS then refusal = file end
   end
   none_missing(missing, "refusals no .refused holds")
   ok("every refusal in some .refused")
